@@ -1,0 +1,89 @@
+export interface Siswa {
+  nisn: string;
+  nis: string;
+  nama: string;
+  jenisKelamin: 'L' | 'P';
+  kelas: string;
+  tempatLahir: string;
+  tanggalLahir: string;
+  alamat: string;
+  wali: string;
+  rowNumber?: number; // Row index in Google Sheets (1-based)
+  rawRow?: string[];
+  headers?: string[];
+}
+
+export interface Guru {
+  nip: string;
+  nama: string;
+  jenisKelamin: 'L' | 'P';
+  jenisPtk: string;
+  golongan: string;
+  telepon: string;
+  status: string; // e.g. PNS, GTT, Honorer
+  tempatLahir?: string;
+  tanggalLahir?: string;
+  nuptk?: string;
+  tugasTambahan?: string;
+  rowNumber?: number; // Row index in Google Sheets (1-based)
+  rawRow?: string[];
+  headers?: string[];
+}
+
+export interface SuratMasuk {
+  noAgenda: string;
+  noSurat: string;
+  tanggalSurat: string;
+  tanggalDiterima: string;
+  pengirim: string;
+  perihal: string;
+  disposisi: string;
+  status: string; // e.g. Proses, Selesai, Arsip
+  arsipLink: string;
+  rowNumber?: number;
+  rawRow?: string[];
+}
+
+export interface SuratKeluar {
+  noAgenda: string;
+  noSurat: string;
+  tanggalSurat: string;
+  tanggalDikirim: string;
+  penerima: string;
+  perihal: string;
+  pembuat: string; // pengonsep
+  status: string; // e.g. Draft, Terkirim, Arsip
+  arsipLink: string;
+  rowNumber?: number;
+  rawRow?: string[];
+}
+
+export interface ValidationError {
+  id: string;
+  type: 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar';
+  entityId: string; // NISN or NIP or No. Agenda
+  entityName: string;
+  field: string;
+  message: string;
+  severity: 'error' | 'warning';
+}
+
+export interface AiInsight {
+  summary: string;
+  recommendations: string[];
+  trends: {
+    title: string;
+    description: string;
+    impact: 'positive' | 'neutral' | 'negative';
+  }[];
+}
+
+export type AppUserRole = 'Superadmin' | 'Admin' | 'Kepala Sekolah' | 'Guru';
+
+export interface AppUser {
+  id: string;
+  name: string;
+  email: string;
+  role: AppUserRole;
+  createdAt: string;
+}

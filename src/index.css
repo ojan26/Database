@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+@layer utilities {
+  @keyframes fadeIn {
+    from {
+      opacity: 0;
+      transform: scale(0.98) translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+
+  @keyframes pulseSubtle {
+    0%, 100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.95;
+      transform: scale(0.99);
+    }
+  }
+
+  @keyframes spinSubtle {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .animate-fade-in {
+    animation: fadeIn 0.3s ease-out forwards;
+  }
+
+  .animate-pulse-subtle {
+    animation: pulseSubtle 2.5s infinite ease-in-out;
+  }
+
+  .animate-spin-subtle {
+    animation: spinSubtle 8s linear infinite;
+  }
+}
+
+/* Print layout optimizations for pristine PDF printing */
+@media print {
+  body {
+    background-color: white !important;
+    color: black !important;
+    font-size: 10pt;
+    margin: 1.5cm;
+  }
+
+  /* Hide entire interactive layout when printing */
+  header,
+  nav,
+  footer,
+  .print\:hidden,
+  input,
+  select,
+  button,
+  textarea {
+    display: none !important;
+  }
+
+  /* Expose printed elements */
+  .print\:block {
+    display: block !important;
+  }
+
+  table {
+    page-break-inside: auto;
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+}
+

@@ -1,0 +1,8 @@
+{
+  "name": "Remix: Database Sekolah (Siswa & Guru)",
+  "description": "Aplikasi pengelolaan database sekolah terpadu untuk siswa dan guru, dashboard visual, agenda persuratan, integrasi Google Sheets, ekspor PDF/Excel, dan analisis statistik AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
