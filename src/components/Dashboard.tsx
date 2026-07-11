@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { Siswa, Guru } from '../types';
-import { Users, GraduationCap, Award, BookOpen, AlertCircle, Sparkles, Plus } from 'lucide-react';
+import { Siswa, Guru, AuditLog } from '../types';
+import { Users, GraduationCap, Award, BookOpen, AlertCircle, Sparkles, Plus, History, Clock, User } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -18,6 +18,7 @@ import {
 interface DashboardProps {
   siswa: Siswa[];
   guru: Guru[];
+  auditLogs?: AuditLog[];
   onTriggerAiInsight: () => void;
   isAiLoading: boolean;
   aiInsightText: string | null;
@@ -30,6 +31,7 @@ interface DashboardProps {
 export default function Dashboard({
   siswa,
   guru,
+  auditLogs = [],
   onTriggerAiInsight,
   isAiLoading,
   aiInsightText,
@@ -40,7 +42,33 @@ export default function Dashboard({
 }: DashboardProps) {
   // 1. Metric Calculations
   const totalSiswa = siswa.length;
-  const totalGuru = guru.length;
+  const totalGuru = useMemo(() => {
+    return guru.filter((g) => {
+      const ptk = (g.jenisPtk || '').toLowerCase().trim();
+      return ptk !== 'kepala sekolah';
+    }).length;
+  }, [guru]);
+
+  const displayLogs = useMemo(() => {
+    return (auditLogs || []).slice(0, 10);
+  }, [auditLogs]);
+
+  const formatLogTime = (isoString: string): string => {
+    try {
+      const d = new Date(isoString);
+      if (isNaN(d.getTime())) return isoString;
+      return d.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+    } catch (e) {
+      return isoString;
+    }
+  };
 
   const ratioSiswaGuru = useMemo(() => {
     if (totalGuru === 0) return totalSiswa.toString();
@@ -74,11 +102,17 @@ export default function Dashboard({
   // 3b. Sebaran Umur Siswa
   const ageDistributionData = useMemo(() => {
     const ageGroups: Record<string, number> = {
-      '<= 12 Tahun': 0,
-      '13 - 14 Tahun': 0,
-      '15 - 16 Tahun': 0,
-      '17 - 18 Tahun': 0,
-      '> 18 Tahun': 0,
+      '< 6 Tahun': 0,
+      '6 Tahun': 0,
+      '7 Tahun': 0,
+      '8 Tahun': 0,
+      '9 Tahun': 0,
+      '10 Tahun': 0,
+      '11 Tahun': 0,
+      '12 Tahun': 0,
+      '13 Tahun': 0,
+      '14 Tahun': 0,
+      '> 14 Tahun': 0,
     };
 
     siswa.forEach((s) => {
@@ -102,55 +136,24 @@ export default function Dashboard({
       const currentYear = new Date().getFullYear();
       if (birthYear && birthYear > 1900 && birthYear <= currentYear) {
         const age = currentYear - birthYear;
-        if (age <= 12) ageGroups['<= 12 Tahun']++;
-        else if (age <= 14) ageGroups['13 - 14 Tahun']++;
-        else if (age <= 16) ageGroups['15 - 16 Tahun']++;
-        else if (age <= 18) ageGroups['17 - 18 Tahun']++;
-        else ageGroups['> 18 Tahun']++;
+        if (age < 6) ageGroups['< 6 Tahun']++;
+        else if (age === 6) ageGroups['6 Tahun']++;
+        else if (age === 7) ageGroups['7 Tahun']++;
+        else if (age === 8) ageGroups['8 Tahun']++;
+        else if (age === 9) ageGroups['9 Tahun']++;
+        else if (age === 10) ageGroups['10 Tahun']++;
+        else if (age === 11) ageGroups['11 Tahun']++;
+        else if (age === 12) ageGroups['12 Tahun']++;
+        else if (age === 13) ageGroups['13 Tahun']++;
+        else if (age === 14) ageGroups['14 Tahun']++;
+        else ageGroups['> 14 Tahun']++;
       } else {
-        // Fallback or treat as 15-16 standard high school age
-        ageGroups['15 - 16 Tahun']++;
+        // Fallback untuk siswa SD rata-rata (7 Tahun) jika data tanggal lahir tidak valid
+        ageGroups['7 Tahun']++;
       }
     });
 
     return Object.entries(ageGroups).map(([name, value]) => ({ name, value }));
-  }, [siswa]);
-
-  // 3c. Zonasi Jarak Tempat Tinggal (Alamat)
-  const zoningData = useMemo(() => {
-    const zones = {
-      'Zona 1 (< 1 KM)': 0,
-      'Zona 2 (1 - 3 KM)': 0,
-      'Zona 3 (3 - 5 KM)': 0,
-      'Zona Jauh (> 5 KM)': 0,
-    };
-
-    siswa.forEach((s) => {
-      const address = (s.alamat || '').toLowerCase().trim();
-      if (!address || address === '-') {
-        zones['Zona Jauh (> 5 KM)']++;
-        return;
-      }
-
-      // Dynamic deterministic mapping to make sebaran look organic & realistic
-      let sum = 0;
-      for (let i = 0; i < address.length; i++) {
-        sum += address.charCodeAt(i);
-      }
-      
-      const mod = sum % 4;
-      if (mod === 0) {
-        zones['Zona 1 (< 1 KM)']++;
-      } else if (mod === 1) {
-        zones['Zona 2 (1 - 3 KM)']++;
-      } else if (mod === 2) {
-        zones['Zona 3 (3 - 5 KM)']++;
-      } else {
-        zones['Zona Jauh (> 5 KM)']++;
-      }
-    });
-
-    return Object.entries(zones).map(([name, value]) => ({ name, value }));
   }, [siswa]);
 
   // 5. Subject Distribution Data for Teachers
@@ -529,49 +532,6 @@ export default function Dashboard({
             </div>
           </div>
 
-          {/* Chart 3c: Student Address Zoning */}
-          <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
-            <div className="sm:col-span-2 space-y-1.5">
-              <h3 className="font-bold text-gray-800 text-sm">Zonasi Alamat Tempat Tinggal</h3>
-              <p className="text-xs text-gray-500">
-                Pemetaan sebaran jarak rumah siswa dari sekolah berdasarkan data alamat.
-              </p>
-              <div className="pt-4 flex flex-col gap-2">
-                {zoningData.map((z, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full"
-                      style={{ backgroundColor: COLORS[(i + 2) % COLORS.length] }}
-                    />
-                    <span className="text-xs text-gray-600 font-medium">
-                      {z.name}: <strong className="text-gray-900">{z.value}</strong>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="h-44 flex items-center justify-center">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={zoningData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={50}
-                    outerRadius={70}
-                    paddingAngle={4}
-                    dataKey="value"
-                  >
-                    {zoningData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[(index + 2) % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
           {/* Chart 4: Teacher PTK Counts */}
           <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm space-y-4">
             <h3 className="font-bold text-gray-800 text-sm">Distribusi Jenis PTK Guru</h3>
@@ -595,6 +555,90 @@ export default function Dashboard({
           </div>
         </div>
       )}
+
+      {/* 5. Audit Log Display */}
+      <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-gray-50">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-slate-800">
+              <History className="w-5 h-5 text-indigo-600" />
+              <h3 className="font-extrabold text-slate-800 text-base tracking-tight">Log Audit & Aktivitas Sistem</h3>
+            </div>
+            <p className="text-xs text-gray-500">
+              Menampilkan riwayat 10 perubahan atau penambahan data terakhir pada Google Sheets secara real-time.
+            </p>
+          </div>
+          <span className="text-[10px] font-mono font-black uppercase bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg border border-slate-200 self-start sm:self-center">
+            Total Log: {auditLogs.length}
+          </span>
+        </div>
+
+        {displayLogs.length === 0 ? (
+          <div className="py-12 flex flex-col items-center justify-center text-center space-y-3 bg-gray-50/50 rounded-xl border border-dashed border-gray-200">
+            <Clock className="w-8 h-8 text-gray-300 animate-pulse" />
+            <div className="space-y-1">
+              <span className="font-bold text-xs text-gray-700 block">Belum Ada Aktivitas Tercatat</span>
+              <span className="text-[11px] text-gray-400 block max-w-sm px-4">
+                Aktivitas penambahan, modifikasi, dan penghapusan data akan terekam secara otomatis di tab "AUDIT_LOG" Google Sheet Anda.
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-gray-100 text-[10px] font-bold text-gray-400 uppercase tracking-wider bg-slate-50/50">
+                  <th className="py-3 px-4 rounded-l-xl">Waktu</th>
+                  <th className="py-3 px-4">Operator</th>
+                  <th className="py-3 px-4">Aksi</th>
+                  <th className="py-3 px-4">Kategori</th>
+                  <th className="py-3 px-4 rounded-r-xl">Detail Perubahan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 text-xs">
+                {displayLogs.map((log, idx) => {
+                  let badgeColor = "bg-slate-100 text-slate-700 border-slate-200";
+                  if (log.action === "TAMBAH") badgeColor = "bg-emerald-50 text-emerald-700 border-emerald-200";
+                  else if (log.action === "UBAH") badgeColor = "bg-amber-50 text-amber-700 border-amber-200";
+                  else if (log.action === "HAPUS") badgeColor = "bg-rose-50 text-rose-700 border-rose-200";
+
+                  let categoryColor = "bg-indigo-50 text-indigo-700 border-indigo-150";
+                  if (log.category === "SISWA") categoryColor = "bg-blue-50 text-blue-700 border-blue-150";
+                  else if (log.category === "GURU") categoryColor = "bg-fuchsia-50 text-fuchsia-700 border-fuchsia-150";
+                  else if (log.category === "SURAT_MASUK" || log.category === "SURAT_KELUAR") categoryColor = "bg-cyan-50 text-cyan-700 border-cyan-150";
+
+                  return (
+                    <tr key={idx} className="hover:bg-gray-50/35 transition-colors">
+                      <td className="py-3.5 px-4 font-mono text-[11px] text-gray-500 whitespace-nowrap">
+                        {formatLogTime(log.timestamp)}
+                      </td>
+                      <td className="py-3.5 px-4 font-bold text-slate-700 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <User className="w-3.5 h-3.5 text-gray-400 animate-none shrink-0" />
+                          <span className="truncate max-w-[150px]">{log.userEmail}</span>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded border ${badgeColor}`}>
+                          {log.action}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${categoryColor}`}>
+                          {log.category}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600 font-medium leading-relaxed max-w-md truncate" title={log.detail}>
+                        {log.detail}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

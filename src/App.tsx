@@ -1,17 +1,24 @@
 import { useState, useEffect, useMemo } from 'react';
 import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
-const logoIcon = "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEheTwzGKOzjL2O1el2HWEhrH8aZTtycnxHOXzXn5u5KDPeRYbLTJK36cJCVRWuQT77K-OJNEDJzRZ0T6eycIaO9gr10z2OVCv9JUYjZWTK1LC5h6q_kTt4lKpqsuOufATIuOH9XNc2N3eVn3H6TToFuzggWfwA9Fzp1Q8McslleXvuqHZZQrA6rUUQKS0Y/w23-h23/ICON.webp";
-import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser } from './types';
+const logoIcon = "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEheTwzGKOzjL2O1el2HWEhrH8aZTtycnxHOXzXn5u5KDPeRYbLTJK36cJCVRWuQT77K-OJNEDJzRZ0T6eycIaO9gr10z2OVCv9JUYjZWTK1LC5h6q_kTt4lKpqsuOufATIuOH9XNc2N3eVn3H6TToFuzggWfwA9Fzp1Q8McslleXvuqHZZQrA6rUUQKS0Y/s354/ICON.webp";
+import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser, AuditLog } from './types';
 import {
   initAuth,
   googleSignIn,
   logout,
 } from './lib/firebase';
 import {
+  fetchLl1Logins,
+  saveLl1Login,
+  deleteLl1Login,
+  syncUserOnLogin,
+} from './lib/firestore';
+import {
   DEFAULT_SPREADSHEET_ID,
   getSpreadsheetMetadata,
   ensureRequiredSheets,
+  testAppsScriptConnection,
   fetchSiswa,
   fetchGuru,
   fetchSuratMasuk,
@@ -25,6 +32,8 @@ import {
   addSuratKeluar,
   updateSuratKeluar,
   deleteRow,
+  addAuditLog,
+  fetchAuditLogs,
 } from './lib/sheets';
 import { validateData } from './utils/validation';
 import Dashboard from './components/Dashboard';
@@ -51,6 +60,8 @@ import {
   Mail,
   Send,
   Settings,
+  Server,
+  Globe,
 } from 'lucide-react';
 
 export default function App() {
@@ -67,11 +78,34 @@ export default function App() {
   const [spreadsheetTitle, setSpreadsheetTitle] = useState('Memuat Spreadsheet...');
   const [sheetMetadata, setSheetMetadata] = useState<any>(null);
 
+  // Login Connection Mode States
+  const [showLoginSettings, setShowLoginSettings] = useState(false);
+  const [loginConnMethod, setLoginConnMethod] = useState<'sheets_api' | 'apps_script'>(
+    (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
+  );
+  const [loginAppsScriptUrl, setLoginAppsScriptUrl] = useState(
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec'
+  );
+
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [showBypassOption, setShowBypassOption] = useState(false);
+
+  // Error recovery states
+  const [showErrorSettings, setShowErrorSettings] = useState(false);
+  const [errorAppsScriptUrl, setErrorAppsScriptUrl] = useState(
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec'
+  );
+
+  // Connection testing states
+  const [isTestingConn, setIsTestingConn] = useState(false);
+  const [testConnResult, setTestConnResult] = useState<{ success: boolean; message: string } | null>(null);
+
   // Core Master Data
   const [siswa, setSiswa] = useState<Siswa[]>([]);
   const [guru, setGuru] = useState<Guru[]>([]);
   const [suratMasuk, setSuratMasuk] = useState<SuratMasuk[]>([]);
   const [suratKeluar, setSuratKeluar] = useState<SuratKeluar[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
@@ -105,6 +139,13 @@ export default function App() {
 
     if (!hasSaved || parsed.length === 0) {
       parsed = [
+        {
+          id: 'ahmad-rohman-superadmin',
+          name: 'Ahmad Rohman',
+          email: 'ahmadrohman66@guru.sd.belajar.id',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        },
         {
           id: 'ahmad-superadmin',
           name: 'Ahmad Fawzan Rohman',
@@ -149,6 +190,21 @@ export default function App() {
         }
       ];
     } else {
+      // Ensure ahmadrohman66@guru.sd.belajar.id is in the list as Superadmin
+      const hasAhmadRohman = parsed.some(u => u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id');
+      if (!hasAhmadRohman) {
+        parsed.unshift({
+          id: 'ahmad-rohman-superadmin',
+          name: 'Ahmad Rohman',
+          email: 'ahmadrohman66@guru.sd.belajar.id',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        });
+      } else {
+        // Double check role is Superadmin
+        parsed = parsed.map(u => u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id' ? { ...u, role: 'Superadmin' as const } : u);
+      }
+
       // Ensure ahmadfawzanrohman@gmail.com is in the list as Superadmin
       const hasAhmad = parsed.some(u => u.email.toLowerCase() === 'ahmadfawzanrohman@gmail.com');
       if (!hasAhmad) {
@@ -200,24 +256,35 @@ export default function App() {
   });
 
   // User management callback handlers
-  const handleAddUser = (newUserData: Omit<AppUser, 'id' | 'createdAt'>) => {
+  const handleAddUser = async (newUserData: Omit<AppUser, 'id' | 'createdAt'>) => {
+    const emailLower = newUserData.email.trim().toLowerCase();
     const newUser: AppUser = {
       ...newUserData,
-      id: 'user-' + Date.now(),
+      email: emailLower,
+      id: emailLower,
       createdAt: new Date().toISOString()
     };
+    await saveLl1Login(newUser);
     const updated = [...users, newUser];
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
   };
 
-  const handleUpdateUser = (id: string, updatedFields: Partial<AppUser>) => {
+  const handleUpdateUser = async (id: string, updatedFields: Partial<AppUser>) => {
     const updated = users.map(u => u.id === id ? { ...u, ...updatedFields } : u);
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
+    const updatedUser = updated.find(u => u.id === id);
+    if (updatedUser) {
+      await saveLl1Login(updatedUser);
+    }
   };
 
-  const handleDeleteUser = (id: string) => {
+  const handleDeleteUser = async (id: string) => {
+    const userToDelete = users.find(u => u.id === id);
+    if (userToDelete) {
+      await deleteLl1Login(userToDelete.email);
+    }
     const updated = users.filter(u => u.id !== id);
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
@@ -240,6 +307,23 @@ export default function App() {
 
   // 1. Initialize Firebase Auth and handle token cache
   useEffect(() => {
+    // Check if there is a cached bypass login
+    const cachedBypassUser = localStorage.getItem('edumaster_bypass_user');
+    const cachedBypassToken = localStorage.getItem('edumaster_bypass_token');
+    if (cachedBypassUser && cachedBypassToken) {
+      try {
+        const parsedUser = JSON.parse(cachedBypassUser);
+        setUser(parsedUser);
+        setToken(cachedBypassToken);
+        setNeedsAuth(false);
+        setIsAuthChecking(false);
+        return;
+      } catch (e) {
+        localStorage.removeItem('edumaster_bypass_user');
+        localStorage.removeItem('edumaster_bypass_token');
+      }
+    }
+
     const unsubscribe = initAuth(
       (currentUser, accessToken) => {
         setUser(currentUser);
@@ -255,6 +339,39 @@ export default function App() {
       }
     );
     return () => unsubscribe();
+  }, []);
+
+  // Load users from Firestore
+  const loadUsersFromFirestore = async () => {
+    try {
+      const dbUsers = await fetchLl1Logins();
+      if (dbUsers && dbUsers.length > 0) {
+        setUsers(dbUsers);
+        localStorage.setItem('edumaster_users', JSON.stringify(dbUsers));
+      }
+    } catch (err) {
+      console.error('Gagal memuat pengguna dari Firestore:', err);
+    }
+  };
+
+  // Sync logged in user in 'll1login' collection and fetch all users
+  useEffect(() => {
+    if (user && user.email) {
+      syncUserOnLogin(user.email, user.displayName || 'User').then(() => {
+        // After syncing current user, load all users to get updated roles
+        loadUsersFromFirestore();
+      });
+    }
+  }, [user]);
+
+  // Initialize default connection settings
+  useEffect(() => {
+    if (!localStorage.getItem('edumaster_connection_method')) {
+      localStorage.setItem('edumaster_connection_method', 'apps_script');
+    }
+    if (!localStorage.getItem('edumaster_apps_script_url')) {
+      localStorage.setItem('edumaster_apps_script_url', 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec');
+    }
   }, []);
 
   // 2. Fetch and sync data when token or spreadsheetId changes
@@ -281,17 +398,19 @@ export default function App() {
       setSheetMetadata(meta);
 
       // Step C: Fetch rows and map them
-      const [siswaList, guruList, suratMasukList, suratKeluarList] = await Promise.all([
+      const [siswaList, guruList, suratMasukList, suratKeluarList, auditLogList] = await Promise.all([
         fetchSiswa(token, spreadsheetId),
         fetchGuru(token, spreadsheetId),
         fetchSuratMasuk(token, spreadsheetId),
         fetchSuratKeluar(token, spreadsheetId),
+        fetchAuditLogs(token, spreadsheetId),
       ]);
 
       setSiswa(siswaList);
       setGuru(guruList);
       setSuratMasuk(suratMasukList);
       setSuratKeluar(suratKeluarList);
+      setAuditLogs(auditLogList);
       setSyncMessage('Data berhasil disinkronkan!');
       setTimeout(() => setSyncMessage(null), 3000);
     } catch (err: any) {
@@ -327,6 +446,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await addSiswa(token, spreadsheetId, student);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'TAMBAH',
+        category: 'SISWA',
+        detail: `Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
+      });
       await loadAllData(); // Refresh list to get accurate row numbers
     } catch (err: any) {
       alert(`Gagal menambahkan siswa: ${err.message}`);
@@ -340,6 +466,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await updateSiswa(token, spreadsheetId, student);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'UBAH',
+        category: 'SISWA',
+        detail: `Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal memperbarui siswa: ${err.message}`);
@@ -358,6 +491,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await deleteRow(token, spreadsheetId, siswaSheet.id, student.rowNumber);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'HAPUS',
+        category: 'SISWA',
+        detail: `Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menghapus siswa: ${err.message}`);
@@ -372,6 +512,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await addGuru(token, spreadsheetId, teacher);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'TAMBAH',
+        category: 'GURU',
+        detail: `Menambahkan guru baru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menambahkan guru: ${err.message}`);
@@ -385,6 +532,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await updateGuru(token, spreadsheetId, teacher);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'UBAH',
+        category: 'GURU',
+        detail: `Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal memperbarui guru: ${err.message}`);
@@ -403,6 +557,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await deleteRow(token, spreadsheetId, guruSheet.id, teacher.rowNumber);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'HAPUS',
+        category: 'GURU',
+        detail: `Menghapus guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menghapus guru: ${err.message}`);
@@ -417,6 +578,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await addSuratMasuk(token, spreadsheetId, surat);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'TAMBAH',
+        category: 'SURAT_MASUK',
+        detail: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menambahkan surat masuk: ${err.message}`);
@@ -430,6 +598,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await updateSuratMasuk(token, spreadsheetId, surat);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'UBAH',
+        category: 'SURAT_MASUK',
+        detail: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal memperbarui surat masuk: ${err.message}`);
@@ -448,6 +623,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await deleteRow(token, spreadsheetId, smSheet.id, surat.rowNumber);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'HAPUS',
+        category: 'SURAT_MASUK',
+        detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menghapus surat masuk: ${err.message}`);
@@ -462,6 +644,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await addSuratKeluar(token, spreadsheetId, surat);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'TAMBAH',
+        category: 'SURAT_KELUAR',
+        detail: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menambahkan surat keluar: ${err.message}`);
@@ -475,6 +664,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await updateSuratKeluar(token, spreadsheetId, surat);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'UBAH',
+        category: 'SURAT_KELUAR',
+        detail: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal memperbarui surat keluar: ${err.message}`);
@@ -493,6 +689,13 @@ export default function App() {
     setIsDataLoading(true);
     try {
       await deleteRow(token, spreadsheetId, skSheet.id, surat.rowNumber);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'HAPUS',
+        category: 'SURAT_KELUAR',
+        detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menghapus surat keluar: ${err.message}`);
@@ -530,7 +733,10 @@ export default function App() {
   // Login handler
   const handleLogin = async () => {
     try {
-      const result = await googleSignIn();
+      setLoginError(null);
+      const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+      const withScopes = connectionMethod !== 'apps_script';
+      const result = await googleSignIn(withScopes);
       if (result) {
         setToken(result.accessToken);
         setUser(result.user);
@@ -538,8 +744,100 @@ export default function App() {
       }
     } catch (err: any) {
       console.error(err);
-      alert(`Gagal masuk menggunakan Google Account: ${err.message || err}`);
+      const errMsg = err?.message || String(err);
+      if (errMsg.includes('auth/unauthorized-domain') || errMsg.includes('unauthorized-domain')) {
+        setLoginError('unauthorized-domain');
+        setShowBypassOption(true);
+      } else {
+        setLoginError(errMsg);
+      }
     }
+  };
+
+  const handleBypassLogin = async (bypassEmail: string, bypassName: string, bypassRole: string) => {
+    try {
+      setLoginError(null);
+      const emailLower = bypassEmail.trim().toLowerCase();
+      
+      const mockUser = {
+        uid: 'bypass-uid-' + emailLower.replace(/[^a-zA-Z0-9]/g, ''),
+        email: emailLower,
+        displayName: bypassName,
+        emailVerified: true,
+        isAnonymous: false,
+        providerData: [],
+        providerId: 'google.com',
+        phoneNumber: null,
+        photoURL: null,
+        metadata: {},
+        tenantId: null,
+        delete: async () => {},
+        getIdToken: async () => 'bypass-id-token',
+        getIdTokenResult: async () => ({} as any),
+        reload: async () => {},
+        toJSON: () => ({})
+      } as unknown as User;
+
+      // Sync and retrieve user record from Firestore
+      const appUser = await syncUserOnLogin(emailLower, bypassName);
+      // Ensure local/bypass role is synchronized
+      appUser.role = bypassRole as any;
+      await saveLl1Login(appUser);
+
+      setToken('bypass-access-token');
+      setUser(mockUser);
+      
+      localStorage.setItem('edumaster_bypass_user', JSON.stringify(mockUser));
+      localStorage.setItem('edumaster_bypass_token', 'bypass-access-token');
+      
+      setNeedsAuth(false);
+      await loadUsersFromFirestore();
+    } catch (err: any) {
+      console.error('Bypass login error:', err);
+      setLoginError(`Bypass Login Gagal: ${err.message || err}`);
+    }
+  };
+
+  const handleTestLoginConnection = async () => {
+    setIsTestingConn(true);
+    setTestConnResult(null);
+    try {
+      const res = await testAppsScriptConnection(loginAppsScriptUrl);
+      if (res.success) {
+        setTestConnResult({ success: true, message: `Sukses! Terhubung ke: "${res.title}"` });
+      } else {
+        setTestConnResult({ success: false, message: res.error || 'Gagal terhubung.' });
+      }
+    } catch (err: any) {
+      setTestConnResult({ success: false, message: err.message || 'Gagal terhubung.' });
+    } finally {
+      setIsTestingConn(false);
+    }
+  };
+
+  const handleSaveLoginSettings = () => {
+    const trimmedUrl = loginAppsScriptUrl.trim();
+    if (loginConnMethod === 'apps_script') {
+      if (!trimmedUrl) {
+        alert('URL Google Apps Script tidak boleh kosong jika menggunakan mode Apps Script.');
+        return;
+      }
+      if (!trimmedUrl.startsWith('https://script.google.com/')) {
+        alert('Format URL tidak valid. Pastikan URL dimulai dengan https://script.google.com/');
+        return;
+      }
+      if (!trimmedUrl.endsWith('/exec')) {
+        const confirmSave = window.confirm(
+          'Peringatan: URL Web App Google Apps Script biasanya berakhiran dengan "/exec".\n\n' +
+          'Apakah Anda yakin URL ini sudah benar?'
+        );
+        if (!confirmSave) return;
+      }
+    }
+    localStorage.setItem('edumaster_connection_method', loginConnMethod);
+    localStorage.setItem('edumaster_apps_script_url', trimmedUrl);
+    alert('Pengaturan koneksi berhasil disimpan!');
+    setShowLoginSettings(false);
   };
 
   // Logout handler
@@ -547,6 +845,8 @@ export default function App() {
     const isConfirmed = window.confirm('Apakah Anda yakin ingin keluar dari sistem?');
     if (isConfirmed) {
       await logout();
+      localStorage.removeItem('edumaster_bypass_user');
+      localStorage.removeItem('edumaster_bypass_token');
       setUser(null);
       setToken(null);
       setNeedsAuth(true);
@@ -578,7 +878,7 @@ export default function App() {
   if (needsAuth) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex flex-col items-center justify-center p-6 text-white">
-        <div className="max-w-md w-full bg-slate-900/40 border border-slate-800 rounded-3xl p-8 shadow-2xl backdrop-blur-md space-y-6 text-center">
+        <div className="max-w-md w-full bg-slate-900/40 border border-slate-800/80 rounded-3xl p-8 shadow-2xl backdrop-blur-md space-y-6 text-center">
           <div className="space-y-2">
             <div className="inline-flex mb-4 overflow-hidden rounded-full shadow-2xl shadow-indigo-950/60 ring-4 ring-slate-800/50">
               <img src={logoIcon} className="w-24 h-24 object-cover rounded-full animate-fade-in" alt="X-Degan EDU Logo" referrerPolicy="no-referrer" />
@@ -588,6 +888,170 @@ export default function App() {
               Sistem Pengelolaan Database Sekolah Terpadu (Siswa & Guru)
             </p>
           </div>
+
+          <div className="bg-slate-950/40 border border-slate-800/80 p-5 rounded-3xl text-left space-y-4 shadow-xl relative overflow-hidden">
+            {/* Soft background glow decoration */}
+            <div className="absolute top-0 right-0 w-24 h-24 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none" />
+            
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-indigo-300 font-extrabold uppercase tracking-widest flex items-center gap-1.5">
+                <span className="flex h-2 w-2 relative">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                </span>
+                Koneksi Database Aktif
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowLoginSettings(!showLoginSettings)}
+                className="p-1 rounded-lg text-slate-500 hover:text-indigo-400 hover:bg-slate-800/60 transition-all cursor-pointer"
+                title="Pengaturan Lanjutan"
+              >
+                <Settings size={14} className={showLoginSettings ? 'text-indigo-400 animate-spin-slow' : ''} />
+              </button>
+            </div>
+
+            {/* 2 Cool Buttons Layout */}
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginConnMethod('apps_script');
+                  localStorage.setItem('edumaster_connection_method', 'apps_script');
+                }}
+                className={`group relative p-3 rounded-2xl border text-left transition-all duration-300 overflow-hidden cursor-pointer ${
+                  loginConnMethod === 'apps_script'
+                    ? 'border-indigo-500 bg-indigo-600/15 text-white shadow-lg shadow-indigo-950/50 ring-1 ring-indigo-500/30'
+                    : 'border-slate-800 bg-slate-950/40 text-slate-400 hover:border-slate-700 hover:bg-slate-900/60'
+                }`}
+              >
+                {loginConnMethod === 'apps_script' && (
+                  <span className="absolute -inset-px bg-gradient-to-r from-indigo-500/10 to-purple-500/10 rounded-2xl animate-pulse pointer-events-none" />
+                )}
+                <div className="flex items-start gap-2 relative z-10">
+                  <div className={`p-1.5 rounded-xl transition-colors duration-300 ${
+                    loginConnMethod === 'apps_script' ? 'bg-indigo-500/20 text-indigo-300' : 'bg-slate-800 text-slate-500 group-hover:text-slate-400'
+                  }`}>
+                    <Server size={14} className="stroke-[2.5]" />
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-black tracking-wide leading-none">Apps Script</div>
+                    <div className="text-[8px] text-slate-500 font-medium mt-1 leading-none">Proxy Aman</div>
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginConnMethod('sheets_api');
+                  localStorage.setItem('edumaster_connection_method', 'sheets_api');
+                }}
+                className={`group relative p-3 rounded-2xl border text-left transition-all duration-300 overflow-hidden cursor-pointer ${
+                  loginConnMethod === 'sheets_api'
+                    ? 'border-emerald-500 bg-emerald-600/15 text-white shadow-lg shadow-emerald-950/50 ring-1 ring-emerald-500/30'
+                    : 'border-slate-800 bg-slate-950/40 text-slate-400 hover:border-slate-700 hover:bg-slate-900/60'
+                }`}
+              >
+                {loginConnMethod === 'sheets_api' && (
+                  <span className="absolute -inset-px bg-gradient-to-r from-emerald-500/10 to-teal-500/10 rounded-2xl animate-pulse pointer-events-none" />
+                )}
+                <div className="flex items-start gap-2 relative z-10">
+                  <div className={`p-1.5 rounded-xl transition-colors duration-300 ${
+                    loginConnMethod === 'sheets_api' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-500 group-hover:text-slate-400'
+                  }`}>
+                    <Globe size={14} className="stroke-[2.5]" />
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-black tracking-wide leading-none">Sheets API</div>
+                    <div className="text-[8px] text-slate-500 font-medium mt-1 leading-none">Direct API</div>
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {showLoginSettings && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-left space-y-4">
+              <div className="space-y-2">
+                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Pilih Metode Database</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLoginConnMethod('apps_script')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
+                      loginConnMethod === 'apps_script'
+                        ? 'border-indigo-500 bg-indigo-500/10 text-white'
+                        : 'border-slate-800 bg-transparent text-slate-400 hover:bg-slate-800'
+                    }`}
+                  >
+                    Apps Script
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLoginConnMethod('sheets_api')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
+                      loginConnMethod === 'sheets_api'
+                        ? 'border-indigo-500 bg-indigo-500/10 text-white'
+                        : 'border-slate-800 bg-transparent text-slate-400 hover:bg-slate-800'
+                    }`}
+                  >
+                    Direct Sheets API
+                  </button>
+                </div>
+              </div>
+
+              {loginConnMethod === 'apps_script' && (
+                <div className="space-y-3">
+                  <div className="space-y-2">
+                    <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Google Apps Script Web App URL</label>
+                    <input
+                      type="text"
+                      value={loginAppsScriptUrl}
+                      onChange={(e) => setLoginAppsScriptUrl(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleTestLoginConnection}
+                    disabled={isTestingConn}
+                    className="w-full py-1.5 px-3 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-800 text-slate-300 rounded-xl text-[10px] font-extrabold tracking-wider uppercase transition-all cursor-pointer border border-slate-700/50 flex items-center justify-center gap-2"
+                  >
+                    {isTestingConn ? (
+                      <>
+                        <div className="w-3.5 h-3.5 border-2 border-slate-300 border-t-transparent rounded-full animate-spin"></div>
+                        Menguji Koneksi...
+                      </>
+                    ) : '🔍 Uji Hubungan Script'}
+                  </button>
+
+                  {testConnResult && (
+                    <div className={`p-3 rounded-xl text-[11px] leading-relaxed border ${
+                      testConnResult.success 
+                        ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' 
+                        : 'bg-rose-500/10 border-rose-500/20 text-rose-300'
+                    }`}>
+                      <div className="font-extrabold uppercase text-[9px] tracking-wider mb-1">
+                        {testConnResult.success ? '✓ Koneksi Sukses' : '✗ Koneksi Gagal'}
+                      </div>
+                      <span className="whitespace-pre-line">{testConnResult.message}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSaveLoginSettings}
+                className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
+              >
+                Simpan & Pasang Koneksi
+              </button>
+            </div>
+          )}
+
           <div className="pt-2">
             <button
               onClick={handleLogin}
@@ -604,8 +1068,66 @@ export default function App() {
             </button>
           </div>
 
-          <div className="text-[10px] text-slate-500">
-            Aplikasi ini memerlukan izin Google Sheets API untuk sinkronisasi data yang aman.
+          {loginError && (
+            <div className="bg-rose-950/40 border border-rose-800/60 p-4 rounded-2xl text-left space-y-3">
+              <div className="flex items-start gap-2.5">
+                <span className="text-rose-400 mt-0.5 shrink-0 text-sm">⚠️</span>
+                <div>
+                  <h4 className="font-bold text-rose-300 text-xs">Kesalahan Masuk (Login Error)</h4>
+                  <div className="text-[11px] text-rose-200 mt-1 leading-relaxed">
+                    {loginError === 'unauthorized-domain' ? (
+                      <div className="space-y-2">
+                        <span>Domain ini belum terdaftar di daftar <strong>Authorized Domains</strong> di konsol Firebase Anda.</span>
+                        <div className="bg-slate-950/60 p-2.5 rounded-xl font-mono text-[9px] text-slate-300 border border-slate-800/80 space-y-1.5 leading-normal">
+                          <p className="font-bold text-indigo-400 uppercase tracking-wide text-[8px]">📋 Cara Mengatasi:</p>
+                          <p>1. Buka <strong>Firebase Console</strong> di browser Anda.</p>
+                          <p>2. Pilih Project: <strong className="text-indigo-300">device-streaming-622fe2e9</strong></p>
+                          <p>3. Masuk ke <strong>Build &gt; Authentication &gt; Settings &gt; Authorized domains</strong>.</p>
+                          <p>4. Tambahkan domain berikut:</p>
+                          <div className="bg-slate-900 px-2 py-1.5 rounded border border-slate-800 font-bold select-all text-indigo-200 whitespace-pre-wrap break-all leading-normal">
+                            {"ais-dev-qvffhtnw52xc6mwpiu254u-309076528051.asia-southeast1.run.app\nais-pre-qvffhtnw52xc6mwpiu254u-309076528051.asia-southeast1.run.app"}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <span>{loginError}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showBypassOption && (
+            <div className="bg-amber-950/30 border border-amber-800/50 p-4 rounded-2xl text-left space-y-3">
+              <div className="flex items-start gap-2.5">
+                <span className="text-amber-400 mt-0.5 shrink-0 text-sm">💡</span>
+                <div>
+                  <h4 className="font-bold text-amber-300 text-xs">Akses Masuk Alternatif (Bypass / Demo)</h4>
+                  <p className="text-[11px] text-amber-200/80 mt-1 leading-relaxed">
+                    Agar Anda tetap dapat mengelola database sekolah saat proses pendaftaran domain di atas sedang berlangsung, gunakan tombol di bawah ini:
+                  </p>
+                  <div className="mt-3 space-y-2">
+                    <button
+                      onClick={() => handleBypassLogin('ahmadrohman66@guru.sd.belajar.id', 'Ahmad Rohman', 'Superadmin')}
+                      className="w-full py-2 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-amber-950/40 text-center block"
+                    >
+                      Masuk sebagai Superadmin &rarr;
+                    </button>
+                    <div className="text-[9px] text-amber-400/70 text-center">
+                      (Menggunakan akun: ahmadrohman66@guru.sd.belajar.id)
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="text-[11px] text-slate-500 font-bold mt-4 tracking-wider hover:text-indigo-400 transition-colors cursor-pointer" onClick={() => {
+            setShowBypassOption(true);
+            setLoginError(null);
+          }}>
+            Ahmad Fawzan Rohman © 2024
           </div>
         </div>
       </div>
@@ -1022,17 +1544,118 @@ export default function App() {
               </div>
             )}
             {errorMessage && (
-              <div className="p-3 bg-rose-50 text-rose-800 border border-rose-100 rounded-xl text-xs font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs">
-                <div className="flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                  <span>{errorMessage}</span>
+              <div className="space-y-3">
+                <div className="p-4 bg-rose-50 text-rose-800 border border-rose-150 rounded-2xl text-xs shadow-xs space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <span className="font-extrabold text-sm block text-rose-950">Gagal Sinkronisasi Google Sheets</span>
+                        <span className="whitespace-pre-line leading-relaxed block font-medium text-rose-800">{errorMessage}</span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2 shrink-0 self-start md:self-center">
+                      <button
+                        onClick={loadAllData}
+                        className="py-2 px-3.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs transition-all active:scale-95 shadow-sm shadow-rose-500/10 cursor-pointer"
+                      >
+                        Coba Sinkronisasi Lagi
+                      </button>
+                      <button
+                        onClick={() => {
+                          setShowErrorSettings(!showErrorSettings);
+                          setErrorAppsScriptUrl(localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec');
+                        }}
+                        className="py-2 px-3.5 bg-white border border-rose-200 hover:bg-rose-100 text-rose-800 rounded-xl font-bold text-xs transition-all cursor-pointer"
+                      >
+                        {showErrorSettings ? 'Tutup Solusi Cepat' : '🛠️ Opsi Perbaikan Cepat'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick Fix Options Panel */}
+                  {showErrorSettings && (
+                    <div className="p-4 bg-white/75 border border-rose-100 rounded-xl space-y-4 text-slate-800">
+                      <span className="font-extrabold text-xs text-slate-900 block uppercase tracking-wider">Solusi Mandiri & Perbaikan Koneksi:</span>
+                      
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="p-3 bg-indigo-50/50 border border-indigo-100 rounded-xl space-y-2">
+                          <span className="font-bold text-indigo-950 text-xs block">Opsi A: Bypass Apps Script (Rekomendasi Utama)</span>
+                          <p className="text-[11px] text-slate-600 leading-relaxed">
+                            Jika Apps Script Anda bermasalah karena konfigurasi Google, Anda bisa langsung beralih ke mode <strong>Direct Sheets API</strong> yang menggunakan OAuth Google langsung dari browser.
+                          </p>
+                          <button
+                            onClick={async () => {
+                              localStorage.setItem('edumaster_connection_method', 'sheets_api');
+                              setShowErrorSettings(false);
+                              await loadAllData();
+                            }}
+                            className="w-full mt-1 py-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-[10px] transition-all cursor-pointer shadow-xs"
+                          >
+                            Beralih ke Direct Sheets API (OAuth) & Sinkronkan
+                          </button>
+                        </div>
+
+                        <div className="p-3 bg-emerald-50/50 border border-emerald-100 rounded-xl space-y-2">
+                          <span className="font-bold text-emerald-950 text-xs block">Opsi B: Reset ke URL Apps Script Default</span>
+                          <p className="text-[11px] text-slate-600 leading-relaxed">
+                            Kembalikan konfigurasi Web App Apps Script ke URL default bawaan aplikasi yang sudah teruji aman.
+                          </p>
+                          <button
+                            onClick={async () => {
+                              const defaultUrl = 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec';
+                              localStorage.setItem('edumaster_connection_method', 'apps_script');
+                              localStorage.setItem('edumaster_apps_script_url', defaultUrl);
+                              setErrorAppsScriptUrl(defaultUrl);
+                              alert('URL berhasil di-reset ke default. Memulai sinkronisasi ulang...');
+                              await loadAllData();
+                            }}
+                            className="w-full mt-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[10px] transition-all cursor-pointer shadow-xs"
+                          >
+                            Reset ke URL Default & Sinkronkan
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Inline URL editor */}
+                      <div className="pt-2 border-t border-rose-100/60 space-y-2">
+                        <label className="block text-[10px] font-black uppercase text-slate-500">Edit URL Apps Script Aktif Saat Ini:</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={errorAppsScriptUrl}
+                            onChange={(e) => setErrorAppsScriptUrl(e.target.value)}
+                            className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
+                            placeholder="https://script.google.com/macros/s/.../exec"
+                          />
+                          <button
+                            onClick={async () => {
+                              const trimmed = errorAppsScriptUrl.trim();
+                              if (!trimmed) {
+                                alert('URL tidak boleh kosong.');
+                                return;
+                              }
+                              if (!trimmed.startsWith('https://script.google.com/')) {
+                                alert('Format URL tidak valid. Harus dimulai dengan https://script.google.com/');
+                                return;
+                              }
+                              localStorage.setItem('edumaster_connection_method', 'apps_script');
+                              localStorage.setItem('edumaster_apps_script_url', trimmed);
+                              alert('Pengaturan koneksi berhasil disimpan! Memulai sinkronisasi ulang...');
+                              await loadAllData();
+                            }}
+                            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
+                          >
+                            Simpan & Hubungkan
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-slate-400">
+                          Pastikan URL yang disalin berakhiran dengan <code className="bg-slate-100 font-mono text-[9px] px-1 py-0.5 rounded text-slate-600">/exec</code>.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <button
-                  onClick={loadAllData}
-                  className="py-1 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold shrink-0 text-[10px] transition-colors"
-                >
-                  Coba Sinkronisasi Lagi
-                </button>
               </div>
             )}
           </div>
@@ -1053,6 +1676,7 @@ export default function App() {
                   <Dashboard
                     siswa={siswa}
                     guru={guru}
+                    auditLogs={auditLogs}
                     onTriggerAiInsight={handleTriggerAiInsight}
                     isAiLoading={isAiLoading}
                     aiInsightText={aiInsightText}

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AppUser, AppUserRole } from '../types';
+import { testAppsScriptConnection } from '../lib/sheets';
 import {
   Settings,
   Shield,
@@ -27,6 +28,7 @@ import {
   FolderOpen,
   LayoutGrid,
   List,
+  Copy,
 } from 'lucide-react';
 
 interface SettingsPanelProps {
@@ -71,6 +73,207 @@ export default function SettingsPanel({
 }: SettingsPanelProps) {
   // Navigation tabs within Settings
   const [activeSubTab, setActiveSubTab] = useState<'users' | 'prefixes' | 'spreadsheet' | 'drive'>('users');
+
+  const [connectionMethod, setConnectionMethod] = useState<'sheets_api' | 'apps_script'>(
+    (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
+  );
+  const [appsScriptUrl, setAppsScriptUrl] = useState(
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec'
+  );
+  const [tempAppsScriptUrl, setTempAppsScriptUrl] = useState(appsScriptUrl);
+  const [copiedScript, setCopiedScript] = useState(false);
+  const [connectionSaveSuccess, setConnectionSaveSuccess] = useState(false);
+
+  const [isTestingInPanel, setIsTestingInPanel] = useState(false);
+  const [panelTestResult, setPanelTestResult] = useState<{ success: boolean; message: string } | null>(null);
+
+  const handleTestPanelConnection = async () => {
+    setIsTestingInPanel(true);
+    setPanelTestResult(null);
+    try {
+      const res = await testAppsScriptConnection(tempAppsScriptUrl);
+      if (res.success) {
+        setPanelTestResult({ success: true, message: `Sukses! Terhubung ke: "${res.title}"` });
+      } else {
+        setPanelTestResult({ success: false, message: res.error || 'Gagal terhubung.' });
+      }
+    } catch (err: any) {
+      setPanelTestResult({ success: false, message: err.message || 'Gagal terhubung.' });
+    } finally {
+      setIsTestingInPanel(false);
+    }
+  };
+
+  const appsScriptCode = `/**
+ * Apps Script Web App Database Proxy for X-Degan EDU / EduMaster
+ * Paste this code into your Google Sheets Apps Script Editor (Extensions -> Apps Script).
+ * Deploy it as a Web App:
+ * 1. Click "Deploy" -> "New deployment"
+ * 2. Select type: "Web app"
+ * 3. Execute as: "Me" (your-email@gmail.com)
+ * 4. Who has access: "Anyone"
+ * 5. Click "Deploy" and authorize the script.
+ * 6. Copy the Web App URL and paste it into the settings page of X-Degan EDU.
+ */
+
+function doGet(e) {
+  return ContentService.createTextOutput(JSON.stringify({ 
+    success: true, 
+    message: "X-Degan EDU Apps Script Proxy is running! Please use POST requests for data operations." 
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  var response = { success: false, data: null, error: null };
+  try {
+    var requestData = JSON.parse(e.postData.contents);
+    var action = requestData.action;
+    var payload = requestData.payload || {};
+    
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    
+    if (action === "getMetadata") {
+      response.data = {
+        title: ss.getName(),
+        sheets: ss.getSheets().map(function(s) {
+          return { id: s.getSheetId(), title: s.getName() };
+        })
+      };
+      response.success = true;
+    }
+    
+    else if (action === "fetchRange") {
+      var rangeStr = payload.range;
+      var range = ss.getRange(rangeStr);
+      var values = range.getDisplayValues();
+      
+      var trimmedValues = [];
+      for (var i = 0; i < values.length; i++) {
+        var row = values[i];
+        var hasContent = row.some(function(cell) { return cell !== ""; });
+        if (hasContent) {
+          trimmedValues.push(row);
+        } else if (i === 0) {
+          trimmedValues.push(row);
+        }
+      }
+      response.data = { values: trimmedValues };
+      response.success = true;
+    }
+    
+    else if (action === "appendRow") {
+      var sheetName = payload.sheetName;
+      var values = payload.values;
+      var sheet = ss.getSheetByName(sheetName);
+      if (!sheet) throw new Error("Sheet '" + sheetName + "' tidak ditemukan.");
+      
+      sheet.appendRow(values[0]);
+      response.success = true;
+    }
+    
+    else if (action === "updateRange") {
+      var rangeStr = payload.range;
+      var values = payload.values;
+      var range = ss.getRange(rangeStr);
+      range.setValues(values);
+      response.success = true;
+    }
+    
+    else if (action === "deleteRow") {
+      var sheetName = payload.sheetName;
+      var rowNumber = payload.rowNumber;
+      if (payload.sheetId) {
+        var sheets = ss.getSheets();
+        for (var i = 0; i < sheets.length; i++) {
+          if (sheets[i].getSheetId() == payload.sheetId) {
+            sheetName = sheets[i].getName();
+            break;
+          }
+        }
+      }
+      var sheet = ss.getSheetByName(sheetName);
+      if (!sheet) throw new Error("Sheet '" + sheetName + "' tidak ditemukan.");
+      
+      sheet.deleteRow(rowNumber);
+      response.success = true;
+    }
+    
+    else if (action === "ensureRequiredSheets") {
+      var required = ["SISWA", "GURU", "SURAT_MASUK", "SURAT_KELUAR", "AUDIT_LOG"];
+      var headers = {
+        "SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
+        "GURU": ["NIP", "Nama", "Jenis Kelamin", "Mata Pelajaran", "Kelas Ajar", "Telepon", "Status"],
+        "SURAT_MASUK": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Diterima", "Pengirim", "Perihal", "Disposisi", "Status", "Link Arsip"],
+        "SURAT_KELUAR": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Dikirim", "Penerima", "Perihal", "Pembuat", "Status", "Link Arsip"],
+        "AUDIT_LOG": ["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"]
+      };
+      
+      required.forEach(function(name) {
+        var sheet = ss.getSheetByName(name);
+        if (!sheet) {
+          sheet = ss.insertSheet(name);
+          sheet.appendRow(headers[name]);
+        } else if (sheet.getLastRow() === 0) {
+          sheet.appendRow(headers[name]);
+        }
+      });
+      
+      response.data = {
+        title: ss.getName(),
+        sheets: ss.getSheets().map(function(s) {
+          return { id: s.getSheetId(), title: s.getName() };
+        })
+      };
+      response.success = true;
+    }
+    
+    else {
+      throw new Error("Action '" + action + "' tidak dikenal.");
+    }
+    
+  } catch (err) {
+    response.success = false;
+    response.error = err.toString();
+  }
+  
+  return ContentService.createTextOutput(JSON.stringify(response))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+
+  const handleCopyScript = () => {
+    navigator.clipboard.writeText(appsScriptCode);
+    setCopiedScript(true);
+    setTimeout(() => setCopiedScript(false), 2000);
+  };
+
+  const handleSaveConnectionSettings = () => {
+    const trimmedUrl = tempAppsScriptUrl.trim();
+    if (connectionMethod === 'apps_script') {
+      if (!trimmedUrl) {
+        alert('URL Google Apps Script tidak boleh kosong jika menggunakan mode Apps Script.');
+        return;
+      }
+      if (!trimmedUrl.startsWith('https://script.google.com/')) {
+        alert('Format URL tidak valid. Pastikan URL dimulai dengan https://script.google.com/');
+        return;
+      }
+      if (!trimmedUrl.endsWith('/exec')) {
+        const confirmSave = window.confirm(
+          'Peringatan: URL Web App Google Apps Script biasanya berakhiran dengan "/exec".\n\n' +
+          'Apakah Anda yakin URL ini sudah benar?'
+        );
+        if (!confirmSave) return;
+      }
+    }
+    localStorage.setItem('edumaster_connection_method', connectionMethod);
+    localStorage.setItem('edumaster_apps_script_url', trimmedUrl);
+    setAppsScriptUrl(trimmedUrl);
+    setConnectionSaveSuccess(true);
+    setTimeout(() => {
+      setConnectionSaveSuccess(false);
+      window.location.reload();
+    }, 1500);
+  };
 
   // Google Drive & Backup Explorer state hooks
   const [quota, setQuota] = useState<any | null>(null);
@@ -603,111 +806,253 @@ export default function SettingsPanel({
       {activeSubTab === 'spreadsheet' && (
         <div className="space-y-6 max-w-2xl">
           <div>
-            <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">Koneksi Basis Data G-Sheets</h4>
+            <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">Koneksi Basis Data Sekolah</h4>
             <p className="text-xs text-slate-400 mt-1">
-              X-Degan EDU menyimpan seluruh data kesiswaan, pendidik, dan persuratan langsung ke Spreadsheet Anda.
+              Pilih metode koneksi untuk menyimpan seluruh data kesiswaan, pendidik, dan persuratan langsung ke Google Sheets Anda.
             </p>
           </div>
 
-          <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-xs space-y-5">
-            <div className="flex items-center gap-3 bg-slate-50 p-4 rounded-xl border border-slate-100">
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                <Database className="w-5 h-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <span className="text-[10px] text-slate-400 uppercase font-bold block leading-none">Status Koneksi</span>
-                <span className="font-extrabold text-xs text-slate-800 mt-1 block truncate">
-                  {spreadsheetTitle}
-                </span>
+          <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-xs space-y-6">
+            <div>
+              <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Metode Koneksi Database</label>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setConnectionMethod('apps_script')}
+                  className={`p-4 rounded-xl border text-left transition-all flex flex-col justify-between ${
+                    connectionMethod === 'apps_script'
+                      ? 'border-indigo-600 bg-indigo-50/20 text-slate-800'
+                      : 'border-slate-150 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className={`p-1.5 rounded-lg ${connectionMethod === 'apps_script' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>
+                      <Sliders className="w-4 h-4" />
+                    </span>
+                    <span className="font-bold text-xs text-slate-800">Apps Script (Rekomendasi)</span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 leading-normal">
+                    Menghubungkan via Web App Apps Script. Solusi instan untuk melewati halaman peringatan <strong>Google hasn't verified this app</strong>!
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setConnectionMethod('sheets_api')}
+                  className={`p-4 rounded-xl border text-left transition-all flex flex-col justify-between ${
+                    connectionMethod === 'sheets_api'
+                      ? 'border-indigo-600 bg-indigo-50/20 text-slate-800'
+                      : 'border-slate-150 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className={`p-1.5 rounded-lg ${connectionMethod === 'sheets_api' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>
+                      <Database className="w-4 h-4" />
+                    </span>
+                    <span className="font-bold text-xs text-slate-800">Direct Sheets API (OAuth)</span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 leading-normal">
+                    Menggunakan API Google Sheets langsung dari browser. Memerlukan login akun Google dengan otorisasi penuh di layar login.
+                  </p>
+                </button>
               </div>
             </div>
 
-            <div className="space-y-3">
-              <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">ID Dokumen Google Spreadsheet</label>
-              {editingSheetId ? (
-                <div className="space-y-3">
-                  <input
-                    type="text"
-                    value={tempSheetId}
-                    onChange={(e) => setTempSheetId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
-                    placeholder="Masukkan ID Spreadsheet..."
-                  />
-                  {sheetSaveError && (
-                    <p className="text-xs text-rose-600 font-semibold">{sheetSaveError}</p>
-                  )}
+            {connectionMethod === 'apps_script' ? (
+              <div className="space-y-4 pt-2">
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">URL Web App Google Apps Script</label>
                   <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={tempAppsScriptUrl}
+                      onChange={(e) => setTempAppsScriptUrl(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                    />
                     <button
-                      onClick={handleSaveSheetId}
-                      disabled={isDataLoading}
-                      className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md shadow-emerald-500/10"
+                      type="button"
+                      onClick={handleTestPanelConnection}
+                      disabled={isTestingInPanel}
+                      className="px-4 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
                     >
-                      <Check className="w-4 h-4" />
-                      {isDataLoading ? 'Memverifikasi...' : 'Hubungkan & Sinkronkan'}
+                      {isTestingInPanel ? (
+                        <div className="w-3.5 h-3.5 border-2 border-slate-500 border-t-transparent rounded-full animate-spin"></div>
+                      ) : null}
+                      {isTestingInPanel ? 'Menguji...' : 'Uji Koneksi'}
                     </button>
+                  </div>
+                  {panelTestResult && (
+                    <div className={`p-3 rounded-xl text-xs leading-relaxed border ${
+                      panelTestResult.success 
+                        ? 'bg-emerald-50 border-emerald-150 text-emerald-800' 
+                        : 'bg-rose-50 border-rose-150 text-rose-800'
+                    }`}>
+                      <div className="font-extrabold uppercase text-[10px] tracking-wider mb-0.5">
+                        {panelTestResult.success ? '✓ Koneksi Berhasil' : '✗ Koneksi Gagal'}
+                      </div>
+                      <span className="whitespace-pre-line leading-relaxed font-medium">{panelTestResult.message}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 bg-indigo-50/30 rounded-xl border border-indigo-100/50 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-indigo-800 uppercase tracking-wide flex items-center gap-1">
+                      <Info className="w-4 h-4" /> Panduan Pemasangan Apps Script
+                    </span>
                     <button
-                      onClick={() => {
-                        setEditingSheetId(false);
-                        setTempSheetId(spreadsheetId);
-                        setSheetSaveError(null);
-                      }}
-                      className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-xl text-xs transition-all cursor-pointer"
+                      type="button"
+                      onClick={handleCopyScript}
+                      className="text-[10px] font-bold text-indigo-600 hover:text-indigo-700 bg-white px-2.5 py-1 rounded-lg border border-indigo-200 shadow-2xs flex items-center gap-1 transition-all cursor-pointer"
                     >
-                      Batal
+                      {copiedScript ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span className="text-emerald-600">Berhasil Disalin!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Salin Kode Apps Script</span>
+                        </>
+                      )}
                     </button>
+                  </div>
+
+                  <ol className="text-[11px] text-slate-600 space-y-2 pl-4 list-decimal leading-relaxed">
+                    <li>Buka Spreadsheet Anda di Google Sheets.</li>
+                    <li>Di menu atas, klik <strong>Ekstensi (Extensions)</strong> &rarr; <strong>Apps Script</strong>.</li>
+                    <li>Hapus semua kode default di editor, lalu paste kode Apps Script yang baru disalin.</li>
+                    <li>Klik tombol <strong>Terapkan (Deploy)</strong> di kanan atas &rarr; pilih <strong>Penerapan baru (New deployment)</strong>.</li>
+                    <li>Di jendela popup, klik ikon gerigi di samping 'Pilih jenis', lalu pilih <strong>Aplikasi web (Web app)</strong>.</li>
+                    <li>Ubah <strong>Jalankan sebagai (Execute as)</strong> menjadi: <strong>Saya (email Anda)</strong>.</li>
+                    <li>Ubah <strong>Yang memiliki akses (Who has access)</strong> menjadi: <strong>Siapa saja (Anyone)</strong>.</li>
+                    <li>Klik tombol biru <strong>Terapkan (Deploy)</strong> dan setujui izin akun jika muncul popup otorisasi.</li>
+                    <li>Salin <strong>URL Aplikasi Web (Web App URL)</strong> yang berakhiran <code className="bg-slate-100 font-mono text-[10px] px-1 rounded">/exec</code>, tempel di kolom input di atas, lalu klik <strong>Simpan Koneksi & Reload</strong> di bawah!</li>
+                  </ol>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4 pt-2">
+                <div className="flex items-center gap-3 bg-slate-50 p-4 rounded-xl border border-slate-100">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <Database className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[10px] text-slate-400 uppercase font-bold block leading-none">Nama Spreadsheet Aktif</span>
+                    <span className="font-extrabold text-xs text-slate-800 mt-1 block truncate">
+                      {spreadsheetTitle}
+                    </span>
                   </div>
                 </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  <div className="p-3.5 bg-slate-50 border border-slate-100 rounded-xl text-xs font-mono text-slate-600 break-all select-all">
-                    {spreadsheetId}
-                  </div>
-                  {hasManagePermission ? (
-                    <div className="flex gap-3 mt-1">
-                      <button
-                        onClick={() => {
-                          setTempSheetId(spreadsheetId);
-                          setEditingSheetId(true);
-                        }}
-                        className="text-xs font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" /> Ganti ID Spreadsheet
-                      </button>
-                      <a
-                        href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 ml-auto"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" /> Buka Google Sheets &rarr;
-                      </a>
+
+                <div className="space-y-3">
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">ID Dokumen Google Spreadsheet</label>
+                  {editingSheetId ? (
+                    <div className="space-y-3">
+                      <input
+                        type="text"
+                        value={tempSheetId}
+                        onChange={(e) => setTempSheetId(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
+                        placeholder="Masukkan ID Spreadsheet..."
+                      />
+                      {sheetSaveError && (
+                        <p className="text-xs text-rose-600 font-semibold">{sheetSaveError}</p>
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          onClick={handleSaveSheetId}
+                          disabled={isDataLoading}
+                          className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md shadow-emerald-500/10"
+                        >
+                          <Check className="w-4 h-4" />
+                          {isDataLoading ? 'Memverifikasi...' : 'Hubungkan & Sinkronkan'}
+                        </button>
+                        <button
+                          onClick={() => {
+                            setEditingSheetId(false);
+                            setTempSheetId(spreadsheetId);
+                            setSheetSaveError(null);
+                          }}
+                          className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-xl text-xs transition-all cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </div>
                     </div>
                   ) : (
-                    <a
-                      href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 mt-1 self-start"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" /> Buka Google Sheets &rarr;
-                    </a>
+                    <div className="flex flex-col gap-2">
+                      <div className="p-3.5 bg-slate-50 border border-slate-100 rounded-xl text-xs font-mono text-slate-600 break-all select-all">
+                        {spreadsheetId}
+                      </div>
+                      {hasManagePermission ? (
+                        <div className="flex gap-3 mt-1">
+                          <button
+                            onClick={() => {
+                              setTempSheetId(spreadsheetId);
+                              setEditingSheetId(true);
+                            }}
+                            className="text-xs font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" /> Ganti ID Spreadsheet
+                          </button>
+                          <a
+                            href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 ml-auto"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" /> Buka Google Sheets &rarr;
+                          </a>
+                        </div>
+                      ) : (
+                        <a
+                          href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 mt-1 self-start"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" /> Buka Google Sheets &rarr;
+                        </a>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
 
-            <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-100/60 text-xs text-slate-600 leading-relaxed space-y-2">
-              <span className="font-extrabold text-slate-800 flex items-center gap-1">
-                <Info className="w-4 h-4 text-blue-500" />
-                Cara Mendapatkan ID Spreadsheet:
-              </span>
-              <p>
-                Buka Spreadsheet Anda, lalu perhatikan tautan (URL) di address bar browser Anda. ID Spreadsheet adalah rangkaian karakter acak panjang di antara <code className="bg-white/80 px-1 border rounded text-slate-700">/d/</code> dan <code className="bg-white/80 px-1 border rounded text-slate-700">/edit</code>.
-              </p>
-              <p className="font-semibold text-slate-500 pt-1">
-                Contoh URL: https://docs.google.com/spreadsheets/d/<span className="text-indigo-600 font-mono font-bold bg-white px-1 border rounded">1KLIBbnXEhfeXoT...</span>/edit
-              </p>
-            </div>
+                <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-100/60 text-xs text-slate-600 leading-relaxed space-y-2">
+                  <span className="font-extrabold text-slate-800 flex items-center gap-1">
+                    <Info className="w-4 h-4 text-blue-500" />
+                    Cara Mendapatkan ID Spreadsheet:
+                  </span>
+                  <p>
+                    Buka Spreadsheet Anda, lalu perhatikan tautan (URL) di address bar browser Anda. ID Spreadsheet adalah rangkaian karakter acak panjang di antara <code className="bg-white/80 px-1 border rounded text-slate-700">/d/</code> dan <code className="bg-white/80 px-1 border rounded text-slate-700">/edit</code>.
+                  </p>
+                  <p className="font-semibold text-slate-500 pt-1">
+                    Contoh URL: https://docs.google.com/spreadsheets/d/<span className="text-indigo-600 font-mono font-bold bg-white px-1 border rounded">1KLIBbnXEhfeXoT...</span>/edit
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {hasManagePermission && (
+              <div className="flex items-center justify-between pt-4 border-t border-slate-50">
+                {connectionSaveSuccess ? (
+                  <span className="text-xs font-bold text-emerald-600 flex items-center gap-1.5">
+                    <Check className="w-4 h-4" /> Pengaturan koneksi berhasil disimpan! Meremut ulang halaman...
+                  </span>
+                ) : (
+                  <span />
+                )}
+                <button
+                  onClick={handleSaveConnectionSettings}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-5 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer active:scale-95"
+                >
+                  Simpan Koneksi & Reload
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -778,78 +1123,39 @@ export default function SettingsPanel({
             </div>
           </div>
 
-          <div className="border-t border-slate-150 my-6 pt-6">
-            <h4 className="text-xs font-black uppercase text-slate-800 tracking-tight mb-1">Pencadangan Sistem & Sinkronisasi Mandiri</h4>
-            <p className="text-[11px] text-slate-400 mb-4">
-              Konfigurasikan sinkronisasi database sekolah Anda ke ruang penyimpanan Google Drive pribadi Anda untuk cadangan tambahan.
-            </p>
-          </div>
-
-          {!accessToken ? (
-            <div className="bg-white border border-slate-150 rounded-2xl p-8 text-center max-w-xl shadow-xs">
-              <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Cloud className="w-8 h-8" />
-              </div>
-              <h5 className="font-extrabold text-sm text-slate-800 uppercase tracking-tight">Koneksi Google Drive Belum Aktif</h5>
-              <p className="text-xs text-slate-400 mt-2 leading-relaxed max-w-md mx-auto">
-                Silakan hubungkan akun Google Anda di panel sidebar kiri untuk mengaktifkan fitur pencadangan basis data, deteksi kuota, serta pengunggahan arsip digital.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Drive Status & Quota */}
-              <div className="lg:col-span-1 space-y-6">
-                <div className="bg-white border border-slate-100 rounded-2xl p-5 shadow-xs space-y-5">
-                  <h5 className="text-[10px] font-black uppercase tracking-wider text-slate-400">Status Google Drive</h5>
-                  
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                      <Cloud className="w-5 h-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[9px] text-emerald-600 font-extrabold uppercase bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 inline-block leading-none">Terkoneksi</span>
-                      <span className="font-extrabold text-xs text-slate-800 mt-1.5 block truncate">
-                        Google Cloud Storage
-                      </span>
-                    </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xs text-white">
+              <div className="space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-white/10 text-indigo-300 flex items-center justify-center shrink-0">
+                    <Cloud className="w-4.5 h-4.5" />
                   </div>
-
-                  {quota ? (
-                    <div className="space-y-3 pt-3 border-t border-slate-50">
-                      <div className="flex justify-between text-[10px] font-bold text-slate-500">
-                        <span>Penyimpanan Google Drive</span>
-                        <span className="font-mono">{formatBytes(quota.usage)} / {formatBytes(quota.limit)}</span>
-                      </div>
-                      <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                        <div
-                          className="bg-indigo-600 h-full rounded-full transition-all duration-500"
-                          style={{
-                            width: `${Math.min(100, (parseInt(quota.usage, 10) / parseInt(quota.limit, 10)) * 100)}%`
-                          }}
-                        />
-                      </div>
-                      <p className="text-[10px] text-slate-400 leading-normal">
-                        Kapasitas akun Google Drive Anda terpakai sebesar {((parseInt(quota.usage, 10) / parseInt(quota.limit, 10)) * 100).toFixed(2)}%.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="pt-3 border-t border-slate-50 text-center py-4">
-                      <span className="text-xs text-slate-400">Mengambil data kuota...</span>
-                    </div>
-                  )}
+                  <div>
+                    <h5 className="text-[10px] font-black uppercase tracking-wider text-slate-400">Cadangan Cloud</h5>
+                    <h4 className="font-extrabold text-xs text-slate-200">Database Cadangan</h4>
+                  </div>
                 </div>
 
-                {/* Database Backup Launcher */}
-                <div className="bg-gradient-to-br from-indigo-900 to-slate-900 text-white rounded-2xl p-5 shadow-sm space-y-4">
-                  <div className="space-y-1">
-                    <h5 className="text-[10px] font-black uppercase tracking-wider text-indigo-300">Pusat Cadangan Sistem</h5>
-                    <p className="text-xs font-bold text-white tracking-tight">Amankan Basis Data Sekolah</p>
-                    <p className="text-[10px] text-indigo-200 leading-normal">
-                      Membuat cadangan lengkap data Siswa, Guru, Surat Masuk, dan Surat Keluar ke folder <code className="bg-black/30 px-1 py-0.5 rounded font-mono text-indigo-300 font-bold">EduMaster_Arsip_Digital</code> di Drive Anda.
-                    </p>
-                  </div>
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  Amankan data sekolah Anda ke Google Drive. Cadangan akan disimpan di folder <code className="bg-white/10 px-1 py-0.5 rounded text-white font-mono">EduMaster_Arsip_Digital</code> sebagai file JSON berformat timestamp.
+                </p>
 
-                  {backupSuccess && (
+                {quota && (
+                  <div className="p-3 bg-white/5 border border-white/10 rounded-xl space-y-2 text-[10px]">
+                    <div className="flex justify-between font-semibold text-slate-400">
+                      <span>Kapasitas Drive:</span>
+                      <span className="text-slate-200">{formatBytes(quota.usage)} / {formatBytes(quota.limit)}</span>
+                    </div>
+                    <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
+                      <div 
+                        className="bg-indigo-500 h-full rounded-full" 
+                        style={{ width: `${Math.min(100, (parseInt(quota.usage || '0') / parseInt(quota.limit || '1')) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {backupSuccess && (
                     <div className="p-3 bg-emerald-500/25 border border-emerald-500/30 text-emerald-100 text-[10px] font-semibold rounded-xl flex items-center gap-1.5">
                       <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       <span>{backupSuccess}</span>
@@ -974,9 +1280,8 @@ export default function SettingsPanel({
                 </div>
               </div>
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
       {/* MODAL: TAMBAH USER BARU */}
       {showAddUserModal && (

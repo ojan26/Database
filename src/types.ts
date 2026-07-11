@@ -87,3 +87,13 @@ export interface AppUser {
   role: AppUserRole;
   createdAt: string;
 }
+
+export interface AuditLog {
+  timestamp: string;      // Waktu kejadian (ISO atau format tanggal)
+  userEmail: string;      // Email pengguna yang melakukan perubahan
+  action: string;         // 'TAMBAH' | 'UBAH' | 'HAPUS'
+  category: string;       // 'SISWA' | 'GURU' | 'SURAT_MASUK' | 'SURAT_KELUAR'
+  detail: string;         // Deskripsi lengkap perubahan
+  rowNumber?: number;
+}
+

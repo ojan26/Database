@@ -1,0 +1,165 @@
+import { db, auth } from './firebase';
+import { collection, doc, getDoc, getDocs, setDoc, deleteDoc } from 'firebase/firestore';
+import { AppUser, AppUserRole } from '../types';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData?.map(provider => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) || []
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+// Fetch all logins from 'll1login' collection
+export async function fetchLl1Logins(): Promise<AppUser[]> {
+  const path = 'll1login';
+  try {
+    const colRef = collection(db, path);
+    const snapshot = await getDocs(colRef);
+    const result: AppUser[] = [];
+    snapshot.forEach(docSnap => {
+      const data = docSnap.data();
+      result.push({
+        id: docSnap.id,
+        email: data.email || docSnap.id,
+        name: data.name || 'User',
+        role: (data.role as AppUserRole) || 'Guru',
+        createdAt: data.createdAt || data.lastLogin || new Date().toISOString()
+      });
+    });
+    return result;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+// Add or update a login mapping in 'll1login' collection
+export async function saveLl1Login(user: AppUser): Promise<void> {
+  const docId = user.email.trim().toLowerCase();
+  const path = `ll1login/${docId}`;
+  try {
+    const docRef = doc(db, 'll1login', docId);
+    await setDoc(docRef, {
+      id: docId,
+      email: user.email.trim(),
+      name: user.name,
+      role: user.role,
+      createdAt: user.createdAt,
+      lastLogin: new Date().toISOString()
+    }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// Delete a login mapping in 'll1login' collection
+export async function deleteLl1Login(email: string): Promise<void> {
+  const docId = email.trim().toLowerCase();
+  const path = `ll1login/${docId}`;
+  try {
+    const docRef = doc(db, 'll1login', docId);
+    await deleteDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// Sync or register logged in user inside 'll1login' collection
+export async function syncUserOnLogin(email: string, displayName: string): Promise<AppUser> {
+  const docId = email.trim().toLowerCase();
+  const path = `ll1login/${docId}`;
+  try {
+    const docRef = doc(db, 'll1login', docId);
+    const docSnap = await getDoc(docRef);
+    
+    if (docSnap.exists()) {
+      const data = docSnap.data();
+      // Update lastLogin timestamp
+      await setDoc(docRef, { lastLogin: new Date().toISOString() }, { merge: true });
+      return {
+        id: docId,
+        email: data.email || email,
+        name: data.name || displayName,
+        role: (data.role as AppUserRole) || 'Guru',
+        createdAt: data.createdAt || new Date().toISOString()
+      };
+    } else {
+      // Create new user mapping. Let's check for predefined superadmins.
+      const superadmins = [
+        'ahmadrohman66@guru.sd.belajar.id',
+        'ahmadfawzanrohman@gmail.com',
+        'fasen.syl@gmail.com',
+        'fazan.syl@gmail.com'
+      ];
+      const role: AppUserRole = superadmins.includes(email.toLowerCase()) ? 'Superadmin' : 'Guru';
+      const newUser: AppUser = {
+        id: docId,
+        email: email,
+        name: displayName,
+        role: role,
+        createdAt: new Date().toISOString()
+      };
+      
+      await setDoc(docRef, {
+        id: docId,
+        email: email,
+        name: displayName,
+        role: role,
+        createdAt: newUser.createdAt,
+        lastLogin: new Date().toISOString()
+      });
+      
+      return newUser;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    // Return a dummy fallback in case of write failures to keep the app working offline or partially
+    return {
+      id: docId,
+      email,
+      name: displayName,
+      role: 'Guru',
+      createdAt: new Date().toISOString()
+    };
+  }
+}

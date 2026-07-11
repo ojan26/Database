@@ -1,4 +1,4 @@
-import { Siswa, Guru, SuratMasuk, SuratKeluar } from '../types';
+import { Siswa, Guru, SuratMasuk, SuratKeluar, AuditLog } from '../types';
 
 // Default Spreadsheet ID provided by the user
 export const DEFAULT_SPREADSHEET_ID = '1KLIBbnXEhfeXoT0ztp06SY_rMWjumZZjJc7kvjt_chw';
@@ -17,12 +17,111 @@ function normalizeHeader(header: string): string {
 }
 
 /**
+ * Test Google Apps Script Connection
+ */
+export async function testAppsScriptConnection(url: string): Promise<{ success: boolean; title?: string; error?: string }> {
+  if (!url) {
+    return { success: false, error: 'URL tidak boleh kosong.' };
+  }
+  if (!url.startsWith('https://script.google.com/')) {
+    return { success: false, error: 'Format URL tidak valid. Harus dimulai dengan https://script.google.com/' };
+  }
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action: 'getMetadata',
+        spreadsheetId: localStorage.getItem('edumaster_spreadsheet_id') || DEFAULT_SPREADSHEET_ID
+      }),
+    });
+
+    if (!response.ok) {
+      return { success: false, error: `HTTP ${response.status}: ${response.statusText}` };
+    }
+
+    const result = await response.json();
+    if (result.success) {
+      return { success: true, title: result.data?.title || 'Google Sheets Terhubung' };
+    } else {
+      return { success: false, error: result.error || 'Gagal terhubung dengan database.' };
+    }
+  } catch (err: any) {
+    console.error('Test connection error:', err);
+    return {
+      success: false,
+      error: 'Failed to fetch. Hal ini biasanya karena "Who has access" belum diset ke "Anyone", atau Anda belum menyetujui izin otorisasi saat mendeploy Apps Script.'
+    };
+  }
+}
+
+/**
+ * Helper to call Google Apps Script Web App
+ */
+async function callAppsScript(action: string, payload: any = {}): Promise<any> {
+  const url = localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec';
+  if (!url) {
+    throw new Error('URL Google Apps Script belum dikonfigurasi di Pengaturan.');
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        action,
+        payload,
+        spreadsheetId: localStorage.getItem('edumaster_spreadsheet_id') || DEFAULT_SPREADSHEET_ID
+      }),
+    });
+  } catch (err: any) {
+    console.error('Fetch error details:', err);
+    throw new Error(
+      'Gagal menghubungkan ke Google Apps Script (Failed to fetch).\n' +
+      'Hal ini biasanya terjadi karena beberapa kemungkinan berikut:\n' +
+      '1. Pengaturan "Who has access" (Yang memiliki akses) di Google Apps Script belum diatur ke "Anyone" (Siapa saja).\n' +
+      '2. URL Web App yang Anda masukkan salah, kurang lengkap, atau belum di-Deploy ulang setelah modifikasi.\n' +
+      '3. Masalah CORS browser karena otentikasi Google menghalangi request langsung.\n\n' +
+      '👉 Solusi Cepat: Di Google Apps Script editor, klik Deploy -> Manage deployments -> Klik tombol Pensil (Edit) -> Pastikan "Who has access" diatur ke "Anyone" -> Klik Deploy ulang, lalu salin URL Web App (/exec) terbaru Anda.'
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`Gagal menghubungi Google Apps Script: ${response.statusText}`);
+  }
+
+  let result: any;
+  try {
+    result = await response.json();
+  } catch (jsonErr) {
+    throw new Error('Gagal memproses respon JSON dari Apps Script. Pastikan URL yang dimasukkan benar-benar URL Web App (berakhiran /exec), bukan URL Editor Apps Script atau tautan Google Sheets.');
+  }
+
+  if (!result.success) {
+    throw new Error(result.error || 'Terjadi kesalahan tidak diketahui di Google Apps Script.');
+  }
+
+  return result.data;
+}
+
+/**
  * Fetch spreadsheet metadata to check for sheets and get their IDs.
  */
 export async function getSpreadsheetMetadata(
   accessToken: string,
   spreadsheetId: string
 ): Promise<SpreadsheetMetadata> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    return callAppsScript('getMetadata');
+  }
+
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=properties.title,sheets.properties.sheetId,sheets.properties.title`;
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -51,12 +150,18 @@ export async function ensureRequiredSheets(
   spreadsheetId: string,
   metadata: SpreadsheetMetadata
 ): Promise<SpreadsheetMetadata> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    return callAppsScript('ensureRequiredSheets');
+  }
+
   const hasSiswa = metadata.sheets.some((s) => s.title === 'SISWA');
   const hasGuru = metadata.sheets.some((s) => s.title === 'GURU');
   const hasSuratMasuk = metadata.sheets.some((s) => s.title === 'SURAT_MASUK');
   const hasSuratKeluar = metadata.sheets.some((s) => s.title === 'SURAT_KELUAR');
+  const hasAuditLog = metadata.sheets.some((s) => s.title === 'AUDIT_LOG');
 
-  if (hasSiswa && hasGuru && hasSuratMasuk && hasSuratKeluar) {
+  if (hasSiswa && hasGuru && hasSuratMasuk && hasSuratKeluar && hasAuditLog) {
     return metadata;
   }
 
@@ -89,6 +194,13 @@ export async function ensureRequiredSheets(
       },
     });
   }
+  if (!hasAuditLog) {
+    requests.push({
+      addSheet: {
+        properties: { title: 'AUDIT_LOG' },
+      },
+    });
+  }
 
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
   const response = await fetch(url, {
@@ -115,7 +227,7 @@ export async function ensureRequiredSheets(
 export async function initializeSheetHeaders(
   accessToken: string,
   spreadsheetId: string,
-  sheetName: 'SISWA' | 'GURU' | 'SURAT_MASUK' | 'SURAT_KELUAR'
+  sheetName: 'SISWA' | 'GURU' | 'SURAT_MASUK' | 'SURAT_KELUAR' | 'AUDIT_LOG'
 ): Promise<void> {
   const siswaHeaders = [
     'NISN',
@@ -163,6 +275,14 @@ export async function initializeSheetHeaders(
     'Link Arsip',
   ];
 
+  const auditLogHeaders = [
+    'Waktu',
+    'Pengguna',
+    'Aksi',
+    'Kategori',
+    'Detail',
+  ];
+
   let headers = siswaHeaders;
   if (sheetName === 'GURU') {
     headers = guruHeaders;
@@ -170,6 +290,8 @@ export async function initializeSheetHeaders(
     headers = suratMasukHeaders;
   } else if (sheetName === 'SURAT_KELUAR') {
     headers = suratKeluarHeaders;
+  } else if (sheetName === 'AUDIT_LOG') {
+    headers = auditLogHeaders;
   }
 
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${sheetName}!A1:Z1?valueInputOption=USER_ENTERED`;
@@ -190,27 +312,38 @@ export async function fetchSiswa(
   accessToken: string,
   spreadsheetId: string
 ): Promise<Siswa[]> {
-  const range = 'SISWA!A1:BN1000';
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
 
-  if (!response.ok) {
-    throw new Error(`Gagal mengambil data Siswa: ${response.statusText}`);
+  let rows: string[][] | undefined;
+  let rawHeaders: string[] = [];
+
+  if (connectionMethod === 'apps_script') {
+    const data = await callAppsScript('fetchRange', { range: 'SISWA!A1:BN1000' });
+    rows = data.values;
+  } else {
+    const range = 'SISWA!A1:BN1000';
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Gagal mengambil data Siswa: ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    rows = data.values as string[][] | undefined;
   }
 
-  const data = await response.json();
-  const rows = data.values as string[][] | undefined;
-
   if (!rows || rows.length === 0) {
+    if (connectionMethod === 'apps_script') return [];
     // Empty sheet, initialize with headers
     await initializeSheetHeaders(accessToken, spreadsheetId, 'SISWA');
     return [];
   }
 
   const headers = rows[0].map(normalizeHeader);
-  const rawHeaders = rows[0];
+  rawHeaders = rows[0];
   const students: Siswa[] = [];
 
   // Define indexes based on headers with explicit column overrides
@@ -305,20 +438,30 @@ export async function fetchGuru(
   accessToken: string,
   spreadsheetId: string
 ): Promise<Guru[]> {
-  const range = 'GURU!A1:AZ1000';
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
 
-  if (!response.ok) {
-    throw new Error(`Gagal mengambil data Guru: ${response.statusText}`);
+  let rows: string[][] | undefined;
+
+  if (connectionMethod === 'apps_script') {
+    const data = await callAppsScript('fetchRange', { range: 'GURU!A1:AZ1000' });
+    rows = data.values;
+  } else {
+    const range = 'GURU!A1:AZ1000';
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Gagal mengambil data Guru: ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    rows = data.values as string[][] | undefined;
   }
 
-  const data = await response.json();
-  const rows = data.values as string[][] | undefined;
-
   if (!rows || rows.length === 0) {
+    if (connectionMethod === 'apps_script') return [];
     // Empty sheet, initialize with headers
     await initializeSheetHeaders(accessToken, spreadsheetId, 'GURU');
     return [];
@@ -462,6 +605,15 @@ export async function addSiswa(
   spreadsheetId: string,
   student: Siswa
 ): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('appendRow', {
+      sheetName: 'SISWA',
+      values: [buildSiswaRow(student)]
+    });
+    return;
+  }
+
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/SISWA!A1:append?valueInputOption=USER_ENTERED`;
   const response = await fetch(url, {
     method: 'POST',
@@ -490,6 +642,18 @@ export async function updateSiswa(
 ): Promise<void> {
   if (!student.rowNumber) {
     throw new Error('Gagal memperbarui siswa: nomor baris (rowNumber) tidak ditemukan');
+  }
+
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    const rowData = buildSiswaRow(student);
+    const colLetter = getColumnLetter(rowData.length - 1);
+    const range = `SISWA!A${student.rowNumber}:${colLetter}${student.rowNumber}`;
+    await callAppsScript('updateRange', {
+      range,
+      values: [rowData]
+    });
+    return;
   }
 
   const rowData = buildSiswaRow(student);
@@ -521,6 +685,15 @@ export async function addGuru(
   spreadsheetId: string,
   teacher: Guru
 ): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('appendRow', {
+      sheetName: 'GURU',
+      values: [buildGuruRow(teacher)]
+    });
+    return;
+  }
+
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/GURU!A1:append?valueInputOption=USER_ENTERED`;
   const response = await fetch(url, {
     method: 'POST',
@@ -549,6 +722,18 @@ export async function updateGuru(
 ): Promise<void> {
   if (!teacher.rowNumber) {
     throw new Error('Gagal memperbarui guru: nomor baris (rowNumber) tidak ditemukan');
+  }
+
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    const rowData = buildGuruRow(teacher);
+    const colLetter = getColumnLetter(rowData.length - 1);
+    const range = `GURU!A${teacher.rowNumber}:${colLetter}${teacher.rowNumber}`;
+    await callAppsScript('updateRange', {
+      range,
+      values: [rowData]
+    });
+    return;
   }
 
   const rowData = buildGuruRow(teacher);
@@ -581,6 +766,24 @@ export async function deleteRow(
   sheetId: number,
   rowNumber: number
 ): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    // Resolve sheetName based on sheetId
+    let sheetName = 'SISWA';
+    if (sheetId === 1 || sheetId === 1045230983) { // Fallbacks or matches
+      sheetName = 'GURU';
+    }
+    // Better: Retrieve the name from standard spreadsheet metadata if possible,
+    // but a simpler option is to pass sheetName or deduce it:
+    // Let's pass sheetId and rowNumber to Apps Script and let it deduce sheetName, or specify it.
+    // In our callAppsScript, we can pass both sheetId and rowNumber:
+    await callAppsScript('deleteRow', {
+      sheetId: sheetId,
+      rowNumber: rowNumber
+    });
+    return;
+  }
+
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
   const requestBody = {
     requests: [
@@ -619,20 +822,30 @@ export async function fetchSuratMasuk(
   accessToken: string,
   spreadsheetId: string
 ): Promise<SuratMasuk[]> {
-  const range = 'SURAT_MASUK!A1:AZ1000';
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
 
-  if (!response.ok) {
-    throw new Error(`Gagal mengambil data Surat Masuk: ${response.statusText}`);
+  let rows: string[][] | undefined;
+
+  if (connectionMethod === 'apps_script') {
+    const data = await callAppsScript('fetchRange', { range: 'SURAT_MASUK!A1:AZ1000' });
+    rows = data.values;
+  } else {
+    const range = 'SURAT_MASUK!A1:AZ1000';
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Gagal mengambil data Surat Masuk: ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    rows = data.values as string[][] | undefined;
   }
 
-  const data = await response.json();
-  const rows = data.values as string[][] | undefined;
-
   if (!rows || rows.length === 0) {
+    if (connectionMethod === 'apps_script') return [];
     await initializeSheetHeaders(accessToken, spreadsheetId, 'SURAT_MASUK');
     return [];
   }
@@ -671,20 +884,30 @@ export async function fetchSuratKeluar(
   accessToken: string,
   spreadsheetId: string
 ): Promise<SuratKeluar[]> {
-  const range = 'SURAT_KELUAR!A1:AZ1000';
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
 
-  if (!response.ok) {
-    throw new Error(`Gagal mengambil data Surat Keluar: ${response.statusText}`);
+  let rows: string[][] | undefined;
+
+  if (connectionMethod === 'apps_script') {
+    const data = await callAppsScript('fetchRange', { range: 'SURAT_KELUAR!A1:AZ1000' });
+    rows = data.values;
+  } else {
+    const range = 'SURAT_KELUAR!A1:AZ1000';
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Gagal mengambil data Surat Keluar: ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    rows = data.values as string[][] | undefined;
   }
 
-  const data = await response.json();
-  const rows = data.values as string[][] | undefined;
-
   if (!rows || rows.length === 0) {
+    if (connectionMethod === 'apps_script') return [];
     await initializeSheetHeaders(accessToken, spreadsheetId, 'SURAT_KELUAR');
     return [];
   }
@@ -768,6 +991,15 @@ export async function addSuratMasuk(
   spreadsheetId: string,
   surat: SuratMasuk
 ): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('appendRow', {
+      sheetName: 'SURAT_MASUK',
+      values: [buildSuratMasukRow(surat)]
+    });
+    return;
+  }
+
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/SURAT_MASUK!A1:append?valueInputOption=USER_ENTERED`;
   const response = await fetch(url, {
     method: 'POST',
@@ -796,6 +1028,18 @@ export async function updateSuratMasuk(
 ): Promise<void> {
   if (!surat.rowNumber) {
     throw new Error('Gagal memperbarui surat masuk: nomor baris tidak ditemukan');
+  }
+
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    const rowData = buildSuratMasukRow(surat);
+    const colLetter = getColumnLetter(rowData.length - 1);
+    const range = `SURAT_MASUK!A${surat.rowNumber}:${colLetter}${surat.rowNumber}`;
+    await callAppsScript('updateRange', {
+      range,
+      values: [rowData]
+    });
+    return;
   }
 
   const rowData = buildSuratMasukRow(surat);
@@ -827,6 +1071,15 @@ export async function addSuratKeluar(
   spreadsheetId: string,
   surat: SuratKeluar
 ): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('appendRow', {
+      sheetName: 'SURAT_KELUAR',
+      values: [buildSuratKeluarRow(surat)]
+    });
+    return;
+  }
+
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/SURAT_KELUAR!A1:append?valueInputOption=USER_ENTERED`;
   const response = await fetch(url, {
     method: 'POST',
@@ -857,6 +1110,18 @@ export async function updateSuratKeluar(
     throw new Error('Gagal memperbarui surat keluar: nomor baris tidak ditemukan');
   }
 
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  if (connectionMethod === 'apps_script') {
+    const rowData = buildSuratKeluarRow(surat);
+    const colLetter = getColumnLetter(rowData.length - 1);
+    const range = `SURAT_KELUAR!A${surat.rowNumber}:${colLetter}${surat.rowNumber}`;
+    await callAppsScript('updateRange', {
+      range,
+      values: [rowData]
+    });
+    return;
+  }
+
   const rowData = buildSuratKeluarRow(surat);
   const colLetter = getColumnLetter(rowData.length - 1);
   const range = `SURAT_KELUAR!A${surat.rowNumber}:${colLetter}${surat.rowNumber}`;
@@ -877,3 +1142,113 @@ export async function updateSuratKeluar(
     throw new Error(`Gagal memperbarui surat keluar: ${text}`);
   }
 }
+
+/**
+ * Add a new Audit Log entry to Google Sheets
+ */
+export async function addAuditLog(
+  accessToken: string,
+  spreadsheetId: string,
+  log: Omit<AuditLog, 'rowNumber'>
+): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const rowData = [
+    log.timestamp,
+    log.userEmail,
+    log.action,
+    log.category,
+    log.detail
+  ];
+
+  try {
+    if (connectionMethod === 'apps_script') {
+      await callAppsScript('appendRow', {
+        sheetName: 'AUDIT_LOG',
+        values: [rowData]
+      });
+      return;
+    }
+
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/AUDIT_LOG!A1:append?valueInputOption=USER_ENTERED`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        values: [rowData],
+      }),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      console.warn(`Gagal menambahkan audit log ke sheet: ${text}`);
+    }
+  } catch (err) {
+    console.error('Audit Log failed to write:', err);
+  }
+}
+
+/**
+ * Fetch all Audit Logs from Google Sheets
+ */
+export async function fetchAuditLogs(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<AuditLog[]> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  let rows: string[][] | undefined;
+
+  try {
+    if (connectionMethod === 'apps_script') {
+      const data = await callAppsScript('fetchRange', { range: 'AUDIT_LOG!A1:E1000' });
+      rows = data.values;
+    } else {
+      const range = 'AUDIT_LOG!A1:E1000';
+      const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error ${response.status}`);
+      }
+
+      const data = await response.json();
+      rows = data.values as string[][] | undefined;
+    }
+
+    if (!rows || rows.length <= 1) {
+      if (connectionMethod !== 'apps_script' && (!rows || rows.length === 0)) {
+        await initializeSheetHeaders(accessToken, spreadsheetId, 'AUDIT_LOG');
+      }
+      return [];
+    }
+
+    const logs: AuditLog[] = [];
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row || row.length === 0 || !row[0]) continue;
+
+      const getValue = (idx: number, fallback: string = '') => {
+        return idx < row.length ? row[idx] : fallback;
+      };
+
+      logs.push({
+        timestamp: getValue(0),
+        userEmail: getValue(1),
+        action: getValue(2),
+        category: getValue(3),
+        detail: getValue(4),
+        rowNumber: i + 1,
+      });
+    }
+
+    return logs.reverse();
+  } catch (err) {
+    console.warn('Failed to fetch audit logs, sheet might not exist:', err);
+    return [];
+  }
+}
+

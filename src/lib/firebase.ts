@@ -1,14 +1,32 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
+import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+export const db = getFirestore(app); /* CRITICAL: The app will break without this line */
 
-const provider = new GoogleAuthProvider();
-// Request Google Sheets and Drive scopes
-provider.addScope('https://www.googleapis.com/auth/spreadsheets');
-provider.addScope('https://www.googleapis.com/auth/drive');
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'll1login', 'connection-test-probe'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error("Please check your Firebase configuration.");
+    }
+  }
+}
+testConnection();
+
+
+const getGoogleProvider = (withScopes: boolean) => {
+  const prov = new GoogleAuthProvider();
+  if (withScopes) {
+    prov.addScope('https://www.googleapis.com/auth/spreadsheets');
+    prov.addScope('https://www.googleapis.com/auth/drive');
+  }
+  return prov;
+};
 
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
@@ -19,8 +37,12 @@ export const initAuth = (
   onAuthFailure?: () => void
 ) => {
   return onAuthStateChanged(auth, async (user: User | null) => {
+    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
     if (user) {
       if (cachedAccessToken) {
+        if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
+      } else if (connectionMethod === 'apps_script') {
+        cachedAccessToken = 'apps_script_token';
         if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
       } else if (!isSigningIn) {
         // If there's a user but no cached token (e.g. page refresh),
@@ -36,16 +58,14 @@ export const initAuth = (
 };
 
 // Must be called from a button click or user interaction
-export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
+export const googleSignIn = async (withScopes: boolean = true): Promise<{ user: User; accessToken: string } | null> => {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const providerWithScopes = getGoogleProvider(withScopes);
+    const result = await signInWithPopup(auth, providerWithScopes);
     const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Failed to get access token from Firebase Auth');
-    }
-
-    cachedAccessToken = credential.accessToken;
+    
+    cachedAccessToken = credential?.accessToken || 'apps_script_token';
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error: any) {
     console.error('Sign in error:', error);

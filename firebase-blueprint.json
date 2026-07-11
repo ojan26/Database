@@ -1,0 +1,34 @@
+{
+  "entities": {
+    "login": {
+      "title": "Login",
+      "description": "User login and role mapping information",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Email address of the logged in user"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role of the user, e.g. Superadmin, Admin, Kepala Sekolah, Guru"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the user"
+        },
+        "lastLogin": {
+          "type": "string",
+          "description": "ISO timestamp of the last login"
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "ll1login/{docId}": {
+      "schema": "login",
+      "description": "Collection storing user login and role data"
+    }
+  }
+}

@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Catch-all default deny to enforce zero-trust
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Bootstrap bypass for pre-seeded superadmins
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email.lower() in [
+        'ahmadrohman66@guru.sd.belajar.id',
+        'ahmadfawzanrohman@gmail.com',
+        'fasen.syl@gmail.com',
+        'fazan.syl@gmail.com'
+      ];
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/ll1login/$(request.auth.token.email.lower())).data.role;
+    }
+
+    // Admin authorization lookup
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerified() && 
+        exists(/databases/$(database)/documents/ll1login/$(request.auth.token.email.lower())) && 
+        getUserRole() in ['Superadmin', 'Admin']
+      );
+    }
+
+    function isOwner(docId) {
+      return isVerified() && request.auth.token.email.lower() == docId.lower();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 3 && id.size() <= 128;
+    }
+
+    // Validation schema blueprint
+    function isValidLogin(data) {
+      return data.keys().hasAll(['email', 'name', 'role', 'createdAt', 'lastLogin'])
+        && data.keys().size() == 5
+        && data.email is string && data.email.size() > 3 && data.email.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 128
+        && data.role is string && data.role in ['Superadmin', 'Admin', 'Kepala Sekolah', 'Guru']
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.lastLogin is string && data.lastLogin.size() <= 64;
+    }
+
+    // Collection: ll1login
+    match /ll1login/{emailId} {
+      allow read: if isOwner(emailId) || isAdmin();
+      
+      allow create: if isSignedIn() 
+        && isValidId(emailId) 
+        && isValidLogin(request.resource.data)
+        && request.resource.data.email.lower() == emailId.lower()
+        && (
+          isBootstrapAdmin() 
+          || (isOwner(emailId) && request.resource.data.role == 'Guru')
+          || isAdmin()
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(emailId)
+        && isValidLogin(request.resource.data)
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (
+          isAdmin()
+          || (
+            isOwner(emailId) 
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'lastLogin'])
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+  }
+}

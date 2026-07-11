@@ -1,6 +1,6 @@
 {
-  "name": "Remix: Database Sekolah (Siswa & Guru)",
-  "description": "Aplikasi pengelolaan database sekolah terpadu untuk siswa dan guru, dashboard visual, agenda persuratan, integrasi Google Sheets, ekspor PDF/Excel, dan analisis statistik AI.",
+  "name": "Remix: Remix: Data Induk Siswa dan Guru",
+  "description": "Aplikasi pengelolaan data induk siswa, daftar guru, penginputan nilai, dashboard visual, integrasi Google Sheets, ekspor PDF/Excel, dan analisis AI.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
