@@ -1,10 +1,10 @@
 {
-  "projectId": "device-streaming-622fe2e9",
-  "appId": "1:1085886008979:web:1772ade91ca0c91aeb4766",
-  "apiKey": "AIzaSyCdK6VDPlGekwviLkWlVafn_J68dnP0kmY",
-  "authDomain": "device-streaming-622fe2e9.firebaseapp.com",
-  "storageBucket": "device-streaming-622fe2e9.firebasestorage.app",
-  "messagingSenderId": "1085886008979",
-  "measurementId": "",
-  "oAuthClientId": "1085886008979-dfoh6555mjic5kgh208rc328oc1bunp0.apps.googleusercontent.com"
-}
+  apiKey: "AIzaSyCdK6VDPlGekwviLkWlVafn_J68dnP0kmY",
+  authDomain: "device-streaming-622fe2e9.firebaseapp.com",
+  databaseURL: "https://device-streaming-622fe2e9-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "device-streaming-622fe2e9",
+  storageBucket: "device-streaming-622fe2e9.firebasestorage.app",
+  messagingSenderId: "1085886008979",
+  appId: "1:1085886008979:web:f0af109e24c7fe01eb4766",
+  measurementId: "G-TYV25FLXXS"
+};
