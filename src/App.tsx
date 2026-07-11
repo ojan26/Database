@@ -88,7 +88,7 @@ export default function App() {
     return localStorage.getItem('edumaster_surat_keluar_prefix') || 'LL1K-';
   });
 
-  // Users state with pre-seeded data including ahmadfawzanrohman@gmail.com and fazan.syl@gmail.com
+  // Users state with pre-seeded data including ahmadfawzanrohman@gmail.com, fazan.syl@gmail.com, and fasen.syl@gmail.com
   const [users, setUsers] = useState<AppUser[]>(() => {
     const saved = localStorage.getItem('edumaster_users');
     let parsed: AppUser[] = [];
@@ -109,6 +109,13 @@ export default function App() {
           id: 'ahmad-superadmin',
           name: 'Ahmad Fawzan Rohman',
           email: 'ahmadfawzanrohman@gmail.com',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'fasen-superadmin',
+          name: 'Fasen SYL (Superadmin)',
+          email: 'fasen.syl@gmail.com',
           role: 'Superadmin',
           createdAt: new Date().toISOString()
         },
@@ -155,6 +162,21 @@ export default function App() {
       } else {
         // Double check role is Superadmin
         parsed = parsed.map(u => u.email.toLowerCase() === 'ahmadfawzanrohman@gmail.com' ? { ...u, role: 'Superadmin' as const } : u);
+      }
+
+      // Ensure fasen.syl@gmail.com is also in the list as Superadmin (fixing the typo)
+      const hasFasen = parsed.some(u => u.email.toLowerCase() === 'fasen.syl@gmail.com');
+      if (!hasFasen) {
+        parsed.unshift({
+          id: 'fasen-superadmin',
+          name: 'Fasen SYL',
+          email: 'fasen.syl@gmail.com',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        });
+      } else {
+        // Double check role is Superadmin
+        parsed = parsed.map(u => u.email.toLowerCase() === 'fasen.syl@gmail.com' ? { ...u, role: 'Superadmin' as const } : u);
       }
 
       // Ensure fazan.syl@gmail.com is in the list as Superadmin
@@ -530,6 +552,8 @@ export default function App() {
       setNeedsAuth(true);
       setSiswa([]);
       setGuru([]);
+      setSuratMasuk([]);
+      setSuratKeluar([]);
     }
   };
 
@@ -773,6 +797,17 @@ export default function App() {
                 Pengaturan X-Degan EDU
               </button>
 
+              <button
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  handleLogout();
+                }}
+                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left text-rose-400 hover:bg-rose-950/40 hover:text-rose-200 mt-2"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                Keluar dari Sistem
+              </button>
+
               <div className="pt-6 border-t border-slate-800 mt-6"></div>
             </nav>
 
@@ -887,6 +922,14 @@ export default function App() {
             <Settings className="w-4.5 h-4.5 shrink-0" />
             Pengaturan X-Degan EDU
           </button>
+
+          <button
+            onClick={handleLogout}
+            className="w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 border-transparent text-rose-400 hover:bg-rose-950/20 hover:text-rose-300"
+          >
+            <LogOut className="w-4.5 h-4.5 shrink-0" />
+            Keluar dari Sistem
+          </button>
         </nav>
 
         {/* Workspace details */}
@@ -939,7 +982,10 @@ export default function App() {
             {/* User Account avatar */}
             {user && (() => {
               const currentUserObj = users.find(u => u.email.toLowerCase() === user.email?.toLowerCase());
-              const currentUserRole = currentUserObj?.role || (user.email?.toLowerCase() === 'ahmadfawzanrohman@gmail.com' ? 'Superadmin' : 'Guru');
+              const isDefaultSuperadmin = user.email?.toLowerCase() === 'ahmadfawzanrohman@gmail.com' || 
+                                          user.email?.toLowerCase() === 'fasen.syl@gmail.com' || 
+                                          user.email?.toLowerCase() === 'fazan.syl@gmail.com';
+              const currentUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
               return (
                 <div className="flex items-center gap-3 pl-4 border-l border-slate-200">
                   <img
