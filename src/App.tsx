@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
-const logoIcon = "/ICON.png";
+const logoIcon = "/ICON.webp";
 import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser } from './types';
 import {
   initAuth,
