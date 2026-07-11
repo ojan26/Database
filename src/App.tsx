@@ -88,7 +88,7 @@ export default function App() {
   );
 
   const [loginError, setLoginError] = useState<string | null>(null);
-  const [showBypassOption, setShowBypassOption] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   // Error recovery states
   const [showErrorSettings, setShowErrorSettings] = useState(false);
@@ -747,7 +747,6 @@ export default function App() {
       const errMsg = err?.message || String(err);
       if (errMsg.includes('auth/unauthorized-domain') || errMsg.includes('unauthorized-domain')) {
         setLoginError('unauthorized-domain');
-        setShowBypassOption(true);
       } else {
         setLoginError(errMsg);
       }
@@ -841,20 +840,22 @@ export default function App() {
   };
 
   // Logout handler
-  const handleLogout = async () => {
-    const isConfirmed = window.confirm('Apakah Anda yakin ingin keluar dari sistem?');
-    if (isConfirmed) {
-      await logout();
-      localStorage.removeItem('edumaster_bypass_user');
-      localStorage.removeItem('edumaster_bypass_token');
-      setUser(null);
-      setToken(null);
-      setNeedsAuth(true);
-      setSiswa([]);
-      setGuru([]);
-      setSuratMasuk([]);
-      setSuratKeluar([]);
-    }
+  const handleLogout = () => {
+    setShowLogoutConfirm(true);
+  };
+
+  const confirmLogout = async () => {
+    setShowLogoutConfirm(false);
+    await logout();
+    localStorage.removeItem('edumaster_bypass_user');
+    localStorage.removeItem('edumaster_bypass_token');
+    setUser(null);
+    setToken(null);
+    setNeedsAuth(true);
+    setSiswa([]);
+    setGuru([]);
+    setSuratMasuk([]);
+    setSuratKeluar([]);
   };
 
   // Custom Spreadsheet ID switch submit
@@ -1098,35 +1099,7 @@ export default function App() {
             </div>
           )}
 
-          {showBypassOption && (
-            <div className="bg-amber-950/30 border border-amber-800/50 p-4 rounded-2xl text-left space-y-3">
-              <div className="flex items-start gap-2.5">
-                <span className="text-amber-400 mt-0.5 shrink-0 text-sm">💡</span>
-                <div>
-                  <h4 className="font-bold text-amber-300 text-xs">Akses Masuk Alternatif (Bypass / Demo)</h4>
-                  <p className="text-[11px] text-amber-200/80 mt-1 leading-relaxed">
-                    Agar Anda tetap dapat mengelola database sekolah saat proses pendaftaran domain di atas sedang berlangsung, gunakan tombol di bawah ini:
-                  </p>
-                  <div className="mt-3 space-y-2">
-                    <button
-                      onClick={() => handleBypassLogin('ahmadrohman66@guru.sd.belajar.id', 'Ahmad Rohman', 'Superadmin')}
-                      className="w-full py-2 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-amber-950/40 text-center block"
-                    >
-                      Masuk sebagai Superadmin &rarr;
-                    </button>
-                    <div className="text-[9px] text-amber-400/70 text-center">
-                      (Menggunakan akun: ahmadrohman66@guru.sd.belajar.id)
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="text-[11px] text-slate-500 font-bold mt-4 tracking-wider hover:text-indigo-400 transition-colors cursor-pointer" onClick={() => {
-            setShowBypassOption(true);
-            setLoginError(null);
-          }}>
+          <div className="text-[11px] text-slate-500 font-bold mt-4 tracking-wider">
             Ahmad Fawzan Rohman © 2024
           </div>
         </div>
@@ -2004,6 +1977,64 @@ export default function App() {
         <footer className="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-400 print:hidden mt-auto">
           &copy; {new Date().getFullYear()} AHMAD FAWZAN ROHMAN - UPTD SDN LOMBANG LAOK 1
         </footer>
+
+        {/* Custom Logout Confirmation Dialog */}
+        <AnimatePresence>
+          {showLogoutConfirm && (
+            <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 overflow-y-auto">
+              {/* Backdrop */}
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setShowLogoutConfirm(false)}
+                className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm"
+              />
+
+              {/* Modal Container */}
+              <motion.div
+                initial={{ scale: 0.95, opacity: 0, y: 10 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.95, opacity: 0, y: 10 }}
+                transition={{ type: 'spring', duration: 0.4 }}
+                className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-md w-full shadow-2xl relative z-10 text-left space-y-5"
+              >
+                {/* Visual Accent */}
+                <div className="flex items-center gap-4">
+                  <div className="p-3 rounded-2xl bg-rose-500/10 text-rose-400 shrink-0 border border-rose-500/20">
+                    <LogOut size={24} className="stroke-[2.5]" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-white uppercase tracking-wider">Konfirmasi Keluar</h3>
+                    <p className="text-[10px] text-slate-500 font-bold uppercase mt-0.5 tracking-widest">X-Degan EDU System</p>
+                  </div>
+                </div>
+
+                <div className="text-xs text-slate-300 leading-relaxed">
+                  Apakah Anda yakin ingin keluar dari sistem? Sesi aktif Anda akan segera diakhiri.
+                </div>
+
+                {/* Footer Buttons */}
+                <div className="grid grid-cols-2 gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowLogoutConfirm(false)}
+                    className="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-xs rounded-xl transition-all cursor-pointer text-center"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmLogout}
+                    className="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-rose-950/50 text-center"
+                  >
+                    Ya, Keluar &rarr;
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );
