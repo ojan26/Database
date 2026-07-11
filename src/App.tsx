@@ -585,17 +585,9 @@ export default function App() {
             </div>
             <h1 className="text-2xl font-black tracking-tight uppercase">X-Degan EDU</h1>
             <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
-              Sistem Pengelolaan Database Sekolah Terpadu (Siswa & Guru) terintegrasi penuh dengan Google Sheets dan Analisis Statistik AI.
+              Sistem Pengelolaan Database Sekolah Terpadu (Siswa & Guru)
             </p>
           </div>
-
-          <div className="p-4 bg-slate-800/50 rounded-2xl border border-slate-700/50 text-left space-y-2 text-[11px] text-slate-300">
-            <div className="font-bold text-indigo-400 uppercase tracking-wider text-[10px]">Fitur Keamanan Terjamin:</div>
-            <p>1. Autentikasi aman melalui akun Google Anda.</p>
-            <p>2. Akses terbatas khusus lembar kerja (spreadsheets) yang Anda pilih.</p>
-            <p>3. Token akses disimpan di memori dan tidak disimpan permanen di browser.</p>
-          </div>
-
           <div className="pt-2">
             <button
               onClick={handleLogin}
