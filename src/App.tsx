@@ -34,6 +34,7 @@ import {
   deleteRow,
   addAuditLog,
   fetchAuditLogs,
+  clearAuditLogs,
 } from './lib/sheets';
 import { validateData } from './utils/validation';
 import Dashboard from './components/Dashboard';
@@ -84,7 +85,7 @@ export default function App() {
     (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
   );
   const [loginAppsScriptUrl, setLoginAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec'
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec'
   );
 
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -93,7 +94,7 @@ export default function App() {
   // Error recovery states
   const [showErrorSettings, setShowErrorSettings] = useState(false);
   const [errorAppsScriptUrl, setErrorAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec'
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec'
   );
 
   // Connection testing states
@@ -410,7 +411,7 @@ export default function App() {
       localStorage.setItem('edumaster_connection_method', 'apps_script');
     }
     if (!localStorage.getItem('edumaster_apps_script_url')) {
-      localStorage.setItem('edumaster_apps_script_url', 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec');
+      localStorage.setItem('edumaster_apps_script_url', 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec');
     }
   }, []);
 
@@ -459,6 +460,21 @@ export default function App() {
       setSpreadsheetTitle('Koneksi Gagal');
     } finally {
       setIsDataLoading(false);
+    }
+  };
+
+  const handleClearAuditLogs = async () => {
+    const token = localStorage.getItem('edumaster_oauth_token');
+    const spreadsheetId = localStorage.getItem('edumaster_spreadsheet_id');
+    if (!token || !spreadsheetId) return;
+
+    try {
+      await clearAuditLogs(token, spreadsheetId);
+      const updatedLogs = await fetchAuditLogs(token, spreadsheetId);
+      setAuditLogs(updatedLogs);
+    } catch (err: any) {
+      console.error(err);
+      throw err;
     }
   };
 
@@ -1613,7 +1629,7 @@ export default function App() {
                       <button
                         onClick={() => {
                           setShowErrorSettings(!showErrorSettings);
-                          setErrorAppsScriptUrl(localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec');
+                          setErrorAppsScriptUrl(localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec');
                         }}
                         className="py-2 px-3.5 bg-white border border-rose-200 hover:bg-rose-100 text-rose-800 rounded-xl font-bold text-xs transition-all cursor-pointer"
                       >
@@ -1652,7 +1668,7 @@ export default function App() {
                           </p>
                           <button
                             onClick={async () => {
-                              const defaultUrl = 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec';
+                              const defaultUrl = 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec';
                               localStorage.setItem('edumaster_connection_method', 'apps_script');
                               localStorage.setItem('edumaster_apps_script_url', defaultUrl);
                               setErrorAppsScriptUrl(defaultUrl);
@@ -1725,6 +1741,8 @@ export default function App() {
                   <Dashboard
                     siswa={siswa}
                     guru={guru}
+                    suratMasuk={suratMasuk}
+                    suratKeluar={suratKeluar}
                     auditLogs={auditLogs}
                     onTriggerAiInsight={handleTriggerAiInsight}
                     isAiLoading={isAiLoading}
@@ -1739,6 +1757,7 @@ export default function App() {
                     }}
                     onQuickAddSiswa={() => setActiveTab('siswa')}
                     onQuickAddGuru={() => setActiveTab('guru')}
+                    onClearAuditLogs={isSuperadmin ? handleClearAuditLogs : undefined}
                   />
                 </motion.div>
               )}
@@ -1819,6 +1838,7 @@ export default function App() {
                     onResetOpenAdd={() => setAutoOpenAddSuratKeluar(false)}
                     agendaPrefix={suratKeluarPrefix}
                     accessToken={token}
+                    currentUserName={currentUserObj?.name || user?.displayName || user?.email || ''}
                   />
                 </motion.div>
               )}
@@ -2052,7 +2072,7 @@ export default function App() {
 
         {/* Footer info line */}
         <footer className="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-400 print:hidden mt-auto">
-          &copy; {new Date().getFullYear()} AHMAD FAWZAN ROHMAN - UPTD SDN LOMBANG LAOK 1
+          &copy; 2024-{new Date().getFullYear()} AHMAD FAWZAN ROHMAN - UPTD SDN LOMBANG LAOK 1
         </footer>
 
         {/* Custom Logout Confirmation Dialog */}

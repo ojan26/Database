@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
-import { Siswa, Guru, AuditLog } from '../types';
-import { Users, GraduationCap, Award, BookOpen, AlertCircle, Sparkles, Plus, History, Clock, User } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Siswa, Guru, AuditLog, SuratMasuk, SuratKeluar } from '../types';
+import { Users, GraduationCap, Award, BookOpen, AlertCircle, Sparkles, Plus, History, Clock, User, Mail, Send, Trash2 } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -18,6 +18,8 @@ import {
 interface DashboardProps {
   siswa: Siswa[];
   guru: Guru[];
+  suratMasuk?: SuratMasuk[];
+  suratKeluar?: SuratKeluar[];
   auditLogs?: AuditLog[];
   onTriggerAiInsight: () => void;
   isAiLoading: boolean;
@@ -26,11 +28,14 @@ interface DashboardProps {
   onQuickAddSuratMasuk?: () => void;
   onQuickAddSiswa?: () => void;
   onQuickAddGuru?: () => void;
+  onClearAuditLogs?: () => Promise<void>;
 }
 
 export default function Dashboard({
   siswa,
   guru,
+  suratMasuk = [],
+  suratKeluar = [],
   auditLogs = [],
   onTriggerAiInsight,
   isAiLoading,
@@ -39,7 +44,9 @@ export default function Dashboard({
   onQuickAddSuratMasuk,
   onQuickAddSiswa,
   onQuickAddGuru,
+  onClearAuditLogs,
 }: DashboardProps) {
+  const [isClearing, setIsClearing] = useState(false);
   // 1. Metric Calculations
   const totalSiswa = siswa.length;
   const totalGuru = useMemo(() => {
@@ -48,6 +55,36 @@ export default function Dashboard({
       return ptk !== 'kepala sekolah';
     }).length;
   }, [guru]);
+
+  const lastAgendaMasuk = useMemo(() => {
+    if (!suratMasuk || suratMasuk.length === 0) return 'Belum Ada';
+    const sorted = [...suratMasuk].sort((a, b) => {
+      if (a.rowNumber && b.rowNumber) return b.rowNumber - a.rowNumber;
+      return 0;
+    });
+    for (const s of sorted) {
+      if (s.noAgenda && s.noAgenda.trim()) {
+        return s.noAgenda;
+      }
+    }
+    const lastItem = suratMasuk[suratMasuk.length - 1];
+    return lastItem?.noAgenda || 'Belum Ada';
+  }, [suratMasuk]);
+
+  const lastAgendaKeluar = useMemo(() => {
+    if (!suratKeluar || suratKeluar.length === 0) return 'Belum Ada';
+    const sorted = [...suratKeluar].sort((a, b) => {
+      if (a.rowNumber && b.rowNumber) return b.rowNumber - a.rowNumber;
+      return 0;
+    });
+    for (const s of sorted) {
+      if (s.noAgenda && s.noAgenda.trim()) {
+        return s.noAgenda;
+      }
+    }
+    const lastItem = suratKeluar[suratKeluar.length - 1];
+    return lastItem?.noAgenda || 'Belum Ada';
+  }, [suratKeluar]);
 
   const displayLogs = useMemo(() => {
     return (auditLogs || []).slice(0, 10);
@@ -203,10 +240,6 @@ export default function Dashboard({
         </div>
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="flex items-center gap-2 text-blue-400 font-semibold tracking-wider uppercase text-xs">
-              <Sparkles className="w-4 h-4 animate-spin-subtle" />
-              Sistem Analisis Terpadu
-            </div>
             <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight">
               Ringkasan & Dashboard Sekolah
             </h2>
@@ -215,21 +248,6 @@ export default function Dashboard({
               kinerja belajar mengajar dan pemantauan statistik sekolah secara terpadu.
             </p>
           </div>
-          <button
-            onClick={onTriggerAiInsight}
-            disabled={isAiLoading || totalSiswa === 0}
-            className={`flex items-center gap-2.5 px-6 py-3 rounded-xl font-bold transition-all shadow-lg text-sm shrink-0 ${
-              isAiLoading
-                ? 'bg-blue-800 text-blue-200 cursor-not-allowed'
-                : totalSiswa === 0
-                ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
-                : 'bg-white hover:bg-blue-50 text-blue-950 scale-100 hover:scale-[1.02] active:scale-[0.98]'
-            }`}
-            id="btn-ai-insight"
-          >
-            <Sparkles className="w-4 h-4 text-blue-600" />
-            {isAiLoading ? 'Menganalisis Data...' : 'Minta Analisis AI'}
-          </button>
         </div>
       </div>
 
@@ -289,6 +307,63 @@ export default function Dashboard({
             <span className="text-2xl font-bold text-gray-800 tracking-tight">{classData.length}</span>
             <span className="text-[10px] text-gray-500 block mt-0.5">Kelompok Belajar Aktif</span>
           </div>
+        </div>
+      </div>
+
+      {/* 2.2. Letter Agenda Tracking Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* Surat Masuk Card */}
+        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex items-center justify-between hover:shadow-md transition-all">
+          <div className="flex items-center gap-4">
+            <div className="p-3.5 bg-cyan-50 text-cyan-600 rounded-xl">
+              <Mail className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider block">
+                No. Agenda Surat Masuk Terakhir
+              </span>
+              <span className="text-xl font-extrabold text-slate-800 tracking-tight block mt-0.5 font-mono">
+                {lastAgendaMasuk}
+              </span>
+              <span className="text-[10px] text-gray-500 block mt-0.5">
+                Agenda terbaru yang terdaftar
+              </span>
+            </div>
+          </div>
+          <button
+            onClick={onQuickAddSuratMasuk}
+            className="p-2 bg-cyan-50 hover:bg-cyan-100 text-cyan-600 rounded-xl transition-all active:scale-95 text-xs font-bold shrink-0 flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Tambah</span>
+          </button>
+        </div>
+
+        {/* Surat Keluar Card */}
+        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex items-center justify-between hover:shadow-md transition-all">
+          <div className="flex items-center gap-4">
+            <div className="p-3.5 bg-indigo-50 text-indigo-600 rounded-xl">
+              <Send className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider block">
+                No. Agenda Surat Keluar Terakhir
+              </span>
+              <span className="text-xl font-extrabold text-slate-800 tracking-tight block mt-0.5 font-mono">
+                {lastAgendaKeluar}
+              </span>
+              <span className="text-[10px] text-gray-500 block mt-0.5">
+                Agenda terbaru yang terdaftar
+              </span>
+            </div>
+          </div>
+          <button
+            onClick={onQuickAddSuratKeluar}
+            className="p-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-xl transition-all active:scale-95 text-xs font-bold shrink-0 flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Tambah</span>
+          </button>
         </div>
       </div>
 
@@ -355,75 +430,7 @@ export default function Dashboard({
         </div>
       </div>
 
-      {/* 3. AI Insights Panel */}
-      {parsedAiInsight && (
-        <div className="bg-slate-900 text-white rounded-2xl p-6 space-y-4 border border-blue-500/30 shadow-lg relative overflow-hidden" id="ai-insights-panel">
-          {/* Subtle background gradient blob */}
-          <div className="absolute top-0 right-0 w-64 h-64 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
-          
-          <div className="flex items-center gap-2 text-blue-400 font-bold text-base relative z-10 uppercase tracking-wider">
-            <Sparkles className="w-5 h-5 text-blue-400 animate-pulse shrink-0" />
-            AI Data Insight & Analisis Tren Kepegawaian & Siswa
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative z-10">
-            {/* Summary */}
-            <div className="md:col-span-2 space-y-3 bg-slate-950/70 p-5 rounded-xl border border-slate-800 shadow-inner">
-              <h4 className="font-bold text-blue-300 text-xs uppercase tracking-wider">Kesimpulan AI:</h4>
-              <p className="text-xs text-slate-300 leading-relaxed font-medium">{parsedAiInsight.summary}</p>
-
-              {/* Recommendations list */}
-              {parsedAiInsight.recommendations && parsedAiInsight.recommendations.length > 0 && (
-                <div className="pt-4 border-t border-slate-800 space-y-2">
-                  <h5 className="font-bold text-xs text-blue-300 uppercase tracking-wider">Rekomendasi Strategis:</h5>
-                  <ul className="list-disc pl-5 text-xs text-slate-300 space-y-1.5 font-medium">
-                    {parsedAiInsight.recommendations.map((rec: string, idx: number) => (
-                      <li key={idx} className="hover:text-white transition-colors">{rec}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-
-            {/* Trends column */}
-            <div className="space-y-3">
-              <h4 className="font-bold text-blue-300 text-xs uppercase tracking-wider">Sinyal Tren Terdeteksi:</h4>
-              {parsedAiInsight.trends && parsedAiInsight.trends.length > 0 ? (
-                parsedAiInsight.trends.map((t: any, idx: number) => (
-                  <div
-                    key={idx}
-                    className={`p-3.5 rounded-xl border text-xs space-y-1 transition-all ${
-                      t.impact === 'positive'
-                        ? 'bg-emerald-950/40 border-emerald-500/20 text-emerald-100 shadow-sm'
-                        : t.impact === 'negative'
-                        ? 'bg-rose-950/40 border-rose-500/20 text-rose-100 shadow-sm'
-                        : 'bg-slate-950/40 border-slate-800 text-slate-300'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1.5 uppercase tracking-wide text-[10px]">
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          t.impact === 'positive'
-                            ? 'bg-emerald-400'
-                            : t.impact === 'negative'
-                            ? 'bg-rose-400'
-                            : 'bg-slate-400'
-                        }`}
-                      />
-                      {t.title}
-                    </div>
-                    <p className="text-slate-400 leading-normal text-[11px] font-medium">{t.description}</p>
-                  </div>
-                ))
-              ) : (
-                <div className="text-xs text-slate-500 text-center py-8 bg-slate-950/40 rounded-xl border border-slate-800">
-                  Belum ada sinyal tren spesifik.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* 4. Visual Charts Layout */}
       {totalSiswa === 0 ? (
@@ -568,9 +575,32 @@ export default function Dashboard({
               Menampilkan riwayat 10 perubahan atau penambahan data terakhir pada Google Sheets secara real-time.
             </p>
           </div>
-          <span className="text-[10px] font-mono font-black uppercase bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg border border-slate-200 self-start sm:self-center">
-            Total Log: {auditLogs.length}
-          </span>
+          <div className="flex items-center gap-2 self-start sm:self-center">
+            <span className="text-[10px] font-mono font-black uppercase bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg border border-slate-200">
+              Total Log: {auditLogs.length}
+            </span>
+            {onClearAuditLogs && (
+              <button
+                disabled={isClearing}
+                onClick={async () => {
+                  if (window.confirm("Apakah Anda yakin ingin menghapus semua riwayat log audit di Google Sheet?")) {
+                    try {
+                      setIsClearing(true);
+                      await onClearAuditLogs();
+                    } catch (err) {
+                      alert("Gagal menghapus log audit.");
+                    } finally {
+                      setIsClearing(false);
+                    }
+                  }
+                }}
+                className="flex items-center gap-1.5 text-[10px] font-bold uppercase bg-rose-50 border border-rose-200 text-rose-700 px-2.5 py-1 rounded-lg hover:bg-rose-100 transition-all disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {isClearing ? "Menghapus..." : "Hapus Log"}
+              </button>
+            )}
+          </div>
         </div>
 
         {displayLogs.length === 0 ? (

@@ -62,7 +62,7 @@ export async function testAppsScriptConnection(url: string): Promise<{ success: 
  * Helper to call Google Apps Script Web App
  */
 async function callAppsScript(action: string, payload: any = {}): Promise<any> {
-  const url = localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec';
+  const url = localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec';
   if (!url) {
     throw new Error('URL Google Apps Script belum dikonfigurasi di Pengaturan.');
   }
@@ -151,18 +151,24 @@ export async function ensureRequiredSheets(
   metadata: SpreadsheetMetadata
 ): Promise<SpreadsheetMetadata> {
   const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  let currentMeta = metadata;
+
   if (connectionMethod === 'apps_script') {
-    return callAppsScript('ensureRequiredSheets');
+    try {
+      currentMeta = await callAppsScript('ensureRequiredSheets');
+    } catch (err) {
+      console.warn('Gagal memanggil ensureRequiredSheets via Apps Script:', err);
+    }
   }
 
-  const hasSiswa = metadata.sheets.some((s) => s.title === 'SISWA');
-  const hasGuru = metadata.sheets.some((s) => s.title === 'GURU');
-  const hasSuratMasuk = metadata.sheets.some((s) => s.title === 'SURAT_MASUK');
-  const hasSuratKeluar = metadata.sheets.some((s) => s.title === 'SURAT_KELUAR');
-  const hasAuditLog = metadata.sheets.some((s) => s.title === 'AUDIT_LOG');
+  const hasSiswa = currentMeta.sheets.some((s) => s.title === 'SISWA');
+  const hasGuru = currentMeta.sheets.some((s) => s.title === 'GURU');
+  const hasSuratMasuk = currentMeta.sheets.some((s) => s.title === 'SURAT_MASUK');
+  const hasSuratKeluar = currentMeta.sheets.some((s) => s.title === 'SURAT_KELUAR');
+  const hasAuditLog = currentMeta.sheets.some((s) => s.title === 'AUDIT_LOG');
 
   if (hasSiswa && hasGuru && hasSuratMasuk && hasSuratKeluar && hasAuditLog) {
-    return metadata;
+    return currentMeta;
   }
 
   const requests: any[] = [];
@@ -214,7 +220,14 @@ export async function ensureRequiredSheets(
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`Gagal membuat lembar data (sheets) baru: ${errText}`);
+    console.warn(`Gagal membuat lembar data (sheets) baru via API fallback: ${errText}`);
+  } else {
+    // Initialize headers for any newly created sheets
+    if (!hasSiswa) await initializeSheetHeaders(accessToken, spreadsheetId, 'SISWA');
+    if (!hasGuru) await initializeSheetHeaders(accessToken, spreadsheetId, 'GURU');
+    if (!hasSuratMasuk) await initializeSheetHeaders(accessToken, spreadsheetId, 'SURAT_MASUK');
+    if (!hasSuratKeluar) await initializeSheetHeaders(accessToken, spreadsheetId, 'SURAT_KELUAR');
+    if (!hasAuditLog) await initializeSheetHeaders(accessToken, spreadsheetId, 'AUDIT_LOG');
   }
 
   // Refresh and return new metadata
@@ -1162,15 +1175,33 @@ export async function addAuditLog(
 
   try {
     if (connectionMethod === 'apps_script') {
-      await callAppsScript('appendRow', {
-        sheetName: 'AUDIT_LOG',
-        values: [rowData]
-      });
+      try {
+        await callAppsScript('appendRow', {
+          sheetName: 'AUDIT_LOG',
+          values: [rowData]
+        });
+      } catch (err: any) {
+        const errMsg = err?.message || '';
+        if (errMsg.includes('tidak ditemukan') || errMsg.includes('not found')) {
+          try {
+            console.warn('Sheet AUDIT_LOG tidak ditemukan di Apps Script. Mencoba membuat sheet otomatis...');
+            await callAppsScript('ensureRequiredSheets');
+            await callAppsScript('appendRow', {
+              sheetName: 'AUDIT_LOG',
+              values: [rowData]
+            });
+            return;
+          } catch (retryErr) {
+            console.warn('Gagal menulis ulang audit log setelah inisialisasi sheet:', retryErr);
+          }
+        }
+        throw err;
+      }
       return;
     }
 
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/AUDIT_LOG!A1:append?valueInputOption=USER_ENTERED`;
-    const response = await fetch(url, {
+    const appendUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/AUDIT_LOG!A1:append?valueInputOption=USER_ENTERED`;
+    let response = await fetch(appendUrl, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -1183,10 +1214,49 @@ export async function addAuditLog(
 
     if (!response.ok) {
       const text = await response.text();
-      console.warn(`Gagal menambahkan audit log ke sheet: ${text}`);
+      if (text.includes('not found') || text.includes('tidak ditemukan') || response.status === 400) {
+        try {
+          console.warn('Sheet AUDIT_LOG tidak ditemukan via Sheets API. Mencoba membuat sheet otomatis...');
+          const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
+          const createResponse = await fetch(batchUrl, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              requests: [{
+                addSheet: {
+                  properties: { title: 'AUDIT_LOG' },
+                },
+              }],
+            }),
+          });
+          if (createResponse.ok) {
+            await initializeSheetHeaders(accessToken, spreadsheetId, 'AUDIT_LOG');
+            response = await fetch(appendUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                values: [rowData],
+              }),
+            });
+          }
+        } catch (createErr) {
+          console.warn('Gagal membuat sheet AUDIT_LOG otomatis:', createErr);
+        }
+      }
+
+      if (!response.ok) {
+        const textRetry = await response.text();
+        console.warn(`Gagal menambahkan audit log ke sheet: ${textRetry}`);
+      }
     }
   } catch (err) {
-    console.error('Audit Log failed to write:', err);
+    console.warn('Audit Log failed to write:', err);
   }
 }
 
@@ -1202,21 +1272,85 @@ export async function fetchAuditLogs(
 
   try {
     if (connectionMethod === 'apps_script') {
-      const data = await callAppsScript('fetchRange', { range: 'AUDIT_LOG!A1:E1000' });
-      rows = data.values;
+      try {
+        const data = await callAppsScript('fetchRange', { range: 'AUDIT_LOG!A1:E1000' });
+        rows = data.values;
+      } catch (err: any) {
+        const errMsg = err?.message || '';
+        if (errMsg.includes('tidak ditemukan') || errMsg.includes('not found') || errMsg.includes('range') || errMsg.includes('Range')) {
+          console.warn('Sheet AUDIT_LOG tidak ditemukan di Apps Script, mencoba membuat otomatis via API...');
+          try {
+            // Attempt to create sheet via API directly
+            const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
+            const createResponse = await fetch(batchUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                requests: [{
+                  addSheet: {
+                    properties: { title: 'AUDIT_LOG' },
+                  },
+                }],
+              }),
+            });
+            if (createResponse.ok) {
+              await initializeSheetHeaders(accessToken, spreadsheetId, 'AUDIT_LOG');
+              // Retry fetch
+              const data = await callAppsScript('fetchRange', { range: 'AUDIT_LOG!A1:E1000' });
+              rows = data.values;
+            }
+          } catch (createErr) {
+            console.warn('Gagal membuat sheet AUDIT_LOG otomatis via API fallback:', createErr);
+          }
+        } else {
+          throw err;
+        }
+      }
     } else {
       const range = 'AUDIT_LOG!A1:E1000';
       const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
-      const response = await fetch(url, {
+      let response = await fetch(url, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
 
       if (!response.ok) {
-        throw new Error(`HTTP error ${response.status}`);
+        if (response.status === 404 || response.status === 400) {
+          console.warn('Sheet AUDIT_LOG tidak ditemukan via API, mencoba membuat otomatis...');
+          try {
+            const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
+            const createResponse = await fetch(batchUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                requests: [{
+                  addSheet: {
+                    properties: { title: 'AUDIT_LOG' },
+                  },
+                }],
+              }),
+            });
+            if (createResponse.ok) {
+              await initializeSheetHeaders(accessToken, spreadsheetId, 'AUDIT_LOG');
+              response = await fetch(url, {
+                headers: { Authorization: `Bearer ${accessToken}` },
+              });
+            }
+          } catch (createErr) {
+            console.warn('Gagal membuat sheet AUDIT_LOG otomatis:', createErr);
+          }
+        }
       }
 
-      const data = await response.json();
-      rows = data.values as string[][] | undefined;
+      if (response.ok) {
+        const data = await response.json();
+        rows = data.values as string[][] | undefined;
+      }
     }
 
     if (!rows || rows.length <= 1) {
@@ -1251,4 +1385,59 @@ export async function fetchAuditLogs(
     return [];
   }
 }
+
+/**
+ * Clear all Audit Logs (except headers) and write a system reset entry
+ */
+export async function clearAuditLogs(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+
+  try {
+    if (connectionMethod === 'apps_script') {
+      try {
+        await callAppsScript('clearAuditLog');
+      } catch (err) {
+        console.warn('Gagal menghapus log via Apps Script, mencoba via Sheets API...', err);
+        // Fallback to Sheets API clear
+        const range = 'AUDIT_LOG!A2:E1000';
+        const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}:clear`;
+        await fetch(url, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+      }
+    } else {
+      const range = 'AUDIT_LOG!A2:E1000';
+      const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}:clear`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`Gagal menghapus log audit: ${text}`);
+      }
+    }
+
+    // Write initial recreate/clear log
+    await addAuditLog(
+      accessToken,
+      spreadsheetId,
+      {
+        timestamp: new Date().toISOString(),
+        userEmail: 'Sistem',
+        action: 'HAPUS',
+        category: 'AUDIT_LOG',
+        detail: 'Log audit dibersihkan dan disetel ulang.',
+      }
+    );
+  } catch (err) {
+    console.error('Error clearing audit logs:', err);
+    throw err;
+  }
+}
+
 

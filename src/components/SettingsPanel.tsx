@@ -80,7 +80,7 @@ export default function SettingsPanel({
     (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
   );
   const [appsScriptUrl, setAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbx-zWa5OEosLNiXxGhIpB04iaxHc--M9vuTJFvWfp58wsOeoIjCO6RIj-wDDZmxyVcI/exec'
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec'
   );
   const [tempAppsScriptUrl, setTempAppsScriptUrl] = useState(appsScriptUrl);
   const [copiedScript, setCopiedScript] = useState(false);
@@ -167,7 +167,21 @@ function doPost(e) {
       var sheetName = payload.sheetName;
       var values = payload.values;
       var sheet = ss.getSheetByName(sheetName);
-      if (!sheet) throw new Error("Sheet '" + sheetName + "' tidak ditemukan.");
+      if (!sheet) {
+        var headers = {
+          "SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
+          "GURU": ["NIP", "Nama", "Jenis Kelamin", "Mata Pelajaran", "Kelas Ajar", "Telepon", "Status"],
+          "SURAT_MASUK": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Diterima", "Pengirim", "Perihal", "Disposisi", "Status", "Link Arsip"],
+          "SURAT_KELUAR": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Dikirim", "Penerima", "Perihal", "Pembuat", "Status", "Link Arsip"],
+          "AUDIT_LOG": ["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"]
+        };
+        if (headers[sheetName]) {
+          sheet = ss.insertSheet(sheetName);
+          sheet.appendRow(headers[sheetName]);
+        } else {
+          throw new Error("Sheet '" + sheetName + "' tidak ditemukan.");
+        }
+      }
       
       sheet.appendRow(values[0]);
       response.success = true;
@@ -226,6 +240,19 @@ function doPost(e) {
           return { id: s.getSheetId(), title: s.getName() };
         })
       };
+      response.success = true;
+    }
+    
+    else if (action === "clearAuditLog") {
+      var sheet = ss.getSheetByName("AUDIT_LOG");
+      if (sheet) {
+        if (sheet.getLastRow() > 1) {
+          sheet.deleteRows(2, sheet.getLastRow() - 1);
+        }
+      } else {
+        sheet = ss.insertSheet("AUDIT_LOG");
+        sheet.appendRow(["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"]);
+      }
       response.success = true;
     }
     
@@ -295,6 +322,14 @@ function doPost(e) {
   // Prefixes editing
   const [tempMasukPrefix, setTempMasukPrefix] = useState(suratMasukPrefix);
   const [tempKeluarPrefix, setTempKeluarPrefix] = useState(suratKeluarPrefix);
+  const [tempMasukStartNum, setTempMasukStartNum] = useState<number>(() => {
+    const val = localStorage.getItem('edumaster_surat_masuk_start_num');
+    return val ? parseInt(val, 10) : 1;
+  });
+  const [tempKeluarStartNum, setTempKeluarStartNum] = useState<number>(() => {
+    const val = localStorage.getItem('edumaster_surat_keluar_start_num');
+    return val ? parseInt(val, 10) : 1;
+  });
   const [prefixSaveSuccess, setPrefixSaveSuccess] = useState(false);
 
   // User management states
@@ -349,6 +384,8 @@ function doPost(e) {
     if (!tempMasukPrefix.trim() || !tempKeluarPrefix.trim()) {
       return;
     }
+    localStorage.setItem('edumaster_surat_masuk_start_num', String(tempMasukStartNum));
+    localStorage.setItem('edumaster_surat_keluar_start_num', String(tempKeluarStartNum));
     onUpdatePrefixes(tempMasukPrefix.trim(), tempKeluarPrefix.trim());
     setPrefixSaveSuccess(true);
     setTimeout(() => setPrefixSaveSuccess(false), 3000);
@@ -755,46 +792,80 @@ function doPost(e) {
 
           <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-xs space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                  <span className="p-1 bg-blue-50 text-blue-600 rounded">
-                    <Mail className="w-3 h-3" />
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                    <span className="p-1 bg-blue-50 text-blue-600 rounded">
+                      <Mail className="w-3 h-3" />
+                    </span>
+                    Prefiks Surat Masuk
+                  </label>
+                  <input
+                    type="text"
+                    value={tempMasukPrefix}
+                    disabled={!hasManagePermission}
+                    onChange={(e) => setTempMasukPrefix(e.target.value.toUpperCase())}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500"
+                    placeholder="Contoh: LL1M-"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">
+                    Mulai Dari Nomor (Surat Masuk)
+                  </label>
+                  <input
+                    type="number"
+                    value={tempMasukStartNum}
+                    disabled={!hasManagePermission}
+                    onChange={(e) => setTempMasukStartNum(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500"
+                    min={1}
+                  />
+                  <span className="text-[10px] text-slate-400 mt-1.5 block">
+                    Saran No. Agenda berikutnya:{' '}
+                    <span className="font-mono font-bold text-blue-600">
+                      {tempMasukPrefix}{String(tempMasukStartNum).padStart(3, '0')}
+                    </span>
                   </span>
-                  Prefiks Surat Masuk
-                </label>
-                <input
-                  type="text"
-                  value={tempMasukPrefix}
-                  disabled={!hasManagePermission}
-                  onChange={(e) => setTempMasukPrefix(e.target.value.toUpperCase())}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500"
-                  placeholder="Contoh: LL1M-"
-                />
-                <span className="text-[10px] text-slate-400 mt-1.5 block">
-                  Saran No. Agenda berikutnya:{' '}
-                  <span className="font-mono font-bold text-blue-600">{tempMasukPrefix}001</span>
-                </span>
+                </div>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                  <span className="p-1 bg-indigo-50 text-indigo-600 rounded">
-                    <Send className="w-3 h-3" />
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                    <span className="p-1 bg-indigo-50 text-indigo-600 rounded">
+                      <Send className="w-3 h-3" />
+                    </span>
+                    Prefiks Surat Keluar
+                  </label>
+                  <input
+                    type="text"
+                    value={tempKeluarPrefix}
+                    disabled={!hasManagePermission}
+                    onChange={(e) => setTempKeluarPrefix(e.target.value.toUpperCase())}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
+                    placeholder="Contoh: LL1K-"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">
+                    Mulai Dari Nomor (Surat Keluar)
+                  </label>
+                  <input
+                    type="number"
+                    value={tempKeluarStartNum}
+                    disabled={!hasManagePermission}
+                    onChange={(e) => setTempKeluarStartNum(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
+                    min={1}
+                  />
+                  <span className="text-[10px] text-slate-400 mt-1.5 block">
+                    Saran No. Agenda berikutnya:{' '}
+                    <span className="font-mono font-bold text-indigo-600">
+                      {tempKeluarPrefix}{String(tempKeluarStartNum).padStart(3, '0')}
+                    </span>
                   </span>
-                  Prefiks Surat Keluar
-                </label>
-                <input
-                  type="text"
-                  value={tempKeluarPrefix}
-                  disabled={!hasManagePermission}
-                  onChange={(e) => setTempKeluarPrefix(e.target.value.toUpperCase())}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
-                  placeholder="Contoh: LL1K-"
-                />
-                <span className="text-[10px] text-slate-400 mt-1.5 block">
-                  Saran No. Agenda berikutnya:{' '}
-                  <span className="font-mono font-bold text-indigo-600">{tempKeluarPrefix}001</span>
-                </span>
+                </div>
               </div>
             </div>
 

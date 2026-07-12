@@ -36,6 +36,7 @@ interface SuratKeluarTableProps {
   onResetOpenAdd?: () => void;
   agendaPrefix?: string;
   accessToken?: string | null;
+  currentUserName?: string;
 }
 
 export default function SuratKeluarTable({
@@ -48,6 +49,7 @@ export default function SuratKeluarTable({
   onResetOpenAdd,
   agendaPrefix,
   accessToken,
+  currentUserName,
 }: SuratKeluarTableProps) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -115,14 +117,34 @@ export default function SuratKeluarTable({
   // Open Add Modal
   const handleOpenAdd = () => {
     const prefix = agendaPrefix || 'LL1K-';
-    const agendaSug = `${prefix}${String(suratList.length + 1).padStart(3, '0')}`;
+    
+    // Find the maximum sequential number matching this prefix in the existing list
+    let maxNum = 0;
+    for (const s of suratList) {
+      if (s.noAgenda && s.noAgenda.startsWith(prefix)) {
+        const suffixStr = s.noAgenda.slice(prefix.length);
+        const num = parseInt(suffixStr, 10);
+        if (!isNaN(num) && num > maxNum) {
+          maxNum = num;
+        }
+      }
+    }
+    
+    // Read the saved starting number from localStorage
+    const savedStartVal = localStorage.getItem('edumaster_surat_keluar_start_num');
+    const startNum = savedStartVal ? parseInt(savedStartVal, 10) : 1;
+    
+    // Suggest the next index
+    const nextNum = Math.max(maxNum > 0 ? maxNum + 1 : startNum, suratList.length + 1, startNum);
+    const agendaSug = `${prefix}${String(nextNum).padStart(3, '0')}`;
+
     setNoAgenda(agendaSug);
     setNoSurat('');
     setTanggalSurat(new Date().toISOString().split('T')[0]);
     setTanggalDikirim(new Date().toISOString().split('T')[0]);
     setPenerima('');
     setPerihal('');
-    setPembuat('');
+    setPembuat(currentUserName || '');
     setStatus('Draft');
     setArsipLink('');
     setEditingSurat(null);
