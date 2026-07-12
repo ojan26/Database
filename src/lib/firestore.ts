@@ -124,34 +124,41 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
         createdAt: data.createdAt || new Date().toISOString()
       };
     } else {
-      // Create new user mapping. Let's check for predefined superadmins.
+      // Create new user mapping ONLY if they are predefined superadmins.
       const superadmins = [
         'ahmadrohman66@guru.sd.belajar.id',
         'ahmadfawzanrohman@gmail.com',
         'fasen.syl@gmail.com',
         'fazan.syl@gmail.com'
       ];
-      const role: AppUserRole = superadmins.includes(email.toLowerCase()) ? 'Superadmin' : 'Guru';
-      const newUser: AppUser = {
-        id: docId,
-        email: email,
-        name: displayName,
-        role: role,
-        createdAt: new Date().toISOString()
-      };
-      
-      await setDoc(docRef, {
-        id: docId,
-        email: email,
-        name: displayName,
-        role: role,
-        createdAt: newUser.createdAt,
-        lastLogin: new Date().toISOString()
-      });
-      
-      return newUser;
+      if (superadmins.includes(email.toLowerCase())) {
+        const role: AppUserRole = 'Superadmin';
+        const newUser: AppUser = {
+          id: docId,
+          email: email,
+          name: displayName,
+          role: role,
+          createdAt: new Date().toISOString()
+        };
+        
+        await setDoc(docRef, {
+          id: docId,
+          email: email,
+          name: displayName,
+          role: role,
+          createdAt: newUser.createdAt,
+          lastLogin: new Date().toISOString()
+        });
+        
+        return newUser;
+      } else {
+        throw new Error('NOT_IN_ALLOWED_LIST');
+      }
     }
   } catch (error) {
+    if (error instanceof Error && error.message === 'NOT_IN_ALLOWED_LIST') {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
     // Return a dummy fallback in case of write failures to keep the app working offline or partially
     return {

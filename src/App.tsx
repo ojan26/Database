@@ -325,11 +325,35 @@ export default function App() {
     }
 
     const unsubscribe = initAuth(
-      (currentUser, accessToken) => {
-        setUser(currentUser);
-        setToken(accessToken);
-        setNeedsAuth(false);
-        setIsAuthChecking(false);
+      async (currentUser, accessToken) => {
+        setIsAuthChecking(true);
+        try {
+          if (currentUser && currentUser.email) {
+            // Check if user is registered/allowed in Firestore
+            await syncUserOnLogin(currentUser.email, currentUser.displayName || 'User');
+            setUser(currentUser);
+            setToken(accessToken);
+            setNeedsAuth(false);
+            setLoginError(null);
+          } else {
+            setUser(null);
+            setToken(null);
+            setNeedsAuth(true);
+          }
+        } catch (err: any) {
+          console.error("Auth state validation error:", err);
+          await logout();
+          setUser(null);
+          setToken(null);
+          setNeedsAuth(true);
+          if (err.message === 'NOT_IN_ALLOWED_LIST') {
+            setLoginError('not-allowed');
+          } else {
+            setLoginError(err.message || String(err));
+          }
+        } finally {
+          setIsAuthChecking(false);
+        }
       },
       () => {
         setUser(null);
@@ -737,19 +761,27 @@ export default function App() {
       const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
       const withScopes = connectionMethod !== 'apps_script';
       const result = await googleSignIn(withScopes);
-      if (result) {
+      if (result && result.user && result.user.email) {
+        setIsAuthChecking(true);
+        // Validate user via Firestore collection check
+        await syncUserOnLogin(result.user.email, result.user.displayName || 'User');
         setToken(result.accessToken);
         setUser(result.user);
         setNeedsAuth(false);
       }
     } catch (err: any) {
       console.error(err);
+      await logout();
       const errMsg = err?.message || String(err);
-      if (errMsg.includes('auth/unauthorized-domain') || errMsg.includes('unauthorized-domain')) {
+      if (err.message === 'NOT_IN_ALLOWED_LIST') {
+        setLoginError('not-allowed');
+      } else if (errMsg.includes('auth/unauthorized-domain') || errMsg.includes('unauthorized-domain')) {
         setLoginError('unauthorized-domain');
       } else {
         setLoginError(errMsg);
       }
+    } finally {
+      setIsAuthChecking(false);
     }
   };
 
@@ -793,7 +825,11 @@ export default function App() {
       await loadUsersFromFirestore();
     } catch (err: any) {
       console.error('Bypass login error:', err);
-      setLoginError(`Bypass Login Gagal: ${err.message || err}`);
+      if (err.message === 'NOT_IN_ALLOWED_LIST') {
+        setLoginError('not-allowed');
+      } else {
+        setLoginError(`Bypass Login Gagal: ${err.message || err}`);
+      }
     }
   };
 
@@ -1098,6 +1134,13 @@ export default function App() {
                             Masuk Alternatif (Bypass / Demo) &rarr;
                           </button>
                         </div>
+                      </div>
+                    ) : loginError === 'not-allowed' ? (
+                      <div className="space-y-2">
+                        <p className="font-extrabold text-amber-400 tracking-wider text-[10px] uppercase">AKSES DITOLAK (ACCESS DENIED)</p>
+                        <p className="text-slate-100 font-medium text-xs leading-relaxed">
+                          Sistem membatasi masuk pengguna luar. Silakan <strong>Login dengan email yang diberikan oleh Bos Saya Ahmad Fawzan Rohman</strong>.
+                        </p>
                       </div>
                     ) : (
                       <span>{loginError}</span>
