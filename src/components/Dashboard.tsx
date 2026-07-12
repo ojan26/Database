@@ -234,22 +234,7 @@ export default function Dashboard({
   return (
     <div className="space-y-6" id="dashboard-view">
       {/* 1. Header & Quick Analytics Prompt */}
-      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white rounded-2xl p-6 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 p-8 opacity-10 pointer-events-none">
-          <BookOpen className="w-48 h-48" />
-        </div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight">
-              Ringkasan & Dashboard Sekolah
-            </h2>
-            <p className="text-sm text-slate-300 max-w-xl">
-              Visualisasi otomatis data guru dan siswa dari Google Sheets untuk optimalisasi
-              kinerja belajar mengajar dan pemantauan statistik sekolah secara terpadu.
-            </p>
-          </div>
-        </div>
-      </div>
+      
 
       {/* 2. Key Metrics Widgets */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

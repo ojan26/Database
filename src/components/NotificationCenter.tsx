@@ -42,12 +42,12 @@ export default function NotificationCenter({ errors, onSelectEntity }: Notificat
         }`}
         id="btn-trigger-notification"
       >
-        <Bell className="w-5 h-5" />
-        <span className="hidden md:inline">
-          {errors.length > 0 ? 'Notifikasi Validasi' : 'Data Sempurna!'}
+        <Bell className="w-3 h-3" />
+        <span className="hidden md:inline" font-size="12px">
+          {errors.length > 0 ? 'Notifikasi Validasi' : 'OK'}
         </span>
         {errors.length > 0 && (
-          <span className="flex items-center justify-center min-w-5 h-5 px-1.5 text-xs font-bold bg-white text-amber-700 rounded-full shadow-sm">
+          <span className="flex items-center justify-center min-w-3 h-3 px-1. text-xs font-bold bg-white text-amber-300 rounded-full shadow-sm">
             {errors.length}
           </span>
         )}
