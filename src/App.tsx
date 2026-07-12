@@ -305,6 +305,22 @@ export default function App() {
   const [aiInsightText, setAiInsightText] = useState<string | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
 
+  // Compute current user role and superadmin status
+  const currentUserObj = users.find(u => u.email.toLowerCase() === user?.email?.toLowerCase());
+  const isDefaultSuperadmin = user?.email?.toLowerCase() === 'ahmadfawzanrohman@gmail.com' || 
+                              user?.email?.toLowerCase() === 'fasen.syl@gmail.com' || 
+                              user?.email?.toLowerCase() === 'fazan.syl@gmail.com' ||
+                              user?.email?.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id';
+  const currentUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
+  const isSuperadmin = currentUserRole === 'Superadmin';
+
+  // Redirect to dashboard if user is not a superadmin and settings tab is active
+  useEffect(() => {
+    if (activeTab === 'settings' && !isSuperadmin && !isAuthChecking && !needsAuth) {
+      setActiveTab('dashboard');
+    }
+  }, [activeTab, isSuperadmin, isAuthChecking, needsAuth]);
+
   // 1. Initialize Firebase Auth and handle token cache
   useEffect(() => {
     // Check if there is a cached bypass login
@@ -1325,20 +1341,22 @@ export default function App() {
                 </span>
               </button>
 
-              <button
-                onClick={() => {
-                  setActiveTab('settings');
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
-                  activeTab === 'settings'
-                    ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/10'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                }`}
-              >
-                <Settings className="w-4 h-4 shrink-0 text-slate-400" />
-                Pengaturan X-Degan EDU
-              </button>
+              {isSuperadmin && (
+                <button
+                  onClick={() => {
+                    setActiveTab('settings');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'settings'
+                      ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/10'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  <Settings className="w-4 h-4 shrink-0 text-slate-400" />
+                  Pengaturan X-Degan EDU
+                </button>
+              )}
 
               <button
                 onClick={() => {
@@ -1454,17 +1472,19 @@ export default function App() {
             </span>
           </button>
 
-          <button
-            onClick={() => setActiveTab('settings')}
-            className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
-              activeTab === 'settings'
-                ? 'bg-blue-600/10 text-blue-400 border-blue-500 font-semibold'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-transparent'
-            }`}
-          >
-            <Settings className="w-4.5 h-4.5 shrink-0" />
-            Pengaturan X-Degan EDU
-          </button>
+          {isSuperadmin && (
+            <button
+              onClick={() => setActiveTab('settings')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'settings'
+                  ? 'bg-blue-600/10 text-blue-400 border-blue-500 font-semibold'
+                  : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-transparent'
+              }`}
+            >
+              <Settings className="w-4.5 h-4.5 shrink-0" />
+              Pengaturan X-Degan EDU
+            </button>
+          )}
 
           <button
             onClick={handleLogout}
@@ -1803,7 +1823,7 @@ export default function App() {
                 </motion.div>
               )}
 
-              {activeTab === 'settings' && (
+              {activeTab === 'settings' && isSuperadmin && (
                 <motion.div
                   key="settings"
                   initial={{ opacity: 0, y: 8 }}
