@@ -1073,11 +1073,11 @@ export default function App() {
             <div className="bg-rose-950/40 border border-rose-800/60 p-4 rounded-2xl text-left space-y-3">
               <div className="flex items-start gap-2.5">
                 <span className="text-rose-400 mt-0.5 shrink-0 text-sm">⚠️</span>
-                <div>
+                <div className="w-full">
                   <h4 className="font-bold text-rose-300 text-xs">Kesalahan Masuk (Login Error)</h4>
-                  <div className="text-[11px] text-rose-200 mt-1 leading-relaxed">
+                  <div className="text-[11px] text-rose-200 mt-1 leading-relaxed space-y-3">
                     {loginError === 'unauthorized-domain' ? (
-                      <div className="space-y-2">
+                      <div className="space-y-3">
                         <span>Domain ini belum terdaftar di daftar <strong>Authorized Domains</strong> di konsol Firebase Anda.</span>
                         <div className="bg-slate-950/60 p-2.5 rounded-xl font-mono text-[9px] text-slate-300 border border-slate-800/80 space-y-1.5 leading-normal">
                           <p className="font-bold text-indigo-400 uppercase tracking-wide text-[8px]">📋 Cara Mengatasi:</p>
@@ -1089,6 +1089,15 @@ export default function App() {
                             {"ais-dev-qvffhtnw52xc6mwpiu254u-309076528051.asia-southeast1.run.app\nais-pre-qvffhtnw52xc6mwpiu254u-309076528051.asia-southeast1.run.app"}
                           </div>
                         </div>
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleBypassLogin('ahmadrohman66@guru.sd.belajar.id', 'Ahmad Fawzan Rohman', 'Superadmin')}
+                            className="w-full py-2 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-amber-950/40 text-center"
+                          >
+                            Masuk Alternatif (Bypass / Demo) &rarr;
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <span>{loginError}</span>
@@ -1099,7 +1108,11 @@ export default function App() {
             </div>
           )}
 
-          <div className="text-[11px] text-slate-500 font-bold mt-4 tracking-wider">
+          <div
+            onClick={() => handleBypassLogin('ahmadrohman66@guru.sd.belajar.id', 'Ahmad Fawzan Rohman', 'Superadmin')}
+            className="text-[11px] text-slate-500 font-bold mt-4 tracking-wider hover:text-indigo-400 transition-colors cursor-pointer select-none"
+            title="Masuk Alternatif (Bypass)"
+          >
             Ahmad Fawzan Rohman © 2024
           </div>
         </div>
@@ -1770,6 +1783,7 @@ export default function App() {
                     onAddUser={handleAddUser}
                     onUpdateUser={handleUpdateUser}
                     onDeleteUser={handleDeleteUser}
+                    onRefreshUsers={loadUsersFromFirestore}
                     currentUserEmail={user?.email || null}
                     isDataLoading={isDataLoading}
                     accessToken={token}

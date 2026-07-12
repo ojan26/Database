@@ -42,6 +42,7 @@ interface SettingsPanelProps {
   onAddUser: (user: Omit<AppUser, 'id' | 'createdAt'>) => void;
   onUpdateUser: (id: string, updated: Partial<AppUser>) => void;
   onDeleteUser: (id: string) => void;
+  onRefreshUsers?: () => Promise<void>;
   currentUserEmail: string | null;
   isDataLoading: boolean;
   // Google Drive & Backup Integration Props
@@ -63,6 +64,7 @@ export default function SettingsPanel({
   onAddUser,
   onUpdateUser,
   onDeleteUser,
+  onRefreshUsers,
   currentUserEmail,
   isDataLoading,
   accessToken,
@@ -573,15 +575,35 @@ function doPost(e) {
               </p>
             </div>
 
-            {hasManagePermission && (
-              <button
-                onClick={() => setShowAddUserModal(true)}
-                className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer active:scale-95 shrink-0"
-              >
-                <UserPlus className="w-4 h-4" />
-                Tambah User Baru
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {onRefreshUsers && (
+                <button
+                  onClick={async () => {
+                    const btn = document.getElementById('sync-firestore-btn');
+                    if (btn) btn.classList.add('animate-spin');
+                    try {
+                      await onRefreshUsers();
+                    } finally {
+                      if (btn) btn.classList.remove('animate-spin');
+                    }
+                  }}
+                  className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold border border-slate-200 transition-all cursor-pointer active:scale-95 shrink-0"
+                  title="Sinkronisasi dari Firestore"
+                >
+                  <RefreshCw id="sync-firestore-btn" className="w-4 h-4" />
+                  <span>Sinkronisasi</span>
+                </button>
+              )}
+              {hasManagePermission && (
+                <button
+                  onClick={() => setShowAddUserModal(true)}
+                  className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer active:scale-95 shrink-0"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Tambah User Baru
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Search box */}

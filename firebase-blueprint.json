@@ -5,6 +5,10 @@
       "description": "User login and role mapping information",
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string",
+          "description": "Email-based lowercase ID"
+        },
         "email": {
           "type": "string",
           "description": "Email address of the logged in user"
@@ -17,12 +21,16 @@
           "type": "string",
           "description": "Display name of the user"
         },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp when the user was created"
+        },
         "lastLogin": {
           "type": "string",
           "description": "ISO timestamp of the last login"
         }
       },
-      "required": ["email", "role"]
+      "required": ["id", "email", "role", "name", "createdAt", "lastLogin"]
     }
   },
   "firestore": {

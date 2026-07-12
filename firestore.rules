@@ -49,8 +49,9 @@ service cloud.firestore {
 
     // Validation schema blueprint
     function isValidLogin(data) {
-      return data.keys().hasAll(['email', 'name', 'role', 'createdAt', 'lastLogin'])
-        && data.keys().size() == 5
+      return data.keys().hasAll(['id', 'email', 'name', 'role', 'createdAt', 'lastLogin'])
+        && data.keys().size() == 6
+        && data.id is string && data.id.size() > 3 && data.id.size() <= 128
         && data.email is string && data.email.size() > 3 && data.email.size() <= 128
         && data.name is string && data.name.size() > 0 && data.name.size() <= 128
         && data.role is string && data.role in ['Superadmin', 'Admin', 'Kepala Sekolah', 'Guru']
