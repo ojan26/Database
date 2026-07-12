@@ -33,25 +33,7 @@ export default function NotificationCenter({ errors, onSelectEntity }: Notificat
   return (
     <div className="relative">
       {/* Floating Trigger Button */}
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        className={`relative flex items-center gap-2 px-4 py-2.5 rounded-xl font-medium transition-all duration-300 shadow-md ${
-          errors.length > 0
-            ? 'bg-amber-500 hover:bg-amber-600 text-white animate-pulse-subtle'
-            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-        }`}
-        id="btn-trigger-notification"
-      >
-        <Bell className="w-3 h-3" />
-        <span className="hidden md:inline" font-size="12px">
-          {errors.length > 0 ? 'Notifikasi Validasi' : 'OK'}
-        </span>
-        {errors.length > 0 && (
-          <span className="flex items-center justify-center min-w-3 h-3 px-1. text-xs font-bold bg-white text-amber-300 rounded-full shadow-sm">
-            {errors.length}
-          </span>
-        )}
-      </button>
+  
 
       {/* Slide-over panel */}
       <AnimatePresence>

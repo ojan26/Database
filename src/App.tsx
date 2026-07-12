@@ -1526,7 +1526,6 @@ export default function App() {
         <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shrink-0 sticky top-0 z-20 print:hidden shadow-xs">
           {/* Breadcrumb / Viewport Title */}
           <div>
-            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Aplikasi Database Sekolah</div>
             <h2 className="text-base font-bold text-slate-800 tracking-tight leading-none mt-1">
               {activeTab === 'dashboard' && 'Statistik & Visualisasi Sekolah'}
               {activeTab === 'siswa' && 'Manajemen Master Data Siswa'}
