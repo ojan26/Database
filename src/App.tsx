@@ -37,6 +37,15 @@ import {
   clearAuditLogs,
 } from './lib/sheets';
 import { validateData } from './utils/validation';
+import {
+  isSupabaseConfigured,
+  fetchSuratMasukFromSupabase,
+  fetchSuratKeluarFromSupabase,
+  upsertSuratMasukToSupabase,
+  upsertSuratKeluarToSupabase,
+  deleteSuratMasukFromSupabase,
+  deleteSuratKeluarFromSupabase,
+} from './lib/supabase';
 import Dashboard from './components/Dashboard';
 import SiswaTable from './components/SiswaTable';
 import GuruTable from './components/GuruTable';
@@ -44,6 +53,7 @@ import SuratMasukTable from './components/SuratMasukTable';
 import SuratKeluarTable from './components/SuratKeluarTable';
 import SettingsPanel from './components/SettingsPanel';
 import NotificationCenter from './components/NotificationCenter';
+import TabunganSiswa from './components/TabunganSiswa';
 import {
   Database,
   GraduationCap,
@@ -58,6 +68,7 @@ import {
   AlertTriangle,
   Menu,
   X,
+  PiggyBank,
   Mail,
   Send,
   Settings,
@@ -113,7 +124,7 @@ export default function App() {
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings'>('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -463,7 +474,7 @@ export default function App() {
       setSheetMetadata(meta);
 
       // Step C: Fetch rows and map them
-      const [siswaList, guruList, suratMasukList, suratKeluarList, auditLogList] = await Promise.all([
+      const [siswaList, guruList, sheetSuratMasuk, sheetSuratKeluar, auditLogList] = await Promise.all([
         fetchSiswa(token, spreadsheetId),
         fetchGuru(token, spreadsheetId),
         fetchSuratMasuk(token, spreadsheetId),
@@ -471,10 +482,40 @@ export default function App() {
         fetchAuditLogs(token, spreadsheetId),
       ]);
 
+      let finalSuratMasuk = sheetSuratMasuk;
+      let finalSuratKeluar = sheetSuratKeluar;
+
+      if (isSupabaseConfigured()) {
+        try {
+          const supabaseSuratMasuk = await fetchSuratMasukFromSupabase();
+          const supabaseSuratKeluar = await fetchSuratKeluarFromSupabase();
+
+          if (supabaseSuratMasuk.length > 0 || supabaseSuratKeluar.length > 0) {
+            finalSuratMasuk = supabaseSuratMasuk;
+            finalSuratKeluar = supabaseSuratKeluar;
+          } else {
+            // Supabase is empty, let's migrate on the fly!
+            for (const s of sheetSuratMasuk) {
+              await upsertSuratMasukToSupabase(s);
+            }
+            for (const s of sheetSuratKeluar) {
+              await upsertSuratKeluarToSupabase(s);
+            }
+            console.log('Migrated all letters from Google Sheets to Supabase.');
+          }
+        } catch (err: any) {
+          if (err?.code === 'TABLE_NOT_FOUND') {
+            console.warn('Tabel surat_masuk atau surat_keluar belum dibuat di Supabase. Menggunakan data Google Sheets untuk sementara.');
+          } else {
+            console.error('Failed to load or migrate letters to/from Supabase:', err);
+          }
+        }
+      }
+
       setSiswa(siswaList);
       setGuru(guruList);
-      setSuratMasuk(suratMasukList);
-      setSuratKeluar(suratKeluarList);
+      setSuratMasuk(finalSuratMasuk);
+      setSuratKeluar(finalSuratKeluar);
       setAuditLogs(auditLogList);
       setSyncMessage('Data berhasil disinkronkan!');
       setTimeout(() => setSyncMessage(null), 3000);
@@ -859,17 +900,35 @@ export default function App() {
       return;
     }
 
-    if (!token) return;
     setIsDataLoading(true);
     try {
-      await addSuratMasuk(token, spreadsheetId, surat);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: user?.email || 'Sistem',
-        action: 'TAMBAH',
-        category: 'SURAT_MASUK',
-        detail: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-      });
+      if (isSupabaseConfigured()) {
+        await upsertSuratMasukToSupabase(surat);
+        if (token) {
+          try {
+            await addSuratMasuk(token, spreadsheetId, surat);
+            await addAuditLog(token, spreadsheetId, {
+              timestamp: new Date().toISOString(),
+              userEmail: user?.email || 'Sistem',
+              action: 'TAMBAH',
+              category: 'SURAT_MASUK',
+              detail: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+            });
+          } catch (err) {
+            console.warn("Gagal mencatat cadangan ke Google Sheets:", err);
+          }
+        }
+      } else {
+        if (!token) return;
+        await addSuratMasuk(token, spreadsheetId, surat);
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'TAMBAH',
+          category: 'SURAT_MASUK',
+          detail: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        });
+      }
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menambahkan surat masuk: ${err.message}`);
@@ -907,17 +966,35 @@ export default function App() {
       return;
     }
 
-    if (!token) return;
     setIsDataLoading(true);
     try {
-      await updateSuratMasuk(token, spreadsheetId, surat);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: user?.email || 'Sistem',
-        action: 'UBAH',
-        category: 'SURAT_MASUK',
-        detail: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-      });
+      if (isSupabaseConfigured()) {
+        await upsertSuratMasukToSupabase(surat);
+        if (token) {
+          try {
+            await updateSuratMasuk(token, spreadsheetId, surat);
+            await addAuditLog(token, spreadsheetId, {
+              timestamp: new Date().toISOString(),
+              userEmail: user?.email || 'Sistem',
+              action: 'UBAH',
+              category: 'SURAT_MASUK',
+              detail: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+            });
+          } catch (err) {
+            console.warn("Gagal memperbarui cadangan di Google Sheets:", err);
+          }
+        }
+      } else {
+        if (!token) return;
+        await updateSuratMasuk(token, spreadsheetId, surat);
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'UBAH',
+          category: 'SURAT_MASUK',
+          detail: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        });
+      }
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal memperbarui surat masuk: ${err.message}`);
@@ -955,22 +1032,43 @@ export default function App() {
       return;
     }
 
-    if (!token || !sheetMetadata) return;
-    if (!surat.rowNumber) return;
-
-    const smSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_MASUK');
-    if (!smSheet) return;
-
     setIsDataLoading(true);
     try {
-      await deleteRow(token, spreadsheetId, smSheet.id, surat.rowNumber);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: user?.email || 'Sistem',
-        action: 'HAPUS',
-        category: 'SURAT_MASUK',
-        detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-      });
+      if (isSupabaseConfigured()) {
+        await deleteSuratMasukFromSupabase(surat.noAgenda);
+        if (token && sheetMetadata && surat.rowNumber) {
+          const smSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_MASUK');
+          if (smSheet) {
+            try {
+              await deleteRow(token, spreadsheetId, smSheet.id, surat.rowNumber);
+              await addAuditLog(token, spreadsheetId, {
+                timestamp: new Date().toISOString(),
+                userEmail: user?.email || 'Sistem',
+                action: 'HAPUS',
+                category: 'SURAT_MASUK',
+                detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+              });
+            } catch (err) {
+              console.warn("Gagal menghapus cadangan di Google Sheets:", err);
+            }
+          }
+        }
+      } else {
+        if (!token || !sheetMetadata) return;
+        if (!surat.rowNumber) return;
+
+        const smSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_MASUK');
+        if (!smSheet) return;
+
+        await deleteRow(token, spreadsheetId, smSheet.id, surat.rowNumber);
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'HAPUS',
+          category: 'SURAT_MASUK',
+          detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        });
+      }
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menghapus surat masuk: ${err.message}`);
@@ -1010,17 +1108,35 @@ export default function App() {
       return;
     }
 
-    if (!token) return;
     setIsDataLoading(true);
     try {
-      await addSuratKeluar(token, spreadsheetId, surat);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: user?.email || 'Sistem',
-        action: 'TAMBAH',
-        category: 'SURAT_KELUAR',
-        detail: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-      });
+      if (isSupabaseConfigured()) {
+        await upsertSuratKeluarToSupabase(surat);
+        if (token) {
+          try {
+            await addSuratKeluar(token, spreadsheetId, surat);
+            await addAuditLog(token, spreadsheetId, {
+              timestamp: new Date().toISOString(),
+              userEmail: user?.email || 'Sistem',
+              action: 'TAMBAH',
+              category: 'SURAT_KELUAR',
+              detail: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+            });
+          } catch (err) {
+            console.warn("Gagal menambahkan cadangan ke Google Sheets:", err);
+          }
+        }
+      } else {
+        if (!token) return;
+        await addSuratKeluar(token, spreadsheetId, surat);
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'TAMBAH',
+          category: 'SURAT_KELUAR',
+          detail: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        });
+      }
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menambahkan surat keluar: ${err.message}`);
@@ -1058,17 +1174,35 @@ export default function App() {
       return;
     }
 
-    if (!token) return;
     setIsDataLoading(true);
     try {
-      await updateSuratKeluar(token, spreadsheetId, surat);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: user?.email || 'Sistem',
-        action: 'UBAH',
-        category: 'SURAT_KELUAR',
-        detail: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-      });
+      if (isSupabaseConfigured()) {
+        await upsertSuratKeluarToSupabase(surat);
+        if (token) {
+          try {
+            await updateSuratKeluar(token, spreadsheetId, surat);
+            await addAuditLog(token, spreadsheetId, {
+              timestamp: new Date().toISOString(),
+              userEmail: user?.email || 'Sistem',
+              action: 'UBAH',
+              category: 'SURAT_KELUAR',
+              detail: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+            });
+          } catch (err) {
+            console.warn("Gagal memperbarui cadangan di Google Sheets:", err);
+          }
+        }
+      } else {
+        if (!token) return;
+        await updateSuratKeluar(token, spreadsheetId, surat);
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'UBAH',
+          category: 'SURAT_KELUAR',
+          detail: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        });
+      }
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal memperbarui surat keluar: ${err.message}`);
@@ -1106,22 +1240,43 @@ export default function App() {
       return;
     }
 
-    if (!token || !sheetMetadata) return;
-    if (!surat.rowNumber) return;
-
-    const skSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_KELUAR');
-    if (!skSheet) return;
-
     setIsDataLoading(true);
     try {
-      await deleteRow(token, spreadsheetId, skSheet.id, surat.rowNumber);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: user?.email || 'Sistem',
-        action: 'HAPUS',
-        category: 'SURAT_KELUAR',
-        detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-      });
+      if (isSupabaseConfigured()) {
+        await deleteSuratKeluarFromSupabase(surat.noAgenda);
+        if (token && sheetMetadata && surat.rowNumber) {
+          const skSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_KELUAR');
+          if (skSheet) {
+            try {
+              await deleteRow(token, spreadsheetId, skSheet.id, surat.rowNumber);
+              await addAuditLog(token, spreadsheetId, {
+                timestamp: new Date().toISOString(),
+                userEmail: user?.email || 'Sistem',
+                action: 'HAPUS',
+                category: 'SURAT_KELUAR',
+                detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+              });
+            } catch (err) {
+              console.warn("Gagal menghapus cadangan di Google Sheets:", err);
+            }
+          }
+        }
+      } else {
+        if (!token || !sheetMetadata) return;
+        if (!surat.rowNumber) return;
+
+        const skSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_KELUAR');
+        if (!skSheet) return;
+
+        await deleteRow(token, spreadsheetId, skSheet.id, surat.rowNumber);
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'HAPUS',
+          category: 'SURAT_KELUAR',
+          detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        });
+      }
       await loadAllData();
     } catch (err: any) {
       alert(`Gagal menghapus surat keluar: ${err.message}`);
@@ -1698,6 +1853,24 @@ export default function App() {
                 </span>
               </button>
 
+              <button
+                onClick={() => {
+                  setActiveTab('tabungan');
+                  setIsMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  activeTab === 'tabungan'
+                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                }`}
+              >
+                <PiggyBank className="w-4 h-4 shrink-0" />
+                Tabungan Siswa Kreatif
+                <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-emerald-50 text-emerald-600 rounded-full">
+                  KIDS
+                </span>
+              </button>
+
               <div className="pt-4 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Surat</div>
 
               <button
@@ -1832,6 +2005,21 @@ export default function App() {
             Daftar Guru / Pendidik
             <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
               {guru.length}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('tabungan')}
+            className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              activeTab === 'tabungan'
+                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+            }`}
+          >
+            <PiggyBank className="w-4.5 h-4.5 shrink-0" />
+            Tabungan Siswa Kreatif
+            <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-emerald-50 text-emerald-600 rounded-full">
+              KIDS
             </span>
           </button>
 
@@ -2220,6 +2408,21 @@ export default function App() {
                     agendaPrefix={suratKeluarPrefix}
                     accessToken={token}
                     currentUserName={currentUserObj?.name || user?.displayName || user?.email || ''}
+                  />
+                </motion.div>
+              )}
+
+              {activeTab === 'tabungan' && (
+                <motion.div
+                  key="tabungan"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.15, ease: 'easeInOut' }}
+                >
+                  <TabunganSiswa
+                    siswa={siswa}
+                    currentUserName={currentUserObj?.name || user?.displayName || user?.email || 'Guru'}
                   />
                 </motion.div>
               )}

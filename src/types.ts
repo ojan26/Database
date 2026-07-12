@@ -97,3 +97,34 @@ export interface AuditLog {
   rowNumber?: number;
 }
 
+export interface TabunganAccount {
+  nisn: string;
+  namaSiswa: string;
+  kelas: string;
+  saldo: number;
+  totalSetor: number;
+  totalTarik: number;
+}
+
+export interface TransaksiTabungan {
+  id: string;
+  nisn: string;
+  namaSiswa: string;
+  tipe: 'setor' | 'tarik';
+  jumlah: number;
+  kategori: string;
+  keterangan: string;
+  tanggal: string;
+  petugas: string;
+}
+
+export interface TargetTabungan {
+  id: string;
+  nisn: string;
+  namaTarget: string;
+  nominalTarget: number;
+  nominalTerkumpul: number;
+  tenggatWaktu: string;
+  status: 'aktif' | 'tercapai';
+}
+
