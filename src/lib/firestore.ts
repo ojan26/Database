@@ -126,6 +126,7 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
     } else {
       // Create new user mapping ONLY if they are predefined superadmins.
       const superadmins = [
+        'mohammadilyas69@guru.sd.belajar.id',
         'ahmadrohman66@guru.sd.belajar.id',
         'ahmadfawzanrohman@gmail.com',
         'fasen.syl@gmail.com',

@@ -482,32 +482,46 @@ Link Arsip: ${s.arsipLink}`;
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-slate-900 text-white uppercase text-[10px] font-bold tracking-wider">
-                  <th className="py-3.5 px-4 text-center w-12">No</th>
-                  <th className="py-3.5 px-3 w-32">No. Agenda</th>
-                  <th className="py-3.5 px-3">No. Surat</th>
-                  <th className="py-3.5 px-3">Tanggal Surat / Kirim</th>
-                  <th className="py-3.5 px-3">Penerima</th>
-                  <th className="py-3.5 px-3">Perihal</th>
-                  <th className="py-3.5 px-3">Pembuat</th>
-                  <th className="py-3.5 px-3 text-center">Status</th>
-                  <th className="py-3.5 px-4 text-right print:hidden">Aksi</th>
+                <tr className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider border-b border-slate-100">
+                  <th className="py-3 px-4 text-center w-12 font-bold text-slate-400">No</th>
+                  <th className="py-3 px-3 w-32 font-bold text-slate-500">No. Agenda</th>
+                  <th className="py-3 px-3 font-bold text-slate-500">No. Surat</th>
+                  <th className="py-3 px-3 font-bold text-slate-500">Tanggal Surat / Kirim</th>
+                  <th className="py-3 px-3 font-bold text-slate-500">Penerima</th>
+                  <th className="py-3 px-3 font-bold text-slate-500">Perihal</th>
+                  <th className="py-3 px-3 font-bold text-slate-500">Pembuat</th>
+                  <th className="py-3 px-3 text-center font-bold text-slate-500">Status</th>
+                  <th className="py-3 px-4 text-right print:hidden font-bold text-slate-500">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {paginatedSurat.map((s, idx) => {
                   const itemIndex = (currentPage - 1) * itemsPerPage + idx + 1;
                   return (
-                    <tr key={s.noAgenda} className="hover:bg-slate-50/70 transition-colors group">
-                      <td className="py-3 px-4 text-center text-slate-400 font-bold">{itemIndex}</td>
-                      <td className="py-3 px-3 font-bold text-slate-900">
-                        <span className="bg-indigo-50 text-indigo-700 px-2 py-1 rounded-md text-[10px] tracking-wide">
+                    <tr key={s.noAgenda} className="hover:bg-slate-50/50 transition-all duration-150 group">
+                      <td className="py-3.5 px-4 text-center text-slate-400 font-bold">{itemIndex}</td>
+                      <td className="py-3.5 px-3">
+                        <span className="inline-flex items-center justify-center font-mono font-bold bg-indigo-50 text-indigo-600 border border-indigo-100/60 px-2 py-0.5 rounded-lg text-[10px] tracking-wide shadow-xs shadow-indigo-500/5">
                           {s.noAgenda}
                         </span>
                       </td>
-                      <td className="py-3 px-3 font-semibold text-slate-700 max-w-[140px]" title={s.noSurat}>
-                        <div className="flex flex-col gap-1">
-                          <span className="truncate block font-semibold text-slate-700">{s.noSurat}</span>
+                      <td className="py-3.5 px-3 font-semibold text-slate-700 max-w-[150px]" title={s.noSurat}>
+                        <div className="flex flex-col gap-1.5">
+                          <span className="truncate block font-semibold text-slate-800 font-mono text-[11px]">{s.noSurat}</span>
+                          
+                          {s.arsipLink && s.arsipLink !== '-' && (
+                            <a
+                              href={s.arsipLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded-md text-[9px] font-bold bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-800 border border-slate-200/60 shadow-2xs transition-all w-fit"
+                              title="Lihat Berkas Lampiran"
+                            >
+                              <LinkIcon className="w-2.5 h-2.5 shrink-0 text-slate-400" />
+                              Lihat Berkas
+                            </a>
+                          )}
+
                           {rowSyncStates[s.noAgenda] === 'saving' && (
                             <span className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-blue-50 text-blue-600 border border-blue-100 animate-pulse">
                               <span className="w-1 h-1 rounded-full bg-blue-500 animate-ping shrink-0"></span>
@@ -528,44 +542,51 @@ Link Arsip: ${s.arsipLink}`;
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-3">
-                        <div className="text-slate-800 font-medium">{s.tanggalSurat}</div>
-                        <div className="text-[10px] text-slate-400 mt-0.5">Dikirim: {s.tanggalDikirim}</div>
+                      <td className="py-3.5 px-3">
+                        <div className="text-slate-800 font-semibold">{s.tanggalSurat}</div>
+                        <div className="text-[10px] text-slate-400 mt-0.5 font-medium">Dikirim: {s.tanggalDikirim}</div>
                       </td>
-                      <td className="py-3 px-3 text-slate-900 font-bold max-w-[150px] truncate" title={s.penerima}>
+                      <td className="py-3.5 px-3 text-slate-800 font-bold max-w-[150px] truncate" title={s.penerima}>
                         {s.penerima}
                       </td>
-                      <td className="py-3 px-3 text-slate-600 font-medium max-w-[180px] truncate" title={s.perihal}>
-                        {s.perihal}
+                      <td className="py-3.5 px-3 text-slate-600 font-medium max-w-[180px]" title={s.perihal}>
+                        <div className="truncate font-medium text-slate-600">{s.perihal}</div>
                       </td>
-                      <td className="py-3 px-3 text-slate-600 font-medium truncate max-w-[100px]" title={s.pembuat}>
+                      <td className="py-3.5 px-3 text-slate-600 font-medium truncate max-w-[100px]" title={s.pembuat}>
                         {s.pembuat || '-'}
                       </td>
-                      <td className="py-3 px-3 text-center">
+                      <td className="py-3.5 px-3 text-center whitespace-nowrap">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          className={`inline-flex items-center justify-center px-2.5 py-1 rounded-full text-[10px] font-extrabold border ${
                             s.status === 'Arsip'
-                              ? 'bg-slate-100 text-slate-700'
+                              ? 'bg-slate-50 text-slate-600 border-slate-200/80'
                               : s.status === 'Terkirim'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                              : 'bg-amber-50 text-amber-700 border border-amber-100'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200/85'
+                              : 'bg-amber-50 text-amber-700 border-amber-200/85'
                           }`}
                         >
+                          <span className={`w-1 h-1 rounded-full mr-1.5 ${
+                            s.status === 'Arsip'
+                              ? 'bg-slate-400'
+                              : s.status === 'Terkirim'
+                              ? 'bg-emerald-500'
+                              : 'bg-amber-500'
+                          }`}></span>
                           {s.status}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap print:hidden">
-                        <div className="flex items-center justify-end gap-1.5 opacity-90 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap print:hidden">
+                        <div className="flex items-center justify-end gap-1 opacity-90 lg:opacity-0 lg:group-hover:opacity-100 transition-all duration-200">
                           <button
                             onClick={() => setSelectedDetail(s)}
-                            className="p-1.5 hover:bg-slate-100 text-slate-500 hover:text-slate-900 rounded-lg transition-colors cursor-pointer"
+                            className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-800 rounded-lg transition-colors cursor-pointer"
                             title="Detail Surat"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => handleOpenEdit(s)}
-                            className="p-1.5 hover:bg-slate-100 text-slate-500 hover:text-indigo-600 rounded-lg transition-colors cursor-pointer"
+                            className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors cursor-pointer"
                             title="Edit"
                           >
                             <Edit2 className="w-3.5 h-3.5" />

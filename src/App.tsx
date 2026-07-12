@@ -66,6 +66,9 @@ import {
 } from 'lucide-react';
 
 export default function App() {
+  // Demo Mode state disabled
+  const isDemoMode = false;
+
   // Auth state
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -123,7 +126,7 @@ export default function App() {
     return localStorage.getItem('edumaster_surat_keluar_prefix') || 'LL1K-';
   });
 
-  // Users state with pre-seeded data including ahmadfawzanrohman@gmail.com, fazan.syl@gmail.com, and fasen.syl@gmail.com
+  // Users state with pre-seeded data including mohammadilyas69@guru.sd.belajar.id, ahmadfawzanrohman@gmail.com, fazan.syl@gmail.com, and fasen.syl@gmail.com
   const [users, setUsers] = useState<AppUser[]>(() => {
     const saved = localStorage.getItem('edumaster_users');
     let parsed: AppUser[] = [];
@@ -140,6 +143,13 @@ export default function App() {
 
     if (!hasSaved || parsed.length === 0) {
       parsed = [
+        {
+          id: 'mohammad-ilyas-superadmin',
+          name: 'Mohammad Ilyas, M.Pd.',
+          email: 'mohammadilyas69@guru.sd.belajar.id',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        },
         {
           id: 'ahmad-rohman-superadmin',
           name: 'Ahmad Rohman',
@@ -191,6 +201,20 @@ export default function App() {
         }
       ];
     } else {
+      // Ensure mohammadilyas69@guru.sd.belajar.id is in the list as Superadmin
+      const hasIlyas = parsed.some(u => u.email.toLowerCase() === 'mohammadilyas69@guru.sd.belajar.id');
+      if (!hasIlyas) {
+        parsed.unshift({
+          id: 'mohammad-ilyas-superadmin',
+          name: 'Mohammad Ilyas, M.Pd.',
+          email: 'mohammadilyas69@guru.sd.belajar.id',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        });
+      } else {
+        parsed = parsed.map(u => u.email.toLowerCase() === 'mohammadilyas69@guru.sd.belajar.id' ? { ...u, role: 'Superadmin' as const } : u);
+      }
+
       // Ensure ahmadrohman66@guru.sd.belajar.id is in the list as Superadmin
       const hasAhmadRohman = parsed.some(u => u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id');
       if (!hasAhmadRohman) {
@@ -415,12 +439,12 @@ export default function App() {
     }
   }, []);
 
-  // 2. Fetch and sync data when token or spreadsheetId changes
+  // 2. Fetch and sync data when token or spreadsheetId changes or when demo mode changes
   useEffect(() => {
-    if (token && spreadsheetId) {
+    if (isDemoMode || (token && spreadsheetId)) {
       loadAllData();
     }
-  }, [token, spreadsheetId]);
+  }, [token, spreadsheetId, isDemoMode]);
 
   // Load all master data from Google Sheets
   const loadAllData = async () => {
@@ -464,6 +488,12 @@ export default function App() {
   };
 
   const handleClearAuditLogs = async () => {
+    if (isDemoMode) {
+      setAuditLogs([]);
+      localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify([]));
+      return;
+    }
+
     const token = localStorage.getItem('edumaster_oauth_token');
     const spreadsheetId = localStorage.getItem('edumaster_spreadsheet_id');
     if (!token || !spreadsheetId) return;
@@ -498,6 +528,35 @@ export default function App() {
 
   // 4. CRUD operations for Siswa (Students)
   const handleAddSiswa = async (student: Siswa) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const studentWithRow = { ...student, rowNumber: siswa.length + 2 };
+        const updated = [...siswa, studentWithRow];
+        setSiswa(updated);
+        localStorage.setItem('edumaster_demo_siswa', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'TAMBAH',
+          category: 'SISWA',
+          detail: `[Demo] Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Siswa berhasil ditambahkan (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal menambahkan siswa (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token) return;
     setIsDataLoading(true);
     try {
@@ -518,6 +577,34 @@ export default function App() {
   };
 
   const handleUpdateSiswa = async (student: Siswa) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const updated = siswa.map(s => s.nisn === student.nisn ? { ...student, rowNumber: s.rowNumber } : s);
+        setSiswa(updated);
+        localStorage.setItem('edumaster_demo_siswa', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'UBAH',
+          category: 'SISWA',
+          detail: `[Demo] Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Siswa berhasil diperbarui (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal memperbarui siswa (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token) return;
     setIsDataLoading(true);
     try {
@@ -538,6 +625,34 @@ export default function App() {
   };
 
   const handleDeleteSiswa = async (student: Siswa) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const updated = siswa.filter(s => s.nisn !== student.nisn);
+        setSiswa(updated);
+        localStorage.setItem('edumaster_demo_siswa', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'HAPUS',
+          category: 'SISWA',
+          detail: `[Demo] Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Siswa berhasil dihapus (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal menghapus siswa (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token || !sheetMetadata) return;
     if (!student.rowNumber) return;
 
@@ -564,6 +679,35 @@ export default function App() {
 
   // 5. CRUD operations for Guru (Teachers)
   const handleAddGuru = async (teacher: Guru) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const teacherWithRow = { ...teacher, rowNumber: guru.length + 2 };
+        const updated = [...guru, teacherWithRow];
+        setGuru(updated);
+        localStorage.setItem('edumaster_demo_guru', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'TAMBAH',
+          category: 'GURU',
+          detail: `[Demo] Menambahkan guru baru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Guru berhasil ditambahkan (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal menambahkan guru (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token) return;
     setIsDataLoading(true);
     try {
@@ -584,6 +728,34 @@ export default function App() {
   };
 
   const handleUpdateGuru = async (teacher: Guru) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const updated = guru.map(g => g.nip === teacher.nip ? { ...teacher, rowNumber: g.rowNumber } : g);
+        setGuru(updated);
+        localStorage.setItem('edumaster_demo_guru', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'UBAH',
+          category: 'GURU',
+          detail: `[Demo] Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Guru berhasil diperbarui (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal memperbarui guru (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token) return;
     setIsDataLoading(true);
     try {
@@ -604,6 +776,34 @@ export default function App() {
   };
 
   const handleDeleteGuru = async (teacher: Guru) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const updated = guru.filter(g => g.nip !== teacher.nip);
+        setGuru(updated);
+        localStorage.setItem('edumaster_demo_guru', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'HAPUS',
+          category: 'GURU',
+          detail: `[Demo] Menghapus guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Guru berhasil dihapus (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal menghapus guru (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token || !sheetMetadata) return;
     if (!teacher.rowNumber) return;
 
@@ -630,6 +830,35 @@ export default function App() {
 
   // 5.5. CRUD operations for Surat Masuk (Incoming Mail)
   const handleAddSuratMasuk = async (surat: SuratMasuk) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const suratWithRow = { ...surat, rowNumber: suratMasuk.length + 2 };
+        const updated = [...suratMasuk, suratWithRow];
+        setSuratMasuk(updated);
+        localStorage.setItem('edumaster_demo_surat_masuk', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'TAMBAH',
+          category: 'SURAT_MASUK',
+          detail: `[Demo] Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Surat Masuk berhasil ditambahkan (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal menambahkan surat masuk (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token) return;
     setIsDataLoading(true);
     try {
@@ -650,6 +879,34 @@ export default function App() {
   };
 
   const handleUpdateSuratMasuk = async (surat: SuratMasuk) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const updated = suratMasuk.map(s => s.noAgenda === surat.noAgenda ? { ...surat, rowNumber: s.rowNumber } : s);
+        setSuratMasuk(updated);
+        localStorage.setItem('edumaster_demo_surat_masuk', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'UBAH',
+          category: 'SURAT_MASUK',
+          detail: `[Demo] Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Surat Masuk berhasil diperbarui (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal memperbarui surat masuk (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token) return;
     setIsDataLoading(true);
     try {
@@ -670,6 +927,34 @@ export default function App() {
   };
 
   const handleDeleteSuratMasuk = async (surat: SuratMasuk) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const updated = suratMasuk.filter(s => s.noAgenda !== surat.noAgenda);
+        setSuratMasuk(updated);
+        localStorage.setItem('edumaster_demo_surat_masuk', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'HAPUS',
+          category: 'SURAT_MASUK',
+          detail: `[Demo] Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Surat Masuk berhasil dihapus (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal menghapus surat masuk (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token || !sheetMetadata) return;
     if (!surat.rowNumber) return;
 
@@ -696,6 +981,35 @@ export default function App() {
 
   // 5.6. CRUD operations for Surat Keluar (Outgoing Mail)
   const handleAddSuratKeluar = async (surat: SuratKeluar) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const suratWithRow = { ...surat, rowNumber: suratKeluar.length + 2 };
+        const updated = [...suratKeluar, suratWithRow];
+        setSuratKeluar(updated);
+        localStorage.setItem('edumaster_demo_surat_keluar', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'TAMBAH',
+          category: 'SURAT_KELUAR',
+          detail: `[Demo] Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Surat Keluar berhasil ditambahkan (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal menambahkan surat keluar (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token) return;
     setIsDataLoading(true);
     try {
@@ -716,6 +1030,34 @@ export default function App() {
   };
 
   const handleUpdateSuratKeluar = async (surat: SuratKeluar) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const updated = suratKeluar.map(s => s.noAgenda === surat.noAgenda ? { ...surat, rowNumber: s.rowNumber } : s);
+        setSuratKeluar(updated);
+        localStorage.setItem('edumaster_demo_surat_keluar', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'UBAH',
+          category: 'SURAT_KELUAR',
+          detail: `[Demo] Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Surat Keluar berhasil diperbarui (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal memperbarui surat keluar (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token) return;
     setIsDataLoading(true);
     try {
@@ -736,6 +1078,34 @@ export default function App() {
   };
 
   const handleDeleteSuratKeluar = async (surat: SuratKeluar) => {
+    if (isDemoMode) {
+      setIsDataLoading(true);
+      try {
+        const updated = suratKeluar.filter(s => s.noAgenda !== surat.noAgenda);
+        setSuratKeluar(updated);
+        localStorage.setItem('edumaster_demo_surat_keluar', JSON.stringify(updated));
+
+        const newLog: AuditLog = {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'HAPUS',
+          category: 'SURAT_KELUAR',
+          detail: `[Demo] Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        };
+        const updatedLogs = [newLog, ...auditLogs];
+        setAuditLogs(updatedLogs);
+        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+
+        setSyncMessage('Surat Keluar berhasil dihapus (Demo)!');
+        setTimeout(() => setSyncMessage(null), 3000);
+      } catch (err: any) {
+        alert(`Gagal menghapus surat keluar (Demo): ${err.message}`);
+      } finally {
+        setIsDataLoading(false);
+      }
+      return;
+    }
+
     if (!token || !sheetMetadata) return;
     if (!surat.rowNumber) return;
 
@@ -799,6 +1169,7 @@ export default function App() {
         await syncUserOnLogin(result.user.email, result.user.displayName || 'User');
         setToken(result.accessToken);
         setUser(result.user);
+        
         setNeedsAuth(false);
       }
     } catch (err: any) {
@@ -842,10 +1213,14 @@ export default function App() {
       } as unknown as User;
 
       // Sync and retrieve user record from Firestore
-      const appUser = await syncUserOnLogin(emailLower, bypassName);
-      // Ensure local/bypass role is synchronized
-      appUser.role = bypassRole as any;
-      await saveLl1Login(appUser);
+      try {
+        const appUser = await syncUserOnLogin(emailLower, bypassName);
+        // Ensure local/bypass role is synchronized
+        appUser.role = bypassRole as any;
+        await saveLl1Login(appUser);
+      } catch (dbErr) {
+        console.warn('Firestore is not reachable or not provisioned, running locally:', dbErr);
+      }
 
       setToken('bypass-access-token');
       setUser(mockUser);
@@ -854,7 +1229,11 @@ export default function App() {
       localStorage.setItem('edumaster_bypass_token', 'bypass-access-token');
       
       setNeedsAuth(false);
-      await loadUsersFromFirestore();
+      try {
+        await loadUsersFromFirestore();
+      } catch (dbErr) {
+        console.warn('Could not load users from Firestore, using offline state:', dbErr);
+      }
     } catch (err: any) {
       console.error('Bypass login error:', err);
       if (err.message === 'NOT_IN_ALLOWED_LIST') {
@@ -1163,7 +1542,7 @@ export default function App() {
                             onClick={() => handleBypassLogin('ahmadrohman66@guru.sd.belajar.id', 'Ahmad Fawzan Rohman', 'Superadmin')}
                             className="w-full py-2 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-amber-950/40 text-center"
                           >
-                            Masuk Alternatif (Bypass / Demo) &rarr;
+                            Masuk Alternatif (Bypass) &rarr;
                           </button>
                         </div>
                       </div>
@@ -1396,30 +1775,30 @@ export default function App() {
       )}
 
       {/* C. DESKTOP PERMANENT SIDEBAR */}
-      <aside className="w-64 bg-slate-900 flex flex-col border-r border-slate-800 shrink-0 hidden md:flex h-screen sticky top-0 text-slate-300 print:hidden" id="desktop-sidebar">
+      <aside className="w-64 bg-white flex flex-col border-r border-slate-200/80 shadow-lg shadow-slate-100/40 shrink-0 hidden md:flex h-screen sticky top-0 text-slate-600 print:hidden" id="desktop-sidebar">
         {/* Brand Header */}
-        <div className="p-6 border-b border-slate-800">
+        <div className="p-6 border-b border-slate-100">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shadow-md shrink-0 ring-1 ring-slate-850/60">
+            <div className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shadow-md shrink-0 ring-1 ring-slate-200/50">
               <img src={logoIcon} className="w-full h-full object-cover rounded-full" alt="EM" referrerPolicy="no-referrer" />
             </div>
             <div>
-              <h1 className="text-white font-bold text-sm tracking-tight leading-none uppercase">X-Degan EDU</h1>
-              <span className="text-[9px] text-slate-500 font-bold block mt-1 tracking-wider uppercase">Database Sekolah</span>
+              <h1 className="text-slate-800 font-bold text-sm tracking-tight leading-none uppercase">X-Degan EDU</h1>
+              <span className="text-[9px] text-slate-400 font-bold block mt-1 tracking-wider uppercase">Database Sekolah</span>
             </div>
           </div>
         </div>
 
         {/* Navigation Menus */}
         <nav className="flex-1 py-6 space-y-1.5 overflow-y-auto">
-          <div className="px-6 mb-2 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Navigasi Utama</div>
+          <div className="px-6 mb-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Navigasi Utama</div>
           
           <button
             onClick={() => setActiveTab('dashboard')}
             className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
               activeTab === 'dashboard'
-                ? 'bg-blue-600/10 text-blue-400 border-blue-500 font-semibold'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-transparent'
+                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
             }`}
           >
             <LayoutDashboard className="w-4.5 h-4.5 shrink-0" />
@@ -1430,13 +1809,13 @@ export default function App() {
             onClick={() => setActiveTab('siswa')}
             className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
               activeTab === 'siswa'
-                ? 'bg-blue-600/10 text-blue-400 border-blue-500 font-semibold'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-transparent'
+                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
             }`}
           >
             <GraduationCap className="w-4.5 h-4.5 shrink-0" />
             Master Data Siswa
-            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-900/40 text-blue-300' : 'bg-slate-800 text-slate-500'}`}>
+            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
               {siswa.length}
             </span>
           </button>
@@ -1445,30 +1824,30 @@ export default function App() {
             onClick={() => setActiveTab('guru')}
             className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
               activeTab === 'guru'
-                ? 'bg-blue-600/10 text-blue-400 border-blue-500 font-semibold'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-transparent'
+                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
             }`}
           >
             <Users className="w-4.5 h-4.5 shrink-0" />
             Daftar Guru / Pendidik
-            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-900/40 text-blue-300' : 'bg-slate-800 text-slate-500'}`}>
+            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
               {guru.length}
             </span>
           </button>
 
-          <div className="px-6 pt-4 mb-2 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Agenda Persuratan</div>
+          <div className="px-6 pt-4 mb-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Persuratan</div>
 
           <button
             onClick={() => setActiveTab('surat_masuk')}
             className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
               activeTab === 'surat_masuk'
-                ? 'bg-blue-600/10 text-blue-400 border-blue-500 font-semibold'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-transparent'
+                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
             }`}
           >
             <Mail className="w-4.5 h-4.5 shrink-0" />
             Agenda Surat Masuk
-            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-900/40 text-blue-300' : 'bg-slate-800 text-slate-500'}`}>
+            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
               {suratMasuk.length}
             </span>
           </button>
@@ -1477,13 +1856,13 @@ export default function App() {
             onClick={() => setActiveTab('surat_keluar')}
             className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
               activeTab === 'surat_keluar'
-                ? 'bg-blue-600/10 text-blue-400 border-blue-500 font-semibold'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-transparent'
+                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
             }`}
           >
             <Send className="w-4.5 h-4.5 shrink-0" />
             Agenda Surat Keluar
-            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-900/40 text-blue-300' : 'bg-slate-800 text-slate-500'}`}>
+            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
               {suratKeluar.length}
             </span>
           </button>
@@ -1493,8 +1872,8 @@ export default function App() {
               onClick={() => setActiveTab('settings')}
               className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
                 activeTab === 'settings'
-                  ? 'bg-blue-600/10 text-blue-400 border-blue-500 font-semibold'
-                  : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200 border-transparent'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
               }`}
             >
               <Settings className="w-4.5 h-4.5 shrink-0" />
@@ -1502,20 +1881,23 @@ export default function App() {
             </button>
           )}
 
+        </nav>
+
+        {/* Workspace details */}
+        <div className="p-6 border-t border-slate-100 space-y-4">
+          <div className="text-[10px] text-slate-500 space-y-1">
+            <div className="font-bold uppercase tracking-wider text-[9px] text-slate-400">Sistem Keamanan Aktif</div>
+            {user?.name && <div className="text-slate-600 font-semibold uppercase">{user.name}</div>}
+            <div className="text-slate-400">v5.2.1 2026</div>
+          </div>
+
           <button
             onClick={handleLogout}
-            className="w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 border-transparent text-rose-400 hover:bg-rose-950/20 hover:text-rose-300"
+            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold transition-all text-left rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 shadow-sm"
           >
             <LogOut className="w-4.5 h-4.5 shrink-0" />
             Keluar dari Sistem
           </button>
-        </nav>
-
-        {/* Workspace details */}
-        <div className="p-6 border-t border-slate-800 text-[10px] text-slate-500 space-y-1">
-          <div className="font-bold uppercase tracking-wider text-[9px]">Sistem Keamanan Aktif</div>
-          <div>AHMAD FAWZAN ROHMAN</div>
-          <div className="text-slate-600 mt-2">v5.2.1 2026</div>
         </div>
       </aside>
 
@@ -1525,7 +1907,7 @@ export default function App() {
         {/* Top Header Row (Desktop Layout) */}
         <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shrink-0 sticky top-0 z-20 print:hidden shadow-xs">
           {/* Breadcrumb / Viewport Title */}
-          <div>
+          <div className="flex items-center gap-4">
             <h2 className="text-base font-bold text-slate-800 tracking-tight leading-none mt-1">
               {activeTab === 'dashboard' && 'Statistik & Visualisasi Sekolah'}
               {activeTab === 'siswa' && 'Manajemen Master Data Siswa'}
@@ -2071,7 +2453,7 @@ export default function App() {
 
         {/* Footer info line */}
         <footer className="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-400 print:hidden mt-auto">
-          &copy; 2024-{new Date().getFullYear()} AHMAD FAWZAN ROHMAN - UPTD SDN LOMBANG LAOK 1
+          &copy; 2024-{new Date().getFullYear()} Ahmad Fawzan Rohman - UPTD SDN Lombang Laok 1
         </footer>
 
         {/* Custom Logout Confirmation Dialog */}
@@ -2126,6 +2508,91 @@ export default function App() {
                   >
                     Ya, Keluar &rarr;
                   </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+
+          {isDataLoading && (
+            <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4">
+              {/* Dark frosted glass backdrop */}
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 bg-slate-950/30 backdrop-blur-md"
+              />
+
+              {/* Centered card with syncing illustration */}
+              <motion.div
+                initial={{ scale: 0.9, opacity: 0, y: 20 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.9, opacity: 0, y: 20 }}
+                transition={{ type: 'spring', damping: 25, stiffness: 220 }}
+                className="bg-white border border-slate-100 rounded-3xl p-8 max-w-sm w-full shadow-2xl relative z-10 text-center space-y-6"
+              >
+                {/* Orbital Spinner Animation */}
+                <div className="relative flex items-center justify-center h-28 w-28 mx-auto">
+                  {/* Outer pulsating wave */}
+                  <div className="absolute inset-0 rounded-full bg-indigo-500/10 animate-ping" />
+                  
+                  {/* Rotating orbital path */}
+                  <svg className="absolute w-full h-full" style={{ animation: 'spin 3s linear infinite' }} viewBox="0 0 100 100">
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="40"
+                      stroke="#f1f5f9"
+                      strokeWidth="2"
+                      fill="transparent"
+                    />
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="40"
+                      stroke="#4f46e5"
+                      strokeWidth="4"
+                      fill="transparent"
+                      strokeDasharray="251.2"
+                      strokeDashoffset="180"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  
+                  {/* Floating Central Icon */}
+                  <div className="relative p-5 bg-indigo-600 text-white rounded-full shadow-lg shadow-indigo-200">
+                    <RefreshCw className="w-8 h-8 animate-spin" style={{ animationDuration: '3s' }} />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="text-base font-extrabold text-slate-800 tracking-tight">Sinkronisasi Data</h3>
+                  <div className="flex items-center justify-center gap-1.5 text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider bg-indigo-50/70 py-1.5 px-3 rounded-full border border-indigo-150/50 w-fit mx-auto">
+                    <span className="w-1.5 h-1.5 bg-indigo-500 rounded-full animate-ping" />
+                    <span>Google Sheets Live</span>
+                  </div>
+                </div>
+
+                <div className="text-xs text-slate-500 leading-relaxed font-medium px-2 min-h-[3rem] flex items-center justify-center">
+                  {syncMessage || 'Menghubungkan ke database Google Sheets...'}
+                </div>
+
+                {/* Animated Loading Bar */}
+                <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden relative">
+                  <div 
+                    className="h-full bg-indigo-600 rounded-full absolute left-0 top-0" 
+                    style={{ 
+                      width: '40%',
+                      animation: 'loading-bar 1.8s infinite ease-in-out'
+                    }} 
+                  />
+                  <style>{`
+                    @keyframes loading-bar {
+                      0% { left: -40%; width: 40%; }
+                      50% { left: 40%; width: 60%; }
+                      100% { left: 100%; width: 40%; }
+                    }
+                  `}</style>
                 </div>
               </motion.div>
             </div>
