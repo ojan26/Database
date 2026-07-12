@@ -74,7 +74,7 @@ export default function SettingsPanel({
   suratKeluar,
 }: SettingsPanelProps) {
   // Navigation tabs within Settings
-  const [activeSubTab, setActiveSubTab] = useState<'users' | 'prefixes' | 'spreadsheet' | 'drive'>('users');
+  const [activeSubTab, setActiveSubTab] = useState<'users' | 'prefixes' | 'spreadsheet'>('users');
 
   const [connectionMethod, setConnectionMethod] = useState<'sheets_api' | 'apps_script'>(
     (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
@@ -304,15 +304,6 @@ function doPost(e) {
     }, 1500);
   };
 
-  // Google Drive & Backup Explorer state hooks
-  const [quota, setQuota] = useState<any | null>(null);
-  const [files, setFiles] = useState<any[]>([]);
-  const [driveFilesLoading, setDriveFilesLoading] = useState(false);
-  const [backupLoading, setBackupLoading] = useState(false);
-  const [backupSuccess, setBackupSuccess] = useState<string | null>(null);
-  const [backupError, setBackupError] = useState<string | null>(null);
-  const [driveViewMode, setDriveViewMode] = useState<'list' | 'grid'>('list');
-
   // Spreadsheet ID editing
   const [editingSheetId, setEditingSheetId] = useState(false);
   const [tempSheetId, setTempSheetId] = useState(spreadsheetId);
@@ -347,8 +338,6 @@ function doPost(e) {
 
   // Custom delete state hooks to replace window.confirm
   const [userToDelete, setUserToDelete] = useState<AppUser | null>(null);
-  const [driveFileToDelete, setDriveFileToDelete] = useState<{ id: string, name: string } | null>(null);
-  const [driveFileDeleteError, setDriveFileDeleteError] = useState<string | null>(null);
 
   // Check current user's role
   const currentUserObj = users.find(u => u.email.toLowerCase() === currentUserEmail?.toLowerCase());
@@ -476,81 +465,6 @@ function doPost(e) {
     }
   };
 
-  // Google Drive & Backup helpers
-  const loadDriveInfo = async () => {
-    if (!accessToken) return;
-    setDriveFilesLoading(true);
-    try {
-      const { getDriveQuota, listDriveFiles } = await import('../lib/drive');
-      const [quotaData, filesData] = await Promise.all([
-        getDriveQuota(accessToken).catch(() => null),
-        listDriveFiles(accessToken).catch(() => [])
-      ]);
-      setQuota(quotaData);
-      setFiles(filesData);
-    } catch (e) {
-      console.error('Failed to load Google Drive info:', e);
-    } finally {
-      setDriveFilesLoading(false);
-    }
-  };
-
-  React.useEffect(() => {
-    if (activeSubTab === 'drive' && accessToken) {
-      loadDriveInfo();
-    }
-  }, [activeSubTab, accessToken]);
-
-  const formatBytes = (bytesStr?: string, decimals = 2) => {
-    if (!bytesStr) return '-';
-    const bytes = parseInt(bytesStr, 10);
-    if (isNaN(bytes) || bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const dm = decimals < 0 ? 0 : decimals;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
-  };
-
-  const handleDeleteDriveFile = (fileId: string, fileName: string) => {
-    setDriveFileToDelete({ id: fileId, name: fileName });
-    setDriveFileDeleteError(null);
-  };
-
-  const handleConfirmDeleteDriveFile = async () => {
-    if (!driveFileToDelete || !accessToken) return;
-    const fileId = driveFileToDelete.id;
-    try {
-      const { deleteDriveFile } = await import('../lib/drive');
-      await deleteDriveFile(accessToken, fileId);
-      setFiles(prev => prev.filter(f => f.id !== fileId));
-      setDriveFileToDelete(null);
-      setDriveFileDeleteError(null);
-      const { getDriveQuota } = await import('../lib/drive');
-      const quotaData = await getDriveQuota(accessToken);
-      setQuota(quotaData);
-    } catch (err: any) {
-      setDriveFileDeleteError(`Gagal menghapus file: ${err.message}`);
-    }
-  };
-
-  const handleCreateBackup = async () => {
-    if (!accessToken) return;
-    setBackupLoading(true);
-    setBackupSuccess(null);
-    setBackupError(null);
-    try {
-      const { createDriveBackup } = await import('../lib/drive');
-      const filename = await createDriveBackup(accessToken, { siswa, guru, suratMasuk, suratKeluar });
-      setBackupSuccess(`Berhasil membuat cadangan baru: ${filename}`);
-      loadDriveInfo();
-    } catch (err: any) {
-      setBackupError(err.message || 'Gagal membuat cadangan data.');
-    } finally {
-      setBackupLoading(false);
-    }
-  };
-
   return (
     <div className="space-y-6">
       {/* Settings Sub-navigation Bar */}
@@ -587,17 +501,6 @@ function doPost(e) {
         >
           <Database className="w-4 h-4" />
           Integrasi Spreadsheet
-        </button>
-        <button
-          onClick={() => setActiveSubTab('drive')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
-            activeSubTab === 'drive'
-              ? 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <HardDrive className="w-4 h-4" />
-          Google Drive & Cadangan
         </button>
       </div>
 
@@ -1150,232 +1053,6 @@ function doPost(e) {
         </div>
       )}
 
-      {/* SUB TAB: GOOGLE DRIVE & BACKUP CENTER */}
-      {activeSubTab === 'drive' && (
-        <div className="space-y-6">
-          <div>
-            <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">Pusat Arsip Digital & Cadangan</h4>
-            <p className="text-xs text-slate-400 mt-1">
-              Hubungkan sistem dengan Google Drive untuk menyimpan arsip fisik surat secara otomatis serta membuat cadangan database secara aman.
-            </p>
-          </div>
-
-          {/* EMBEDDED GOOGLE DRIVE SHARED FOLDER */}
-          <div className="bg-white border border-slate-150 rounded-2xl p-6 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                  <FolderOpen className="w-5 h-5" />
-                </div>
-                <div>
-                  <h5 className="text-[10px] font-black uppercase tracking-wider text-slate-400">Arsip Digital Resmi</h5>
-                  <h4 className="font-extrabold text-sm text-slate-800 uppercase tracking-tight">Repositori Dokumen & Surat Sekolah</h4>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDriveViewMode(prev => prev === 'list' ? 'grid' : 'list')}
-                  className="px-3 py-1.5 hover:bg-slate-50 text-slate-600 hover:text-slate-900 rounded-lg border border-slate-200 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                >
-                  {driveViewMode === 'list' ? (
-                    <>
-                      <LayoutGrid className="w-3.5 h-3.5" />
-                      <span>Mode Grid</span>
-                    </>
-                  ) : (
-                    <>
-                      <List className="w-3.5 h-3.5" />
-                      <span>Mode Daftar</span>
-                    </>
-                  )}
-                </button>
-                <a
-                  href="https://drive.google.com/drive/folders/1Lr_gGNv93AwqP67OQNTVIqiQ2t6ZYgTb?usp=sharing"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Buka di Google Drive</span>
-                </a>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-500 leading-relaxed">
-              Ini adalah repositori Google Drive resmi sekolah yang tersambung sebagai pusat arsip digital. Anda dapat menelusuri, mengunduh, dan memantau dokumen administratif sekolah secara langsung melalui panel interaktif di bawah ini.
-            </p>
-
-            <div className="w-full border border-slate-150 rounded-xl overflow-hidden bg-slate-50 relative" style={{ height: '480px' }}>
-              <iframe
-                src={`https://drive.google.com/embeddedfolderview?id=1Lr_gGNv93AwqP67OQNTVIqiQ2t6ZYgTb#${driveViewMode}`}
-                className="w-full h-full border-0"
-                allow="autoplay"
-                title="Pusat Arsip Digital"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xs text-white">
-              <div className="space-y-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-white/10 text-indigo-300 flex items-center justify-center shrink-0">
-                    <Cloud className="w-4.5 h-4.5" />
-                  </div>
-                  <div>
-                    <h5 className="text-[10px] font-black uppercase tracking-wider text-slate-400">Cadangan Cloud</h5>
-                    <h4 className="font-extrabold text-xs text-slate-200">Database Cadangan</h4>
-                  </div>
-                </div>
-
-                <p className="text-[11px] text-slate-300 leading-relaxed">
-                  Amankan data sekolah Anda ke Google Drive. Cadangan akan disimpan di folder <code className="bg-white/10 px-1 py-0.5 rounded text-white font-mono">EduMaster_Arsip_Digital</code> sebagai file JSON berformat timestamp.
-                </p>
-
-                {quota && (
-                  <div className="p-3 bg-white/5 border border-white/10 rounded-xl space-y-2 text-[10px]">
-                    <div className="flex justify-between font-semibold text-slate-400">
-                      <span>Kapasitas Drive:</span>
-                      <span className="text-slate-200">{formatBytes(quota.usage)} / {formatBytes(quota.limit)}</span>
-                    </div>
-                    <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
-                      <div 
-                        className="bg-indigo-500 h-full rounded-full" 
-                        style={{ width: `${Math.min(100, (parseInt(quota.usage || '0') / parseInt(quota.limit || '1')) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {backupSuccess && (
-                    <div className="p-3 bg-emerald-500/25 border border-emerald-500/30 text-emerald-100 text-[10px] font-semibold rounded-xl flex items-center gap-1.5">
-                      <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      <span>{backupSuccess}</span>
-                    </div>
-                  )}
-
-                  {backupError && (
-                    <div className="p-3 bg-rose-500/25 border border-rose-500/30 text-rose-100 text-[10px] font-semibold rounded-xl flex items-center gap-1.5">
-                      <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                      <span>{backupError}</span>
-                    </div>
-                  )}
-
-                  <button
-                    onClick={handleCreateBackup}
-                    disabled={backupLoading}
-                    className="w-full py-2.5 bg-white hover:bg-indigo-50 text-indigo-900 disabled:opacity-50 font-black rounded-xl text-xs flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 shadow-sm select-none"
-                  >
-                    {backupLoading ? (
-                      <>
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        <span>Sedang Mencadangkan...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Cloud className="w-3.5 h-3.5" />
-                        <span>Buat Cadangan Baru</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Drive File Explorer */}
-              <div className="lg:col-span-2 space-y-4">
-                <div className="bg-white border border-slate-100 rounded-2xl p-5 shadow-xs space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h5 className="text-[10px] font-black uppercase tracking-wider text-slate-400">Berkas Arsip Digital</h5>
-                      <span className="font-extrabold text-xs text-slate-800 mt-1 block">Folder: EduMaster_Arsip_Digital</span>
-                    </div>
-                    <button
-                      onClick={loadDriveInfo}
-                      disabled={driveFilesLoading}
-                      title="Refresh Berkas"
-                      className="p-2 hover:bg-slate-50 text-slate-500 hover:text-indigo-600 rounded-xl border border-slate-100 transition-all cursor-pointer disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-4 h-4 ${driveFilesLoading ? 'animate-spin' : ''}`} />
-                    </button>
-                  </div>
-
-                  {driveFilesLoading ? (
-                    <div className="py-20 text-center space-y-3">
-                      <div className="w-8 h-8 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
-                      <p className="text-xs text-slate-400 font-medium">Menyinkronkan berkas dari Google Drive...</p>
-                    </div>
-                  ) : files.length === 0 ? (
-                    <div className="py-16 text-center text-slate-400 bg-slate-50/50 border border-dashed border-slate-200 rounded-2xl">
-                      <Cloud className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-                      <p className="text-xs font-bold text-slate-600">Folder Masih Kosong</p>
-                      <p className="text-[10px] text-slate-400 mt-1">Belum ada file arsip atau berkas cadangan yang tersimpan.</p>
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full border-collapse">
-                        <thead>
-                          <tr className="border-b border-slate-100 text-left">
-                            <th className="py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Nama Berkas</th>
-                            <th className="py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Ukuran</th>
-                            <th className="py-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-right">Aksi</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-50">
-                          {files.map(file => (
-                            <tr key={file.id} className="hover:bg-slate-50/50 transition-colors">
-                              <td className="py-3">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <div className="p-1.5 bg-slate-100 text-slate-500 rounded-lg shrink-0">
-                                    <FileText className="w-4 h-4" />
-                                  </div>
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-bold text-slate-700 truncate max-w-[200px] sm:max-w-[320px]" title={file.name}>
-                                      {file.name}
-                                    </p>
-                                    <span className="text-[9px] font-mono text-slate-400 block">
-                                      {file.createdTime ? new Date(file.createdTime).toLocaleString('id-ID') : '-'}
-                                    </span>
-                                  </div>
-                                </div>
-                              </td>
-                              <td className="py-3 text-xs font-mono text-slate-500">
-                                {formatBytes(file.size)}
-                              </td>
-                              <td className="py-3 text-right">
-                                <div className="flex items-center justify-end gap-1">
-                                  {file.webViewLink && (
-                                    <a
-                                      href={file.webViewLink}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="p-1.5 hover:bg-slate-100 text-indigo-600 hover:text-indigo-800 rounded-lg border border-slate-100 transition-all"
-                                      title="Buka File"
-                                    >
-                                      <ExternalLink className="w-3.5 h-3.5" />
-                                    </a>
-                                  )}
-                                  <button
-                                    onClick={() => handleDeleteDriveFile(file.id, file.name)}
-                                    className="p-1.5 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-lg border border-slate-100 transition-all cursor-pointer"
-                                    title="Hapus File"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
       {/* MODAL: TAMBAH USER BARU */}
       {showAddUserModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in print:hidden">
@@ -1501,48 +1178,7 @@ function doPost(e) {
         </div>
       )}
 
-      {/* MODAL KONFIRMASI HAPUS DRIVE FILE */}
-      {driveFileToDelete && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in print:hidden">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-150 space-y-4 animate-scale-in">
-            <div className="w-12 h-12 bg-rose-50 text-rose-600 rounded-full flex items-center justify-center">
-              <Trash2 className="w-6 h-6" />
-            </div>
-            <div>
-              <h4 className="font-extrabold text-sm text-slate-800 uppercase tracking-tight">Hapus File Secara Permanen?</h4>
-              <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                Apakah Anda yakin ingin menghapus file <strong className="text-slate-700">{driveFileToDelete.name}</strong> secara permanen dari Google Drive? Tindakan ini tidak dapat dibatalkan.
-              </p>
-            </div>
-            {driveFileDeleteError && (
-              <div className="p-3 bg-rose-50 border border-rose-100 text-rose-700 text-[10px] font-semibold rounded-xl flex items-center gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                <span>{driveFileDeleteError}</span>
-              </div>
-            )}
-            <div className="flex gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setDriveFileToDelete(null);
-                  setDriveFileDeleteError(null);
-                }}
-                className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold transition-all cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDeleteDriveFile}
-                className="flex-1 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Ya, Hapus
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+
     </div>
   );
 }

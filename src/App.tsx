@@ -1579,11 +1579,11 @@ export default function App() {
     <div className="min-h-screen bg-[#f8fafc] flex flex-col md:flex-row font-sans text-slate-900" id="app-container">
       
       {/* A. MOBILE HEADER (Visible only on mobile/tablet) */}
-      <header className="md:hidden h-16 bg-slate-900 text-white flex items-center justify-between px-4 sticky top-0 z-30 shadow-md print:hidden">
+      <header className="md:hidden h-16 bg-white border-b border-slate-200 text-slate-800 flex items-center justify-between px-4 sticky top-0 z-30 shadow-sm print:hidden">
         <div className="flex items-center gap-3">
           <button
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            className="p-2 -ml-2 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
+            className="p-2 -ml-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
             aria-label="Toggle mobile menu"
             id="mobile-menu-toggle"
           >
@@ -1591,10 +1591,10 @@ export default function App() {
           </button>
           
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center shadow-md shrink-0 ring-1 ring-slate-800/60">
+            <div className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center shadow-md shrink-0 ring-1 ring-slate-200">
               <img src={logoIcon} className="w-full h-full object-cover rounded-full" alt="EM" referrerPolicy="no-referrer" />
             </div>
-            <span className="font-extrabold text-sm tracking-tight uppercase">X-Degan EDU</span>
+            <span className="font-extrabold text-sm tracking-tight uppercase text-slate-800">X-Degan EDU</span>
           </div>
         </div>
         
@@ -1607,7 +1607,7 @@ export default function App() {
           <button
             onClick={loadAllData}
             disabled={isDataLoading}
-            className={`p-2 rounded-lg bg-slate-800 text-slate-300 hover:text-white transition-colors ${
+            className={`p-2 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200 transition-colors ${
               isDataLoading ? 'animate-spin' : ''
             }`}
           >
@@ -1626,27 +1626,27 @@ export default function App() {
           />
 
           {/* Drawer content */}
-          <div className="relative flex-1 flex flex-col max-w-xs w-full bg-slate-900 text-slate-300 h-full p-6 shadow-2xl">
-            <div className="flex items-center justify-between pb-6 border-b border-slate-800">
+          <div className="relative flex-1 flex flex-col max-w-xs w-full bg-white text-slate-600 h-full p-6 shadow-2xl border-r border-slate-200/80 overflow-y-auto">
+            <div className="flex items-center justify-between pb-6 border-b border-slate-100">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shadow-md shrink-0 ring-1 ring-slate-850/60">
+                <div className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shadow-md shrink-0 ring-1 ring-slate-200/50">
                   <img src={logoIcon} className="w-full h-full object-cover rounded-full" alt="EM" referrerPolicy="no-referrer" />
                 </div>
                 <div>
-                  <h1 className="text-white font-bold text-sm tracking-tight leading-none uppercase">X-Degan EDU</h1>
-                  <span className="text-[9px] text-slate-500 font-bold block mt-1 tracking-wider uppercase">Database Sekolah</span>
+                  <h1 className="text-slate-800 font-bold text-sm tracking-tight leading-none uppercase">X-Degan EDU</h1>
+                  <span className="text-[9px] text-slate-400 font-bold block mt-1 tracking-wider uppercase">Database Sekolah</span>
                 </div>
               </div>
               <button
                 onClick={() => setIsMobileMenuOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <nav className="mt-6 flex-1 space-y-1.5">
-              <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Navigasi Utama</div>
+              <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Navigasi Utama</div>
               <button
                 onClick={() => {
                   setActiveTab('dashboard');
@@ -1654,8 +1654,8 @@ export default function App() {
                 }}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
                   activeTab === 'dashboard'
-                    ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/10'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
                 }`}
               >
                 <LayoutDashboard className="w-4 h-4 shrink-0" />
@@ -1669,13 +1669,13 @@ export default function App() {
                 }}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
                   activeTab === 'siswa'
-                    ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/10'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
                 }`}
               >
                 <GraduationCap className="w-4 h-4 shrink-0" />
                 Master Data Siswa
-                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-900/50 text-blue-200' : 'bg-slate-800 text-slate-500'}`}>
+                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
                   {siswa.length}
                 </span>
               </button>
@@ -1687,18 +1687,18 @@ export default function App() {
                 }}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
                   activeTab === 'guru'
-                    ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/10'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
                 }`}
               >
                 <Users className="w-4 h-4 shrink-0" />
                 Daftar Guru / Pendidik
-                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-900/50 text-blue-200' : 'bg-slate-800 text-slate-500'}`}>
+                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
                   {guru.length}
                 </span>
               </button>
 
-              <div className="pt-4 pb-1 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Agenda Surat</div>
+              <div className="pt-4 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Surat</div>
 
               <button
                 onClick={() => {
@@ -1707,13 +1707,13 @@ export default function App() {
                 }}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
                   activeTab === 'surat_masuk'
-                    ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/10'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
                 }`}
               >
                 <Mail className="w-4 h-4 shrink-0" />
                 Agenda Surat Masuk
-                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-900/50 text-blue-200' : 'bg-slate-800 text-slate-500'}`}>
+                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
                   {suratMasuk.length}
                 </span>
               </button>
@@ -1725,13 +1725,13 @@ export default function App() {
                 }}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
                   activeTab === 'surat_keluar'
-                    ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/10'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
                 }`}
               >
                 <Send className="w-4 h-4 shrink-0" />
                 Agenda Surat Keluar
-                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-900/50 text-blue-200' : 'bg-slate-800 text-slate-500'}`}>
+                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
                   {suratKeluar.length}
                 </span>
               </button>
@@ -1744,8 +1744,8 @@ export default function App() {
                   }}
                   className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
                     activeTab === 'settings'
-                      ? 'bg-blue-600 text-white font-semibold shadow-md shadow-blue-600/10'
-                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
                   }`}
                 >
                   <Settings className="w-4 h-4 shrink-0 text-slate-400" />
@@ -1758,16 +1758,16 @@ export default function App() {
                   setIsMobileMenuOpen(false);
                   handleLogout();
                 }}
-                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left text-rose-400 hover:bg-rose-950/40 hover:text-rose-200 mt-2"
+                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left text-rose-600 hover:bg-rose-50 hover:text-rose-700 mt-2"
               >
                 <LogOut className="w-4 h-4 shrink-0" />
                 Keluar dari Sistem
               </button>
 
-              <div className="pt-6 border-t border-slate-800 mt-6"></div>
+              <div className="pt-6 border-t border-slate-100 mt-6"></div>
             </nav>
 
-            <div className="pt-6 border-t border-slate-800 text-[10px] text-slate-600 font-bold">
+            <div className="pt-6 border-t border-slate-100 text-[10px] text-slate-400 font-bold">
               &copy; X-Degan EDU Terintegrasi
             </div>
           </div>

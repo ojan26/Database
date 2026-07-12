@@ -91,7 +91,46 @@ export default function SiswaTable({
     siswa.forEach((s) => {
       if (s.kelas && s.kelas !== 'Belum Ditentukan') set.add(s.kelas);
     });
-    return ['Semua', ...Array.from(set)];
+
+    const getClassRank = (className: string): number => {
+      const normalized = className.trim().toUpperCase();
+      
+      // Try to match Roman numerals explicitly first
+      if (/\bVI\b/.test(normalized)) return 6;
+      if (/\bV\b/.test(normalized)) return 5;
+      if (/\bIV\b/.test(normalized)) return 4;
+      if (/\bIII\b/.test(normalized)) return 3;
+      if (/\bII\b/.test(normalized)) return 2;
+      if (/\bI\b/.test(normalized)) return 1;
+
+      // Match Arabic numbers in the string
+      const numMatch = normalized.match(/\d+/);
+      if (numMatch) {
+        return parseInt(numMatch[0], 10);
+      }
+
+      // Fallback rank for strings containing specific words
+      if (normalized.includes('SATU')) return 1;
+      if (normalized.includes('DUA')) return 2;
+      if (normalized.includes('TIGA')) return 3;
+      if (normalized.includes('EMPAT')) return 4;
+      if (normalized.includes('LIMA')) return 5;
+      if (normalized.includes('ENAM')) return 6;
+
+      // For unranked items
+      return 999;
+    };
+
+    const sortedClasses = Array.from(set).sort((a, b) => {
+      const rankA = getClassRank(a);
+      const rankB = getClassRank(b);
+      if (rankA !== rankB) {
+        return rankA - rankB;
+      }
+      return a.localeCompare(b, 'id');
+    });
+
+    return ['Semua', ...sortedClasses];
   }, [siswa]);
 
   // Filtering Logic

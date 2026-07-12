@@ -23,7 +23,6 @@ const getGoogleProvider = (withScopes: boolean) => {
   const prov = new GoogleAuthProvider();
   if (withScopes) {
     prov.addScope('https://www.googleapis.com/auth/spreadsheets');
-    prov.addScope('https://www.googleapis.com/auth/drive');
   }
   return prov;
 };
