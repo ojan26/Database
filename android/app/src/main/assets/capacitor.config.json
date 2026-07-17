@@ -1,0 +1,8 @@
+{
+	"appId": "com.edumaster.app",
+	"appName": "EduMaster",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https"
+	}
+}

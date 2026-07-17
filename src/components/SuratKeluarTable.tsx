@@ -88,11 +88,11 @@ export default function SuratKeluarTable({
   const filteredSurat = useMemo(() => {
     return suratList.filter((s) => {
       const matchSearch =
-        (s.noAgenda || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (s.noSurat || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (s.penerima || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (s.perihal || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (s.pembuat || '').toLowerCase().includes(searchTerm.toLowerCase());
+        String(s.noAgenda || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        String(s.noSurat || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        String(s.penerima || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        String(s.perihal || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        String(s.pembuat || '').toLowerCase().includes(searchTerm.toLowerCase());
 
       const matchStatus = selectedStatus === 'Semua' || s.status === selectedStatus;
 
@@ -110,40 +110,61 @@ export default function SuratKeluarTable({
 
   // Open Add Modal
   const handleOpenAdd = () => {
-    const prefix = agendaPrefix || 'LL1K-';
-    
-    // Find the maximum sequential number matching this prefix in the existing list
-    let maxNum = 0;
-    for (const s of suratList) {
-      if (s.noAgenda && s.noAgenda.startsWith(prefix)) {
-        const suffixStr = s.noAgenda.slice(prefix.length);
-        const num = parseInt(suffixStr, 10);
-        if (!isNaN(num) && num > maxNum) {
-          maxNum = num;
+    try {
+      const prefix = agendaPrefix || 'LL1K-';
+      
+      // Find the maximum sequential number matching this prefix in the existing list
+      let maxNum = 0;
+      if (Array.isArray(suratList)) {
+        for (const s of suratList) {
+          if (s && s.noAgenda) {
+            const noAgendaStr = String(s.noAgenda);
+            if (noAgendaStr.startsWith(prefix)) {
+              const suffixStr = noAgendaStr.slice(prefix.length);
+              const num = parseInt(suffixStr, 10);
+              if (!isNaN(num) && num > maxNum) {
+                maxNum = num;
+              }
+            }
+          }
         }
       }
-    }
-    
-    // Read the saved starting number from localStorage
-    const savedStartVal = localStorage.getItem('edumaster_surat_keluar_start_num');
-    const startNum = savedStartVal ? parseInt(savedStartVal, 10) : 1;
-    
-    // Suggest the next index
-    const nextNum = Math.max(maxNum > 0 ? maxNum + 1 : startNum, suratList.length + 1, startNum);
-    const agendaSug = `${prefix}${String(nextNum).padStart(3, '0')}`;
+      
+      // Read the saved starting number from localStorage safely
+      let startNum = 1;
+      try {
+        const savedStartVal = localStorage.getItem('edumaster_surat_keluar_start_num');
+        if (savedStartVal) {
+          const parsed = parseInt(savedStartVal, 10);
+          if (!isNaN(parsed)) {
+            startNum = parsed;
+          }
+        }
+      } catch (storageErr) {
+        console.warn('Failed to access localStorage:', storageErr);
+      }
+      
+      // Suggest the next index
+      const listLen = Array.isArray(suratList) ? suratList.length : 0;
+      const nextNum = Math.max(maxNum > 0 ? maxNum + 1 : startNum, listLen + 1, startNum);
+      const agendaSug = `${prefix}${String(nextNum).padStart(3, '0')}`;
 
-    setNoAgenda(agendaSug);
-    setNoSurat('');
-    setTanggalSurat(new Date().toISOString().split('T')[0]);
-    setTanggalDikirim(new Date().toISOString().split('T')[0]);
-    setPenerima('');
-    setPerihal('');
-    setPembuat(currentUserName || '');
-    setStatus('Draft');
-    setArsipLink('');
-    setEditingSurat(null);
-    setFormError(null);
-    setIsModalOpen(true);
+      setNoAgenda(agendaSug);
+      setNoSurat('');
+      setTanggalSurat(new Date().toISOString().split('T')[0]);
+      setTanggalDikirim(new Date().toISOString().split('T')[0]);
+      setPenerima('');
+      setPerihal('');
+      setPembuat(currentUserName || '');
+      setStatus('Draft');
+      setArsipLink('');
+      setEditingSurat(null);
+      setFormError(null);
+      setIsModalOpen(true);
+    } catch (err: any) {
+      console.error('Error in handleOpenAdd:', err);
+      alert('Gagal membuka form tambah surat keluar: ' + (err?.message || String(err)));
+    }
   };
 
   useEffect(() => {
@@ -223,7 +244,7 @@ export default function SuratKeluarTable({
       if (editingSurat) {
         await onUpdate(data);
       } else {
-        const exists = suratList.some((s) => s.noAgenda.toLowerCase() === noAgenda.trim().toLowerCase());
+        const exists = suratList.some((s) => String(s.noAgenda || '').toLowerCase() === noAgenda.trim().toLowerCase());
         if (exists) {
           setFormError('No. Agenda sudah terdaftar dalam sistem.');
           setActionLoading(false);

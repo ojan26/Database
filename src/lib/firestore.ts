@@ -63,7 +63,8 @@ export async function fetchLl1Logins(): Promise<AppUser[]> {
         email: data.email || docSnap.id,
         name: data.name || 'User',
         role: (data.role as AppUserRole) || 'Guru',
-        createdAt: data.createdAt || data.lastLogin || new Date().toISOString()
+        createdAt: data.createdAt || data.lastLogin || new Date().toISOString(),
+        allowedMenus: data.allowedMenus || undefined
       });
     });
     return result;
@@ -85,7 +86,8 @@ export async function saveLl1Login(user: AppUser): Promise<void> {
       name: user.name,
       role: user.role,
       createdAt: user.createdAt,
-      lastLogin: new Date().toISOString()
+      lastLogin: new Date().toISOString(),
+      allowedMenus: user.allowedMenus || null
     }, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -121,7 +123,8 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
         email: data.email || email,
         name: data.name || displayName,
         role: (data.role as AppUserRole) || 'Guru',
-        createdAt: data.createdAt || new Date().toISOString()
+        createdAt: data.createdAt || new Date().toISOString(),
+        allowedMenus: data.allowedMenus || undefined
       };
     } else {
       // Create new user mapping ONLY if they are predefined superadmins.

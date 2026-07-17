@@ -86,6 +86,7 @@ export interface AppUser {
   email: string;
   role: AppUserRole;
   createdAt: string;
+  allowedMenus?: string[];
 }
 
 export interface AuditLog {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AppUser, AppUserRole } from '../types';
 import { testAppsScriptConnection } from '../lib/sheets';
 import {
@@ -51,6 +51,8 @@ interface SettingsPanelProps {
   guru: any[];
   suratMasuk: any[];
   suratKeluar: any[];
+  menuPermissions: Record<string, string[]>;
+  onUpdateMenuPermissions: (permissions: Record<string, string[]>) => Promise<void> | void;
 }
 
 export default function SettingsPanel({
@@ -72,9 +74,22 @@ export default function SettingsPanel({
   guru,
   suratMasuk,
   suratKeluar,
+  menuPermissions,
+  onUpdateMenuPermissions,
 }: SettingsPanelProps) {
   // Navigation tabs within Settings
-  const [activeSubTab, setActiveSubTab] = useState<'users' | 'prefixes' | 'spreadsheet'>('users');
+  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'prefixes' | 'spreadsheet'>('users');
+
+  // Local state for sidebar menu permissions with Save action
+  const [localMenuPermissions, setLocalMenuPermissions] = useState<Record<string, string[]>>(() => menuPermissions);
+  const [isSavingPermissions, setIsSavingPermissions] = useState(false);
+  const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
+  const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
+
+  // Keep local state in sync when prop menuPermissions changes (e.g. on load)
+  useEffect(() => {
+    setLocalMenuPermissions(menuPermissions);
+  }, [menuPermissions]);
 
   const [connectionMethod, setConnectionMethod] = useState<'sheets_api' | 'apps_script'>(
     (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
@@ -103,6 +118,21 @@ export default function SettingsPanel({
       setPanelTestResult({ success: false, message: err.message || 'Gagal terhubung.' });
     } finally {
       setIsTestingInPanel(false);
+    }
+  };
+
+  const handleSavePermissions = async () => {
+    setIsSavingPermissions(true);
+    setSaveSuccessMessage(null);
+    setSaveErrorMessage(null);
+    try {
+      await onUpdateMenuPermissions(localMenuPermissions);
+      setSaveSuccessMessage('Konfigurasi hak akses menu sidebar berhasil disimpan ke Firestore (ll1login).');
+      setTimeout(() => setSaveSuccessMessage(null), 5000);
+    } catch (err: any) {
+      setSaveErrorMessage(err?.message || 'Gagal menyimpan konfigurasi hak akses.');
+    } finally {
+      setIsSavingPermissions(false);
     }
   };
 
@@ -481,6 +511,17 @@ function doPost(e) {
           Kelola User & Hak Akses
         </button>
         <button
+          onClick={() => setActiveSubTab('menu_permissions')}
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+            activeSubTab === 'menu_permissions'
+              ? 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <LayoutGrid className="w-4 h-4" />
+          Hak Akses Menu Sidebar
+        </button>
+        <button
           onClick={() => setActiveSubTab('prefixes')}
           className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
             activeSubTab === 'prefixes'
@@ -503,6 +544,158 @@ function doPost(e) {
           Integrasi Spreadsheet
         </button>
       </div>
+
+      {/* SUB TAB: MENU PERMISSIONS */}
+      {activeSubTab === 'menu_permissions' && (
+        <div className="space-y-6 animate-fade-in">
+          <div>
+            <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">Hak Akses Menu Sidebar</h4>
+            <p className="text-xs text-slate-400 mt-1">
+              Atur hak akses visibilitas menu di sidebar secara spesifik untuk masing-masing alamat email pengguna.
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-xs overflow-x-auto animate-fade-in">
+            <table className="w-full text-left border-collapse min-w-[700px]">
+              <thead>
+                <tr className="border-b border-slate-150 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  <th className="pb-4 font-black">Pengguna (Nama / Email)</th>
+                  <th className="pb-4 text-center">Dashboard</th>
+                  <th className="pb-4 text-center">Siswa</th>
+                  <th className="pb-4 text-center">Guru</th>
+                  <th className="pb-4 text-center">Tabungan</th>
+                  <th className="pb-4 text-center">Srt Masuk</th>
+                  <th className="pb-4 text-center">Srt Keluar</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-50 text-xs">
+                {users.map((item) => {
+                  const isCurrentUser = item.email.toLowerCase() === currentUserEmail?.toLowerCase();
+                  const isSuper = item.role === 'Superadmin';
+                  const isDefaultSuperadmin = item.email.toLowerCase() === 'ahmadfawzanrohman@gmail.com' ||
+                                              item.email.toLowerCase() === 'fasen.syl@gmail.com' ||
+                                              item.email.toLowerCase() === 'fazan.syl@gmail.com' ||
+                                              item.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id';
+                  const isDisabled = isSuper || isDefaultSuperadmin || !hasManagePermission;
+
+                  return (
+                    <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
+                      <td className="py-4 pr-4">
+                        <div className="flex flex-col">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-extrabold text-slate-800 tracking-tight">
+                              {item.name}
+                            </span>
+                            {isCurrentUser && (
+                              <span className="bg-indigo-600 text-white text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider">
+                                Anda
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] font-mono text-slate-400 break-all">{item.email}</span>
+                          <span className="text-[9px] text-slate-500 font-bold mt-0.5">{item.role}</span>
+                        </div>
+                      </td>
+
+                      {[
+                        { id: 'dashboard', label: 'Dashboard' },
+                        { id: 'siswa', label: 'Siswa' },
+                        { id: 'guru', label: 'Guru' },
+                        { id: 'tabungan', label: 'Tabungan' },
+                        { id: 'surat_masuk', label: 'Surat Masuk' },
+                        { id: 'surat_keluar', label: 'Surat Keluar' },
+                      ].map((menu) => {
+                        const allowedEmails = localMenuPermissions[menu.id];
+                        // If undefined, all users are allowed by default. If array, check if user's email is in it.
+                        const isChecked = isSuper || isDefaultSuperadmin || !allowedEmails || allowedEmails.map(e => e.toLowerCase()).includes(item.email.toLowerCase());
+
+                        return (
+                          <td key={menu.id} className="py-4 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              disabled={isDisabled}
+                              onChange={(e) => {
+                                if (isDisabled) return;
+
+                                let newAllowed: string[];
+                                const currentAllowed = allowedEmails || users.map(u => u.email);
+
+                                const emailLower = item.email.toLowerCase();
+                                const exists = currentAllowed.map(e => e.toLowerCase()).includes(emailLower);
+
+                                if (exists) {
+                                  newAllowed = currentAllowed.filter(e => e.toLowerCase() !== emailLower);
+                                } else {
+                                  newAllowed = [...currentAllowed, item.email];
+                                }
+
+                                const updatedPermissions = {
+                                  ...localMenuPermissions,
+                                  [menu.id]: newAllowed,
+                                };
+                                setLocalMenuPermissions(updatedPermissions);
+                              }}
+                              className="w-4.5 h-4.5 text-indigo-600 bg-slate-50 border-slate-300 rounded focus:ring-indigo-500 focus:ring-offset-0 disabled:opacity-50 cursor-pointer mx-auto"
+                            />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            {hasManagePermission && (
+              <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-4 border-t border-slate-100">
+                <p className="text-xs text-slate-400">
+                  Pastikan Anda mengklik tombol "Simpan Konfigurasi" untuk menerapkan perubahan ke Firestore (ll1login).
+                </p>
+                <button
+                  type="button"
+                  onClick={handleSavePermissions}
+                  disabled={isSavingPermissions}
+                  className="flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white text-xs font-black rounded-xl shadow-xs transition-all cursor-pointer select-none"
+                >
+                  {isSavingPermissions ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      Menyimpan...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle className="w-4 h-4" />
+                      Simpan Konfigurasi
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {saveSuccessMessage && (
+              <div className="mt-4 p-3.5 bg-emerald-50 border border-emerald-100 rounded-xl text-emerald-800 text-xs font-bold flex items-center gap-2 animate-fade-in">
+                <CheckCircle className="w-4 h-4 shrink-0 text-emerald-500" />
+                {saveSuccessMessage}
+              </div>
+            )}
+
+            {saveErrorMessage && (
+              <div className="mt-4 p-3.5 bg-rose-50 border border-rose-100 rounded-xl text-rose-800 text-xs font-bold flex items-center gap-2 animate-fade-in">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+                {saveErrorMessage}
+              </div>
+            )}
+
+            {!hasManagePermission && (
+              <div className="mt-4 p-3 bg-amber-50 rounded-xl border border-amber-100 flex gap-2 text-amber-800 text-xs font-semibold">
+                <Lock className="w-4 h-4 shrink-0 text-amber-500 mt-0.5" />
+                Hanya Superadmin atau Admin yang dapat memodifikasi hak akses menu sidebar.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* SUB TAB: USER MANAGEMENT */}
       {activeSubTab === 'users' && (

@@ -93,6 +93,36 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
   const [goalTarget, setGoalTarget] = useState('');
   const [goalDeadline, setGoalDeadline] = useState('');
 
+  // Search/Filter student selection states in Modals
+  const [studentSearchQuery, setStudentSearchQuery] = useState('');
+  const [isStudentDropdownOpen, setIsStudentDropdownOpen] = useState(false);
+  const [goalStudentSearchQuery, setGoalStudentSearchQuery] = useState('');
+  const [isGoalStudentDropdownOpen, setIsGoalStudentDropdownOpen] = useState(false);
+
+  // Synchronize student search query when targetNisn changes
+  useEffect(() => {
+    if (targetNisn) {
+      const student = accounts.find(a => a.nisn === targetNisn);
+      if (student) {
+        setStudentSearchQuery(student.namaSiswa);
+      }
+    } else {
+      setStudentSearchQuery('');
+    }
+  }, [targetNisn, accounts]);
+
+  // Synchronize goal student search query when goalNisn changes
+  useEffect(() => {
+    if (goalNisn) {
+      const student = accounts.find(a => a.nisn === goalNisn);
+      if (student) {
+        setGoalStudentSearchQuery(student.namaSiswa);
+      }
+    } else {
+      setGoalStudentSearchQuery('');
+    }
+  }, [goalNisn, accounts]);
+
   // Toast notification state
   const [toast, setToast] = useState<{
     show: boolean;
@@ -1867,22 +1897,78 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
             </div>
 
             <form onSubmit={handleAddTransactionSubmit} className="space-y-4">
-              {/* Select target student */}
-              <div className="space-y-1.5">
+              {/* Select target student (Searchable) */}
+              <div className="space-y-1.5 relative">
                 <label className="block text-[10px] font-black uppercase text-slate-400">Pilih Siswa / Rekening</label>
-                <select
-                  value={targetNisn}
-                  onChange={(e) => setTargetNisn(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-150 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
-                  required
-                >
-                  <option value="">-- Pilih Rekening Siswa --</option>
-                  {accounts.map(a => (
-                    <option key={a.nisn} value={a.nisn}>
-                      {a.namaSiswa} ({a.kelas}) - Saldo: {formatIDR(a.saldo)}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="Ketik nama siswa..."
+                    value={studentSearchQuery}
+                    onChange={(e) => {
+                      setStudentSearchQuery(e.target.value);
+                      setIsStudentDropdownOpen(true);
+                      const matched = accounts.find(a => a.namaSiswa.toLowerCase() === e.target.value.toLowerCase());
+                      if (matched) {
+                        setTargetNisn(matched.nisn);
+                      } else {
+                        setTargetNisn('');
+                      }
+                    }}
+                    onFocus={() => setIsStudentDropdownOpen(true)}
+                    onBlur={() => {
+                      setTimeout(() => setIsStudentDropdownOpen(false), 200);
+                    }}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-150 rounded-xl text-xs font-bold text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
+                    required
+                  />
+                  {targetNisn && (
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md">
+                      Terpilih
+                    </span>
+                  )}
+                </div>
+
+                {/* Dropdown with matching student names */}
+                {isStudentDropdownOpen && (
+                  <div className="absolute left-0 right-0 z-50 mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg divide-y divide-slate-100">
+                    {accounts.filter(a => 
+                      a.namaSiswa.toLowerCase().includes(studentSearchQuery.toLowerCase()) ||
+                      a.nisn.includes(studentSearchQuery) ||
+                      a.kelas.toLowerCase().includes(studentSearchQuery.toLowerCase())
+                    ).length === 0 ? (
+                      <div className="p-3 text-center text-xs text-slate-400 font-medium">
+                        Siswa tidak ditemukan
+                      </div>
+                    ) : (
+                      accounts.filter(a => 
+                        a.namaSiswa.toLowerCase().includes(studentSearchQuery.toLowerCase()) ||
+                        a.nisn.includes(studentSearchQuery) ||
+                        a.kelas.toLowerCase().includes(studentSearchQuery.toLowerCase())
+                      ).map(a => (
+                        <div
+                          key={a.nisn}
+                          onMouseDown={() => {
+                            setTargetNisn(a.nisn);
+                            setStudentSearchQuery(a.namaSiswa);
+                            setIsStudentDropdownOpen(false);
+                          }}
+                          className={`p-3 text-xs flex justify-between items-center cursor-pointer transition-colors hover:bg-slate-50 ${
+                            targetNisn === a.nisn ? 'bg-emerald-50/50' : ''
+                          }`}
+                        >
+                          <div>
+                            <span className="font-extrabold text-slate-800 block">{a.namaSiswa}</span>
+                            <span className="text-[10px] text-slate-400 block font-semibold">NISN: {a.nisn} | Kelas: {a.kelas}</span>
+                          </div>
+                          <span className="text-[10px] font-mono font-black text-emerald-600">
+                            Rp {a.saldo.toLocaleString('id-ID')}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Amount input */}
@@ -1980,22 +2066,78 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
             </div>
 
             <form onSubmit={handleAddGoalSubmit} className="space-y-4">
-              {/* Select target student */}
-              <div className="space-y-1.5">
+              {/* Select target student (Searchable) */}
+              <div className="space-y-1.5 relative">
                 <label className="block text-[10px] font-black uppercase text-slate-400">Pilih Siswa</label>
-                <select
-                  value={goalNisn}
-                  onChange={(e) => setGoalNisn(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-150 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
-                  required
-                >
-                  <option value="">-- Pilih Siswa --</option>
-                  {accounts.map(a => (
-                    <option key={a.nisn} value={a.nisn}>
-                      {a.namaSiswa} ({a.kelas})
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="Ketik nama siswa..."
+                    value={goalStudentSearchQuery}
+                    onChange={(e) => {
+                      setGoalStudentSearchQuery(e.target.value);
+                      setIsGoalStudentDropdownOpen(true);
+                      const matched = accounts.find(a => a.namaSiswa.toLowerCase() === e.target.value.toLowerCase());
+                      if (matched) {
+                        setGoalNisn(matched.nisn);
+                      } else {
+                        setGoalNisn('');
+                      }
+                    }}
+                    onFocus={() => setIsGoalStudentDropdownOpen(true)}
+                    onBlur={() => {
+                      setTimeout(() => setIsGoalStudentDropdownOpen(false), 200);
+                    }}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-150 rounded-xl text-xs font-bold text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+                    required
+                  />
+                  {goalNisn && (
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">
+                      Terpilih
+                    </span>
+                  )}
+                </div>
+
+                {/* Dropdown with matching student names */}
+                {isGoalStudentDropdownOpen && (
+                  <div className="absolute left-0 right-0 z-50 mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg divide-y divide-slate-100">
+                    {accounts.filter(a => 
+                      a.namaSiswa.toLowerCase().includes(goalStudentSearchQuery.toLowerCase()) ||
+                      a.nisn.includes(goalStudentSearchQuery) ||
+                      a.kelas.toLowerCase().includes(goalStudentSearchQuery.toLowerCase())
+                    ).length === 0 ? (
+                      <div className="p-3 text-center text-xs text-slate-400 font-medium">
+                        Siswa tidak ditemukan
+                      </div>
+                    ) : (
+                      accounts.filter(a => 
+                        a.namaSiswa.toLowerCase().includes(goalStudentSearchQuery.toLowerCase()) ||
+                        a.nisn.includes(goalStudentSearchQuery) ||
+                        a.kelas.toLowerCase().includes(goalStudentSearchQuery.toLowerCase())
+                      ).map(a => (
+                        <div
+                          key={a.nisn}
+                          onMouseDown={() => {
+                            setGoalNisn(a.nisn);
+                            setGoalStudentSearchQuery(a.namaSiswa);
+                            setIsGoalStudentDropdownOpen(false);
+                          }}
+                          className={`p-3 text-xs flex justify-between items-center cursor-pointer transition-colors hover:bg-slate-50 ${
+                            goalNisn === a.nisn ? 'bg-indigo-50/50' : ''
+                          }`}
+                        >
+                          <div>
+                            <span className="font-extrabold text-slate-800 block">{a.namaSiswa}</span>
+                            <span className="text-[10px] text-slate-400 block font-semibold">NISN: {a.nisn} | Kelas: {a.kelas}</span>
+                          </div>
+                          <span className="text-[10px] font-mono font-black text-slate-400">
+                            Kelas {a.kelas}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Goal name */}

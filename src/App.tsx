@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
 const logoIcon = "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEheTwzGKOzjL2O1el2HWEhrH8aZTtycnxHOXzXn5u5KDPeRYbLTJK36cJCVRWuQT77K-OJNEDJzRZ0T6eycIaO9gr10z2OVCv9JUYjZWTK1LC5h6q_kTt4lKpqsuOufATIuOH9XNc2N3eVn3H6TToFuzggWfwA9Fzp1Q8McslleXvuqHZZQrA6rUUQKS0Y/s354/ICON.webp";
-import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser, AuditLog } from './types';
+import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser, AuditLog, AppUserRole } from './types';
 import {
   initAuth,
   googleSignIn,
@@ -337,6 +337,57 @@ export default function App() {
   const [autoOpenAddSuratMasuk, setAutoOpenAddSuratMasuk] = useState(false);
   const [autoOpenAddSuratKeluar, setAutoOpenAddSuratKeluar] = useState(false);
 
+  // Sidebar Menu Permission State (mapped by individual email address strings)
+  const [menuPermissions, setMenuPermissions] = useState<Record<string, string[]>>(() => {
+    const saved = localStorage.getItem('edumaster_menu_permissions_by_email');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    return {};
+  });
+
+  const handleUpdateMenuPermissions = async (updated: Record<string, string[]>) => {
+    setMenuPermissions(updated);
+    localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(updated));
+
+    try {
+      const savePromises = users.map(async (u) => {
+        // Calculate allowedMenus for this user
+        const allowedMenusForUser: string[] = [];
+        const menuIds = ['dashboard', 'siswa', 'guru', 'tabungan', 'surat_masuk', 'surat_keluar'];
+        
+        menuIds.forEach(mId => {
+          const allowedList = updated[mId];
+          const isSuper = u.role === 'Superadmin';
+          const isDefaultSuperadmin = u.email.toLowerCase() === 'ahmadfawzanrohman@gmail.com' ||
+                                      u.email.toLowerCase() === 'fasen.syl@gmail.com' ||
+                                      u.email.toLowerCase() === 'fazan.syl@gmail.com' ||
+                                      u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id';
+          
+          if (isSuper || isDefaultSuperadmin || !allowedList || allowedList.map(e => e.toLowerCase()).includes(u.email.toLowerCase())) {
+            allowedMenusForUser.push(mId);
+          }
+        });
+
+        // Save to firestore
+        await saveLl1Login({
+          ...u,
+          allowedMenus: allowedMenusForUser
+        });
+      });
+
+      await Promise.all(savePromises);
+      console.log('Successfully saved menu permissions to ll1login in Firestore.');
+    } catch (err) {
+      console.error('Error saving menu permissions to Firestore:', err);
+      throw err;
+    }
+  };
+
   // AI Insight state
   const [aiInsightText, setAiInsightText] = useState<string | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
@@ -350,12 +401,38 @@ export default function App() {
   const currentUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
   const isSuperadmin = currentUserRole === 'Superadmin';
 
-  // Redirect to dashboard if user is not a superadmin and settings tab is active
+  const isTabVisible = (tab: string) => {
+    if (isSuperadmin || isDefaultSuperadmin) return true;
+    const userEmail = user?.email?.toLowerCase();
+    if (!userEmail) return false;
+    const allowedEmails = menuPermissions[tab];
+    if (!allowedEmails) return true; // default to allowed if not set
+    return allowedEmails.map(e => e.toLowerCase()).includes(userEmail);
+  };
+
+  // Redirect to dashboard if user is not a superadmin and settings tab is active, or if they don't have access to active tab
   useEffect(() => {
-    if (activeTab === 'settings' && !isSuperadmin && !isAuthChecking && !needsAuth) {
-      setActiveTab('dashboard');
+    if (isAuthChecking || needsAuth) return;
+
+    if (activeTab === 'settings') {
+      if (!isSuperadmin) {
+        setActiveTab('dashboard');
+      }
+      return;
     }
-  }, [activeTab, isSuperadmin, isAuthChecking, needsAuth]);
+
+    // Check custom menu permissions
+    const hasPermission = isTabVisible(activeTab);
+
+    if (!hasPermission) {
+      // Find the first tab they do have permission for
+      const tabsOrdered = ['dashboard', 'siswa', 'guru', 'tabungan', 'surat_masuk', 'surat_keluar'] as const;
+      const fallbackTab = tabsOrdered.find(t => isTabVisible(t));
+      if (fallbackTab) {
+        setActiveTab(fallbackTab);
+      }
+    }
+  }, [activeTab, isSuperadmin, user?.email, menuPermissions, isAuthChecking, needsAuth]);
 
   // 1. Initialize Firebase Auth and handle token cache
   useEffect(() => {
@@ -424,6 +501,34 @@ export default function App() {
       if (dbUsers && dbUsers.length > 0) {
         setUsers(dbUsers);
         localStorage.setItem('edumaster_users', JSON.stringify(dbUsers));
+
+        // Reconstruct menu permissions from each user's allowedMenus!
+        const reconstructedPermissions: Record<string, string[]> = {
+          dashboard: [],
+          siswa: [],
+          guru: [],
+          tabungan: [],
+          surat_masuk: [],
+          surat_keluar: []
+        };
+
+        let hasCustomPermission = false;
+        dbUsers.forEach(u => {
+          if (u.allowedMenus) {
+            hasCustomPermission = true;
+            u.allowedMenus.forEach(menuId => {
+              if (reconstructedPermissions[menuId]) {
+                reconstructedPermissions[menuId].push(u.email);
+              }
+            });
+          }
+        });
+
+        // Only overwrite if at least one user has customized permissions
+        if (hasCustomPermission) {
+          setMenuPermissions(reconstructedPermissions);
+          localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(reconstructedPermissions));
+        }
       }
     } catch (err) {
       console.error('Gagal memuat pengguna dari Firestore:', err);
@@ -1289,7 +1394,13 @@ export default function App() {
   const handleTriggerAiInsight = async () => {
     setIsAiLoading(true);
     try {
-      const response = await fetch('/api/gemini-insight', {
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const isMobileApp = origin.startsWith('capacitor://') || origin.startsWith('http://localhost') || (typeof window !== 'undefined' && window.location.protocol === 'file:');
+      const apiUrl = isMobileApp 
+        ? 'https://ais-pre-ftnfatw35wa7n6l5ztmgqf-1064574476023.asia-southeast1.run.app/api/gemini-insight' 
+        : '/api/gemini-insight';
+
+      const response = await fetch(apiUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1802,112 +1913,127 @@ export default function App() {
 
             <nav className="mt-6 flex-1 space-y-1.5">
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Navigasi Utama</div>
-              <button
-                onClick={() => {
-                  setActiveTab('dashboard');
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
-                  activeTab === 'dashboard'
-                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-                }`}
-              >
-                <LayoutDashboard className="w-4 h-4 shrink-0" />
-                Dashboard & Statistik
-              </button>
               
-              <button
-                onClick={() => {
-                  setActiveTab('siswa');
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
-                  activeTab === 'siswa'
-                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-                }`}
-              >
-                <GraduationCap className="w-4 h-4 shrink-0" />
-                Master Data Siswa
-                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-                  {siswa.length}
-                </span>
-              </button>
+              {isTabVisible('dashboard') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('dashboard');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'dashboard'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <LayoutDashboard className="w-4 h-4 shrink-0" />
+                  Dashboard & Statistik
+                </button>
+              )}
               
-              <button
-                onClick={() => {
-                  setActiveTab('guru');
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
-                  activeTab === 'guru'
-                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-                }`}
-              >
-                <Users className="w-4 h-4 shrink-0" />
-                Daftar Guru / Pendidik
-                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-                  {guru.length}
-                </span>
-              </button>
+              {isTabVisible('siswa') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('siswa');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'siswa'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <GraduationCap className="w-4 h-4 shrink-0" />
+                  Master Data Siswa
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                    {siswa.length}
+                  </span>
+                </button>
+              )}
+              
+              {isTabVisible('guru') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('guru');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'guru'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  Daftar Guru / Pendidik
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                    {guru.length}
+                  </span>
+                </button>
+              )}
 
-              <button
-                onClick={() => {
-                  setActiveTab('tabungan');
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
-                  activeTab === 'tabungan'
-                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-                }`}
-              >
-                <PiggyBank className="w-4 h-4 shrink-0" />
-                Tabungan Siswa Kreatif
-                <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-emerald-50 text-emerald-600 rounded-full">
-                  KIDS
-                </span>
-              </button>
+              {isTabVisible('tabungan') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('tabungan');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'tabungan'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <PiggyBank className="w-4 h-4 shrink-0" />
+                  Tabungan Siswa Kreatif
+                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-emerald-50 text-emerald-600 rounded-full">
+                    KIDS
+                  </span>
+                </button>
+              )}
 
-              <div className="pt-4 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Surat</div>
+              {(isTabVisible('surat_masuk') || isTabVisible('surat_keluar')) && (
+                <div className="pt-4 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Surat</div>
+              )}
 
-              <button
-                onClick={() => {
-                  setActiveTab('surat_masuk');
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
-                  activeTab === 'surat_masuk'
-                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-                }`}
-              >
-                <Mail className="w-4 h-4 shrink-0" />
-                Agenda Surat Masuk
-                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-                  {suratMasuk.length}
-                </span>
-              </button>
+              {isTabVisible('surat_masuk') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('surat_masuk');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'surat_masuk'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <Mail className="w-4 h-4 shrink-0" />
+                  Agenda Surat Masuk
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                    {suratMasuk.length}
+                  </span>
+                </button>
+              )}
 
-              <button
-                onClick={() => {
-                  setActiveTab('surat_keluar');
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
-                  activeTab === 'surat_keluar'
-                    ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-                }`}
-              >
-                <Send className="w-4 h-4 shrink-0" />
-                Agenda Surat Keluar
-                <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-                  {suratKeluar.length}
-                </span>
-              </button>
+              {isTabVisible('surat_keluar') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('surat_keluar');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'surat_keluar'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <Send className="w-4 h-4 shrink-0" />
+                  Agenda Surat Keluar
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                    {suratKeluar.length}
+                  </span>
+                </button>
+              )}
 
               {isSuperadmin && (
                 <button
@@ -1966,94 +2092,108 @@ export default function App() {
         <nav className="flex-1 py-6 space-y-1.5 overflow-y-auto">
           <div className="px-6 mb-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Navigasi Utama</div>
           
-          <button
-            onClick={() => setActiveTab('dashboard')}
-            className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
-              activeTab === 'dashboard'
-                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
-            }`}
-          >
-            <LayoutDashboard className="w-4.5 h-4.5 shrink-0" />
-            Dashboard & Statistik
-          </button>
+          {isTabVisible('dashboard') && (
+            <button
+              onClick={() => setActiveTab('dashboard')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'dashboard'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+              }`}
+            >
+              <LayoutDashboard className="w-4.5 h-4.5 shrink-0" />
+              Dashboard & Statistik
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab('siswa')}
-            className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
-              activeTab === 'siswa'
-                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
-            }`}
-          >
-            <GraduationCap className="w-4.5 h-4.5 shrink-0" />
-            Master Data Siswa
-            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-              {siswa.length}
-            </span>
-          </button>
+          {isTabVisible('siswa') && (
+            <button
+              onClick={() => setActiveTab('siswa')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'siswa'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+              }`}
+            >
+              <GraduationCap className="w-4.5 h-4.5 shrink-0" />
+              Master Data Siswa
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                {siswa.length}
+              </span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab('guru')}
-            className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
-              activeTab === 'guru'
-                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
-            }`}
-          >
-            <Users className="w-4.5 h-4.5 shrink-0" />
-            Daftar Guru / Pendidik
-            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-              {guru.length}
-            </span>
-          </button>
+          {isTabVisible('guru') && (
+            <button
+              onClick={() => setActiveTab('guru')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'guru'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+              }`}
+            >
+              <Users className="w-4.5 h-4.5 shrink-0" />
+              Daftar Guru / Pendidik
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                {guru.length}
+              </span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab('tabungan')}
-            className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
-              activeTab === 'tabungan'
-                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
-            }`}
-          >
-            <PiggyBank className="w-4.5 h-4.5 shrink-0" />
-            Tabungan Siswa Kreatif
-            <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-emerald-50 text-emerald-600 rounded-full">
-              KIDS
-            </span>
-          </button>
+          {isTabVisible('tabungan') && (
+            <button
+              onClick={() => setActiveTab('tabungan')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'tabungan'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+              }`}
+            >
+              <PiggyBank className="w-4.5 h-4.5 shrink-0" />
+              Tabungan Siswa Kreatif
+              <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-emerald-50 text-emerald-600 rounded-full">
+                KIDS
+              </span>
+            </button>
+          )}
 
-          <div className="px-6 pt-4 mb-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Persuratan</div>
+          {(isTabVisible('surat_masuk') || isTabVisible('surat_keluar')) && (
+            <div className="px-6 pt-4 mb-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Persuratan</div>
+          )}
 
-          <button
-            onClick={() => setActiveTab('surat_masuk')}
-            className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
-              activeTab === 'surat_masuk'
-                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
-            }`}
-          >
-            <Mail className="w-4.5 h-4.5 shrink-0" />
-            Agenda Surat Masuk
-            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-              {suratMasuk.length}
-            </span>
-          </button>
+          {isTabVisible('surat_masuk') && (
+            <button
+              onClick={() => setActiveTab('surat_masuk')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'surat_masuk'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+              }`}
+            >
+              <Mail className="w-4.5 h-4.5 shrink-0" />
+              Agenda Surat Masuk
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                {suratMasuk.length}
+              </span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab('surat_keluar')}
-            className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
-              activeTab === 'surat_keluar'
-                ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
-            }`}
-          >
-            <Send className="w-4.5 h-4.5 shrink-0" />
-            Agenda Surat Keluar
-            <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-              {suratKeluar.length}
-            </span>
-          </button>
+          {isTabVisible('surat_keluar') && (
+            <button
+              onClick={() => setActiveTab('surat_keluar')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'surat_keluar'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+              }`}
+            >
+              <Send className="w-4.5 h-4.5 shrink-0" />
+              Agenda Surat Keluar
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                {suratKeluar.length}
+              </span>
+            </button>
+          )}
 
           {isSuperadmin && (
             <button
@@ -2458,6 +2598,8 @@ export default function App() {
                     guru={guru}
                     suratMasuk={suratMasuk}
                     suratKeluar={suratKeluar}
+                    menuPermissions={menuPermissions}
+                    onUpdateMenuPermissions={handleUpdateMenuPermissions}
                   />
                 </motion.div>
               )}
@@ -2576,27 +2718,29 @@ export default function App() {
                 <table className="w-full border-collapse border border-black text-[10px]">
                   <thead>
                     <tr className="bg-gray-100">
-                      <th className="border border-black p-2 text-center">No</th>
+                      <th className="border border-black p-2 text-center w-8">No</th>
                       <th className="border border-black p-2 text-center">No. Agenda</th>
-                      <th className="border border-black p-2 text-center">Tgl Penerimaan</th>
-                      <th className="border border-black p-2">Asal Surat</th>
+                      <th className="border border-black p-2 text-center">Tgl Diterima</th>
+                      <th className="border border-black p-2">Asal Surat / Pengirim</th>
                       <th className="border border-black p-2 text-center">Nomor Surat</th>
                       <th className="border border-black p-2 text-center">Tanggal Surat</th>
                       <th className="border border-black p-2">Perihal / Ringkasan</th>
                       <th className="border border-black p-2">Disposisi</th>
+                      <th className="border border-black p-2 text-center">Status</th>
                     </tr>
                   </thead>
                   <tbody>
                     {suratMasuk.map((s, idx) => (
-                      <tr key={s.nomorAgenda || idx}>
+                      <tr key={s.noAgenda || idx}>
                         <td className="border border-black p-1.5 text-center">{idx + 1}</td>
-                        <td className="border border-black p-1.5 text-center font-bold">{s.nomorAgenda}</td>
-                        <td className="border border-black p-1.5 text-center">{s.tanggalPenerimaan}</td>
-                        <td className="border border-black p-1.5">{s.asalSurat}</td>
-                        <td className="border border-black p-1.5 text-center">{s.nomorSurat}</td>
-                        <td className="border border-black p-1.5 text-center">{s.tanggalSurat}</td>
+                        <td className="border border-black p-1.5 text-center font-bold">{s.noAgenda}</td>
+                        <td className="border border-black p-1.5 text-center whitespace-nowrap">{s.tanggalDiterima}</td>
+                        <td className="border border-black p-1.5 font-bold">{s.pengirim}</td>
+                        <td className="border border-black p-1.5 text-center font-mono">{s.noSurat}</td>
+                        <td className="border border-black p-1.5 text-center whitespace-nowrap">{s.tanggalSurat}</td>
                         <td className="border border-black p-1.5">{s.perihal}</td>
-                        <td className="border border-black p-1.5">{s.penerimaDisposisi || '-'}</td>
+                        <td className="border border-black p-1.5 font-mono">{s.disposisi || '-'}</td>
+                        <td className="border border-black p-1.5 text-center font-bold uppercase">{s.status}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -2617,27 +2761,29 @@ export default function App() {
                 <table className="w-full border-collapse border border-black text-[10px]">
                   <thead>
                     <tr className="bg-gray-100">
-                      <th className="border border-black p-2 text-center">No</th>
+                      <th className="border border-black p-2 text-center w-8">No</th>
                       <th className="border border-black p-2 text-center">No. Agenda</th>
-                      <th className="border border-black p-2 text-center">Tgl Pengiriman</th>
-                      <th className="border border-black p-2">Tujuan Surat</th>
+                      <th className="border border-black p-2 text-center">Tgl Dikirim</th>
+                      <th className="border border-black p-2">Tujuan Surat / Penerima</th>
                       <th className="border border-black p-2 text-center">Nomor Surat</th>
                       <th className="border border-black p-2 text-center">Tanggal Surat</th>
                       <th className="border border-black p-2">Perihal / Ringkasan</th>
-                      <th className="border border-black p-2">Penandatangan</th>
+                      <th className="border border-black p-2">Pengonsep / Pembuat</th>
+                      <th className="border border-black p-2 text-center">Status</th>
                     </tr>
                   </thead>
                   <tbody>
                     {suratKeluar.map((s, idx) => (
-                      <tr key={s.nomorAgenda || idx}>
+                      <tr key={s.noAgenda || idx}>
                         <td className="border border-black p-1.5 text-center">{idx + 1}</td>
-                        <td className="border border-black p-1.5 text-center font-bold">{s.nomorAgenda}</td>
-                        <td className="border border-black p-1.5 text-center">{s.tanggalPengiriman}</td>
-                        <td className="border border-black p-1.5">{s.tujuanSurat}</td>
-                        <td className="border border-black p-1.5 text-center">{s.nomorSurat}</td>
-                        <td className="border border-black p-1.5 text-center">{s.tanggalSurat}</td>
+                        <td className="border border-black p-1.5 text-center font-bold">{s.noAgenda}</td>
+                        <td className="border border-black p-1.5 text-center whitespace-nowrap">{s.tanggalDikirim}</td>
+                        <td className="border border-black p-1.5 font-bold">{s.penerima}</td>
+                        <td className="border border-black p-1.5 text-center font-mono">{s.noSurat}</td>
+                        <td className="border border-black p-1.5 text-center whitespace-nowrap">{s.tanggalSurat}</td>
                         <td className="border border-black p-1.5">{s.perihal}</td>
-                        <td className="border border-black p-1.5">{s.penandatangan || '-'}</td>
+                        <td className="border border-black p-1.5">{s.pembuat || '-'}</td>
+                        <td className="border border-black p-1.5 text-center font-bold uppercase">{s.status}</td>
                       </tr>
                     ))}
                   </tbody>
