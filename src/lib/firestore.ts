@@ -52,6 +52,15 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 // Fetch all logins from 'll1login' collection
 export async function fetchLl1Logins(): Promise<AppUser[]> {
   const path = 'll1login';
+  if (!auth.currentUser) {
+    console.warn('Skipping fetchLl1Logins: User is not authenticated via Firebase Auth. Loading from cache if available.');
+    try {
+      const cached = localStorage.getItem('edumaster_users');
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  }
   try {
     const colRef = collection(db, path);
     const snapshot = await getDocs(colRef);
@@ -78,6 +87,10 @@ export async function fetchLl1Logins(): Promise<AppUser[]> {
 export async function saveLl1Login(user: AppUser): Promise<void> {
   const docId = user.email.trim().toLowerCase();
   const path = `ll1login/${docId}`;
+  if (!auth.currentUser) {
+    console.warn('Skipping saveLl1Login: User is not authenticated via Firebase Auth.');
+    return;
+  }
   try {
     const docRef = doc(db, 'll1login', docId);
     await setDoc(docRef, {
@@ -98,6 +111,10 @@ export async function saveLl1Login(user: AppUser): Promise<void> {
 export async function deleteLl1Login(email: string): Promise<void> {
   const docId = email.trim().toLowerCase();
   const path = `ll1login/${docId}`;
+  if (!auth.currentUser) {
+    console.warn('Skipping deleteLl1Login: User is not authenticated via Firebase Auth.');
+    return;
+  }
   try {
     const docRef = doc(db, 'll1login', docId);
     await deleteDoc(docRef);
@@ -110,6 +127,25 @@ export async function deleteLl1Login(email: string): Promise<void> {
 export async function syncUserOnLogin(email: string, displayName: string): Promise<AppUser> {
   const docId = email.trim().toLowerCase();
   const path = `ll1login/${docId}`;
+  
+  if (!auth.currentUser) {
+    console.warn('Skipping syncUserOnLogin: User is not authenticated via Firebase Auth. Returning offline/bypass profile.');
+    const superadmins = [
+      'mohammadilyas69@guru.sd.belajar.id',
+      'ahmadrohman66@guru.sd.belajar.id',
+      'ahmadfawzanrohman@gmail.com',
+      'fasen.syl@gmail.com',
+      'fazan.syl@gmail.com'
+    ];
+    return {
+      id: docId,
+      email,
+      name: displayName,
+      role: superadmins.includes(email.toLowerCase()) ? 'Superadmin' : 'Guru',
+      createdAt: new Date().toISOString()
+    };
+  }
+  
   try {
     const docRef = doc(db, 'll1login', docId);
     const docSnap = await getDoc(docRef);

@@ -107,8 +107,16 @@ export default function App() {
 
   // Mobile/Android Login states
   const [mobileEmail, setMobileEmail] = useState('');
-  const [allowedUsers, setAllowedUsers] = useState<AppUser[]>([]);
+  const [allowedUsers, setAllowedUsers] = useState<AppUser[]>(() => {
+    try {
+      const cached = localStorage.getItem('edumaster_users');
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
   const [isFetchingAllowedUsers, setIsFetchingAllowedUsers] = useState(false);
+  const [showAndroidLogin, setShowAndroidLogin] = useState(false);
 
   // Error recovery states
   const [showErrorSettings, setShowErrorSettings] = useState(false);
@@ -535,8 +543,20 @@ export default function App() {
           localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(reconstructedPermissions));
         }
       }
-    } catch (err) {
-      console.error('Gagal memuat pengguna dari Firestore:', err);
+    } catch (err: any) {
+      // If permission is denied (non-admin), fetch only their own user data
+      const isPermissionDenied = err?.message?.includes('permission') || err?.code?.includes('permission') || JSON.stringify(err).includes('permission');
+      if (isPermissionDenied && user && user.email) {
+        try {
+          const myUserObj = await syncUserOnLogin(user.email, user.displayName || 'User');
+          setUsers([myUserObj]);
+          localStorage.setItem('edumaster_users', JSON.stringify([myUserObj]));
+        } catch (subErr) {
+          console.warn('Gagal memuat profil pengguna mandiri:', subErr);
+        }
+      } else {
+        console.error('Gagal memuat pengguna dari Firestore:', err);
+      }
     }
   };
 
@@ -559,19 +579,15 @@ export default function App() {
       localStorage.setItem('edumaster_apps_script_url', 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec');
     }
 
-    // Load allowed users from Firestore for Android Quick Login
-    const loadAllowedUsers = async () => {
-      setIsFetchingAllowedUsers(true);
-      try {
-        const users = await fetchLl1Logins();
-        setAllowedUsers(users);
-      } catch (err) {
-        console.error('Failed to pre-fetch allowed users:', err);
-      } finally {
-        setIsFetchingAllowedUsers(false);
+    // Load allowed users from cache if available, don't query Firestore when unauthenticated
+    try {
+      const cached = localStorage.getItem('edumaster_users');
+      if (cached) {
+        setAllowedUsers(JSON.parse(cached));
       }
-    };
-    loadAllowedUsers();
+    } catch (e) {
+      console.warn('Failed to load allowed users from cache:', e);
+    }
   }, []);
 
   // 2. Fetch and sync data when token or spreadsheetId changes or when demo mode changes
@@ -586,7 +602,7 @@ export default function App() {
     if (!token) return;
     setIsDataLoading(true);
     setErrorMessage(null);
-    setSyncMessage('Sinkronisasi data Google Sheets...');
+    setSyncMessage('L O A D I N G . . .');
 
     try {
       // Step A: Fetch & Validate Spreadsheet Metadata
@@ -1534,7 +1550,8 @@ export default function App() {
       setLoginError(null);
       const emailLower = inputEmail.trim().toLowerCase();
       if (!emailLower) {
-        throw new Error('Silakan masukkan alamat email Anda.');
+        setLoginError('Silakan masukkan alamat email Anda.');
+        return;
       }
 
       const superadmins = [
@@ -1704,97 +1721,33 @@ export default function App() {
   if (needsAuth) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex flex-col items-center justify-center p-6 text-white">
-        <div className="max-w-md w-full bg-slate-900/40 border border-slate-800/80 rounded-3xl p-8 shadow-2xl backdrop-blur-md space-y-6 text-center">
+        <div className="max-w-md w-full bg-slate-900/40 border border-slate-800/80 rounded-3xl p-8 shadow-2xl backdrop-blur-md space-y-6 text-center relative overflow-hidden">
+          {/* Subtle Advanced Connection Settings Trigger */}
+          <button
+            type="button"
+            onClick={() => setShowLoginSettings(!showLoginSettings)}
+            className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-500 hover:text-indigo-400 hover:bg-slate-800/60 transition-all cursor-pointer"
+            title="Pengaturan Koneksi"
+          >
+            <Settings size={14} className={showLoginSettings ? 'text-indigo-400 animate-spin-slow' : ''} />
+          </button>
+
           <div className="space-y-2">
-            <div className="inline-flex mb-4 overflow-hidden rounded-full shadow-2xl shadow-indigo-950/60 ring-4 ring-slate-800/50">
-              <img src={logoIcon} className="w-24 h-24 object-cover rounded-full animate-fade-in" alt="X-Degan EDU Logo" referrerPolicy="no-referrer" />
+            <div className="inline-flex mb-4 overflow-hidden rounded-full shadow-2xl shadow-indigo-950/60 ring-4 ring-slate-800/50 cursor-pointer" title="Klik 2x untuk Masuk Android/Mobile">
+              <img 
+                src={logoIcon} 
+                className="w-24 h-24 object-cover rounded-full animate-fade-in" 
+                alt="X-Degan EDU Logo" 
+                referrerPolicy="no-referrer"
+                onDoubleClick={() => {
+                  setShowAndroidLogin(prev => !prev);
+                }}
+              />
             </div>
             <h1 className="text-2xl font-black tracking-tight uppercase">X-Degan EDU</h1>
             <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
               Sistem Pengelolaan Database Sekolah Terpadu (Siswa & Guru)
             </p>
-          </div>
-
-          <div className="bg-slate-950/40 border border-slate-800/80 p-5 rounded-3xl text-left space-y-4 shadow-xl relative overflow-hidden">
-            {/* Soft background glow decoration */}
-            <div className="absolute top-0 right-0 w-24 h-24 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none" />
-            
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] text-indigo-300 font-extrabold uppercase tracking-widest flex items-center gap-1.5">
-                <span className="flex h-2 w-2 relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                </span>
-                Koneksi Database Aktif
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowLoginSettings(!showLoginSettings)}
-                className="p-1 rounded-lg text-slate-500 hover:text-indigo-400 hover:bg-slate-800/60 transition-all cursor-pointer"
-                title="Pengaturan Lanjutan"
-              >
-                <Settings size={14} className={showLoginSettings ? 'text-indigo-400 animate-spin-slow' : ''} />
-              </button>
-            </div>
-
-            {/* 2 Cool Buttons Layout */}
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginConnMethod('apps_script');
-                  localStorage.setItem('edumaster_connection_method', 'apps_script');
-                }}
-                className={`group relative p-3 rounded-2xl border text-left transition-all duration-300 overflow-hidden cursor-pointer ${
-                  loginConnMethod === 'apps_script'
-                    ? 'border-indigo-500 bg-indigo-600/15 text-white shadow-lg shadow-indigo-950/50 ring-1 ring-indigo-500/30'
-                    : 'border-slate-800 bg-slate-950/40 text-slate-400 hover:border-slate-700 hover:bg-slate-900/60'
-                }`}
-              >
-                {loginConnMethod === 'apps_script' && (
-                  <span className="absolute -inset-px bg-gradient-to-r from-indigo-500/10 to-purple-500/10 rounded-2xl animate-pulse pointer-events-none" />
-                )}
-                <div className="flex items-start gap-2 relative z-10">
-                  <div className={`p-1.5 rounded-xl transition-colors duration-300 ${
-                    loginConnMethod === 'apps_script' ? 'bg-indigo-500/20 text-indigo-300' : 'bg-slate-800 text-slate-500 group-hover:text-slate-400'
-                  }`}>
-                    <Server size={14} className="stroke-[2.5]" />
-                  </div>
-                  <div>
-                    <div className="text-[11px] font-black tracking-wide leading-none">Apps Script</div>
-                    <div className="text-[8px] text-slate-500 font-medium mt-1 leading-none">Proxy Aman</div>
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginConnMethod('sheets_api');
-                  localStorage.setItem('edumaster_connection_method', 'sheets_api');
-                }}
-                className={`group relative p-3 rounded-2xl border text-left transition-all duration-300 overflow-hidden cursor-pointer ${
-                  loginConnMethod === 'sheets_api'
-                    ? 'border-emerald-500 bg-emerald-600/15 text-white shadow-lg shadow-emerald-950/50 ring-1 ring-emerald-500/30'
-                    : 'border-slate-800 bg-slate-950/40 text-slate-400 hover:border-slate-700 hover:bg-slate-900/60'
-                }`}
-              >
-                {loginConnMethod === 'sheets_api' && (
-                  <span className="absolute -inset-px bg-gradient-to-r from-emerald-500/10 to-teal-500/10 rounded-2xl animate-pulse pointer-events-none" />
-                )}
-                <div className="flex items-start gap-2 relative z-10">
-                  <div className={`p-1.5 rounded-xl transition-colors duration-300 ${
-                    loginConnMethod === 'sheets_api' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-500 group-hover:text-slate-400'
-                  }`}>
-                    <Globe size={14} className="stroke-[2.5]" />
-                  </div>
-                  <div>
-                    <div className="text-[11px] font-black tracking-wide leading-none">Sheets API</div>
-                    <div className="text-[8px] text-slate-500 font-medium mt-1 leading-none">Direct API</div>
-                  </div>
-                </div>
-              </button>
-            </div>
           </div>
 
           {showLoginSettings && (
@@ -1879,76 +1832,73 @@ export default function App() {
           )}
 
           {/* Android Mobile / Direct Login Section */}
-          <div className="bg-slate-950/45 border border-indigo-500/20 p-5 rounded-3xl text-left space-y-4 shadow-xl">
-            <h3 className="text-xs font-black uppercase text-indigo-300 tracking-wider flex items-center gap-1.5">
-              <span>📱</span> Masuk Aplikasi Android / Mobile
-            </h3>
-            <p className="text-[10px] text-slate-400 leading-normal">
-              Gunakan masuk cepat dengan email terdaftar Anda tanpa perlu membuka browser luar (mencegah error Google Sign-in di Android).
-            </p>
+          {showAndroidLogin && (
+            <div className="bg-slate-950/45 border border-indigo-500/20 p-5 rounded-3xl text-left space-y-4 shadow-xl animate-fade-in">
+              <h3 className="text-xs font-black uppercase text-indigo-300 tracking-wider flex items-center gap-1.5">
+                <span>📱</span> Masuk Aplikasi Android / Mobile
+              </h3>
+              <p className="text-[10px] text-slate-400 leading-normal">
+                Gunakan masuk cepat dengan email terdaftar Anda tanpa perlu membuka browser luar (mencegah error Google Sign-in di Android).
+              </p>
 
-            <div className="space-y-3">
-              <div>
-                <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
-                  Pilih Email Anda
-                </label>
-                {isFetchingAllowedUsers ? (
-                  <div className="text-xs text-indigo-400 py-1.5 flex items-center gap-1.5">
-                    <div className="w-3 h-3 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin"></div>
-                    Memuat daftar pengguna...
-                  </div>
-                ) : allowedUsers.length > 0 ? (
-                  <select
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
+                    Pilih Email Anda
+                  </label>
+                  {isFetchingAllowedUsers ? (
+                    <div className="text-xs text-indigo-400 py-1.5 flex items-center gap-1.5">
+                      <div className="w-3 h-3 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin"></div>
+                      Memuat daftar pengguna...
+                    </div>
+                  ) : allowedUsers.length > 0 ? (
+                    <select
+                      value={mobileEmail}
+                      onChange={(e) => setMobileEmail(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-medium text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+                    >
+                      <option value="">-- Pilih Email Terdaftar --</option>
+                      {allowedUsers.map((u) => (
+                        <option key={u.id} value={u.email}>
+                          {u.name} ({u.email}) - {u.role}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="text-[10px] text-amber-400">
+                      Tidak dapat memuat daftar otomatis secara offline. Gunakan input manual di bawah.
+                    </div>
+                  )}
+                </div>
+
+                <div className="relative flex items-center justify-center my-2">
+                  <span className="absolute bg-slate-950 px-2 text-[9px] text-slate-500 font-extrabold uppercase">atau</span>
+                  <div className="w-full border-t border-slate-800" />
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
+                    Ketik Email Manual
+                  </label>
+                  <input
+                    type="email"
                     value={mobileEmail}
+                    placeholder="nama@guru.sd.belajar.id"
                     onChange={(e) => setMobileEmail(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-medium text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
-                  >
-                    <option value="">-- Pilih Email Terdaftar --</option>
-                    {allowedUsers.map((u) => (
-                      <option key={u.id} value={u.email}>
-                        {u.name} ({u.email}) - {u.role}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <div className="text-[10px] text-amber-400">
-                    Tidak dapat memuat daftar otomatis secara offline. Gunakan input manual di bawah.
-                  </div>
-                )}
-              </div>
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
 
-              <div className="relative flex items-center justify-center my-2">
-                <span className="absolute bg-slate-950 px-2 text-[9px] text-slate-500 font-extrabold uppercase">atau</span>
-                <div className="w-full border-t border-slate-800" />
+                <button
+                  type="button"
+                  onClick={() => handleAndroidDirectLogin(mobileEmail)}
+                  className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-indigo-950/40 text-center flex items-center justify-center gap-2"
+                >
+                  <span>🔑</span> Masuk Sekarang (Masuk Cepat)
+                </button>
               </div>
-
-              <div>
-                <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
-                  Ketik Email Manual
-                </label>
-                <input
-                  type="email"
-                  value={mobileEmail}
-                  placeholder="nama@guru.sd.belajar.id"
-                  onChange={(e) => setMobileEmail(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleAndroidDirectLogin(mobileEmail)}
-                className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-indigo-950/40 text-center flex items-center justify-center gap-2"
-              >
-                <span>🔑</span> Masuk Sekarang (Masuk Cepat)
-              </button>
             </div>
-          </div>
-
-          <div className="relative flex items-center justify-center py-1">
-            <span className="absolute bg-slate-900 px-3 text-[10px] text-slate-500 font-black uppercase">Metode Google Auth</span>
-            <div className="w-full border-t border-slate-800/80" />
-          </div>
+          )}
 
           <div className="pt-2">
             <button
@@ -3102,7 +3052,7 @@ export default function App() {
                   <h3 className="text-base font-extrabold text-slate-800 tracking-tight">Sinkronisasi Data</h3>
                   <div className="flex items-center justify-center gap-1.5 text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider bg-indigo-50/70 py-1.5 px-3 rounded-full border border-indigo-150/50 w-fit mx-auto">
                     <span className="w-1.5 h-1.5 bg-indigo-500 rounded-full animate-ping" />
-                    <span>Google Sheets Live</span>
+                    <span>TUNGGU</span>
                   </div>
                 </div>
 
