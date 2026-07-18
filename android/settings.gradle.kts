@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "EduMaster"
+rootProject.name = "LoneBase"
 include(":app")

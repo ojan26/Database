@@ -10,8 +10,8 @@ import io.github.janaten_supabase.gotrue.gotrue
 object SupabaseManager {
     // These would typically be retrieved securely from BuildConfig or SharedPreferences.
     // Placeholders are configured matching standard configurations.
-    var SUPABASE_URL: String = "https://your-project.supabase.co"
-    var SUPABASE_KEY: String = "your-anon-key-here"
+    var SUPABASE_URL: String = "https://fzllwcgahiwziurbbfws.supabase.co"
+    var SUPABASE_KEY: String = "sb_publishable_A_E34qVHZTwPbOO__36Xmg_AO-uylwM"
 
     val client by lazy {
         createSupabaseClient(

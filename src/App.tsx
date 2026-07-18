@@ -105,6 +105,11 @@ export default function App() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
+  // Mobile/Android Login states
+  const [mobileEmail, setMobileEmail] = useState('');
+  const [allowedUsers, setAllowedUsers] = useState<AppUser[]>([]);
+  const [isFetchingAllowedUsers, setIsFetchingAllowedUsers] = useState(false);
+
   // Error recovery states
   const [showErrorSettings, setShowErrorSettings] = useState(false);
   const [errorAppsScriptUrl, setErrorAppsScriptUrl] = useState(
@@ -553,6 +558,20 @@ export default function App() {
     if (!localStorage.getItem('edumaster_apps_script_url')) {
       localStorage.setItem('edumaster_apps_script_url', 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec');
     }
+
+    // Load allowed users from Firestore for Android Quick Login
+    const loadAllowedUsers = async () => {
+      setIsFetchingAllowedUsers(true);
+      try {
+        const users = await fetchLl1Logins();
+        setAllowedUsers(users);
+      } catch (err) {
+        console.error('Failed to pre-fetch allowed users:', err);
+      } finally {
+        setIsFetchingAllowedUsers(false);
+      }
+    };
+    loadAllowedUsers();
   }, []);
 
   // 2. Fetch and sync data when token or spreadsheetId changes or when demo mode changes
@@ -1510,6 +1529,99 @@ export default function App() {
     }
   };
 
+  const handleAndroidDirectLogin = async (inputEmail: string) => {
+    try {
+      setLoginError(null);
+      const emailLower = inputEmail.trim().toLowerCase();
+      if (!emailLower) {
+        throw new Error('Silakan masukkan alamat email Anda.');
+      }
+
+      const superadmins = [
+        'mohammadilyas69@guru.sd.belajar.id',
+        'ahmadrohman66@guru.sd.belajar.id',
+        'ahmadfawzanrohman@gmail.com',
+        'fasen.syl@gmail.com',
+        'fazan.syl@gmail.com'
+      ];
+
+      setIsAuthChecking(true);
+      let matchedUser: AppUser | null = null;
+      
+      const foundInList = allowedUsers.find(u => u.email.trim().toLowerCase() === emailLower);
+      if (foundInList) {
+        matchedUser = foundInList;
+      } else {
+        try {
+          const appUser = await syncUserOnLogin(emailLower, 'User');
+          matchedUser = appUser;
+        } catch (syncErr) {
+          if (superadmins.includes(emailLower)) {
+            matchedUser = {
+              id: emailLower,
+              email: emailLower,
+              name: 'Superadmin User',
+              role: 'Superadmin',
+              createdAt: new Date().toISOString()
+            };
+          }
+        }
+      }
+
+      if (!matchedUser) {
+        throw new Error('NOT_IN_ALLOWED_LIST');
+      }
+
+      const mockUser = {
+        uid: 'bypass-uid-' + emailLower.replace(/[^a-zA-Z0-9]/g, ''),
+        email: emailLower,
+        displayName: matchedUser.name || 'User',
+        emailVerified: true,
+        isAnonymous: false,
+        providerData: [],
+        providerId: 'google.com',
+        phoneNumber: null,
+        photoURL: null,
+        metadata: {},
+        tenantId: null,
+        delete: async () => {},
+        getIdToken: async () => 'bypass-id-token',
+        getIdTokenResult: async () => ({} as any),
+        reload: async () => {},
+        toJSON: () => ({})
+      } as unknown as User;
+
+      try {
+        await saveLl1Login(matchedUser);
+      } catch (dbErr) {
+        console.warn('Firestore is not reachable, logging in locally:', dbErr);
+      }
+
+      setToken('bypass-access-token');
+      setUser(mockUser);
+      
+      localStorage.setItem('edumaster_bypass_user', JSON.stringify(mockUser));
+      localStorage.setItem('edumaster_bypass_token', 'bypass-access-token');
+      
+      setNeedsAuth(false);
+      
+      try {
+        await loadUsersFromFirestore();
+      } catch (dbErr) {
+        console.warn('Could not load users from Firestore:', dbErr);
+      }
+    } catch (err: any) {
+      console.error('Android direct login error:', err);
+      if (err.message === 'NOT_IN_ALLOWED_LIST') {
+        setLoginError('not-allowed');
+      } else {
+        setLoginError(err.message || String(err));
+      }
+    } finally {
+      setIsAuthChecking(false);
+    }
+  };
+
   const handleTestLoginConnection = async () => {
     setIsTestingConn(true);
     setTestConnResult(null);
@@ -1765,6 +1877,78 @@ export default function App() {
               </button>
             </div>
           )}
+
+          {/* Android Mobile / Direct Login Section */}
+          <div className="bg-slate-950/45 border border-indigo-500/20 p-5 rounded-3xl text-left space-y-4 shadow-xl">
+            <h3 className="text-xs font-black uppercase text-indigo-300 tracking-wider flex items-center gap-1.5">
+              <span>📱</span> Masuk Aplikasi Android / Mobile
+            </h3>
+            <p className="text-[10px] text-slate-400 leading-normal">
+              Gunakan masuk cepat dengan email terdaftar Anda tanpa perlu membuka browser luar (mencegah error Google Sign-in di Android).
+            </p>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
+                  Pilih Email Anda
+                </label>
+                {isFetchingAllowedUsers ? (
+                  <div className="text-xs text-indigo-400 py-1.5 flex items-center gap-1.5">
+                    <div className="w-3 h-3 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin"></div>
+                    Memuat daftar pengguna...
+                  </div>
+                ) : allowedUsers.length > 0 ? (
+                  <select
+                    value={mobileEmail}
+                    onChange={(e) => setMobileEmail(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-medium text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+                  >
+                    <option value="">-- Pilih Email Terdaftar --</option>
+                    {allowedUsers.map((u) => (
+                      <option key={u.id} value={u.email}>
+                        {u.name} ({u.email}) - {u.role}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="text-[10px] text-amber-400">
+                    Tidak dapat memuat daftar otomatis secara offline. Gunakan input manual di bawah.
+                  </div>
+                )}
+              </div>
+
+              <div className="relative flex items-center justify-center my-2">
+                <span className="absolute bg-slate-950 px-2 text-[9px] text-slate-500 font-extrabold uppercase">atau</span>
+                <div className="w-full border-t border-slate-800" />
+              </div>
+
+              <div>
+                <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
+                  Ketik Email Manual
+                </label>
+                <input
+                  type="email"
+                  value={mobileEmail}
+                  placeholder="nama@guru.sd.belajar.id"
+                  onChange={(e) => setMobileEmail(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleAndroidDirectLogin(mobileEmail)}
+                className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-indigo-950/40 text-center flex items-center justify-center gap-2"
+              >
+                <span>🔑</span> Masuk Sekarang (Masuk Cepat)
+              </button>
+            </div>
+          </div>
+
+          <div className="relative flex items-center justify-center py-1">
+            <span className="absolute bg-slate-900 px-3 text-[10px] text-slate-500 font-black uppercase">Metode Google Auth</span>
+            <div className="w-full border-t border-slate-800/80" />
+          </div>
 
           <div className="pt-2">
             <button

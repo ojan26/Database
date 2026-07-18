@@ -1,6 +1,6 @@
 {
-  "appId": "com.edumaster.app",
-  "appName": "EduMaster",
+  "appId": "com.fasen.myidxdeganedu",
+  "appName": "LoneBase",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
