@@ -578,15 +578,51 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     } } = {};
 
     filteredForMonthly.forEach(r => {
-      const personId = (r as any).studentNisn || r.id || r.nama;
-      const key = `${r.role}_${personId}`;
+      const cleanStr = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
+      let personId = '';
+      let personName = r.nama;
+      let personKelas = r.kelas || '-';
+
+      if (r.role && r.role.toLowerCase() === 'siswa') {
+        const student = siswaList.find(s => 
+          s.nisn === r.id ||
+          (r as any).uid === s.nisn ||
+          (r as any).studentNisn === s.nisn ||
+          (r as any).nisn === s.nisn ||
+          cleanStr(s.nama) === cleanStr(r.nama)
+        );
+        if (student) {
+          personId = student.nisn;
+          personName = student.nama;
+          personKelas = student.kelas || '-';
+        } else {
+          personId = cleanStr(r.nama);
+        }
+      } else if (r.role && r.role.toLowerCase() === 'guru') {
+        const guru = guruList.find(g => 
+          (g as any).nip === r.id ||
+          (r as any).nip === (g as any).nip ||
+          cleanStr(g.nama) === cleanStr(r.nama)
+        );
+        if (guru) {
+          personId = (guru as any).nip || cleanStr(guru.nama);
+          personName = guru.nama;
+          personKelas = 'Guru';
+        } else {
+          personId = cleanStr(r.nama);
+        }
+      } else {
+        personId = cleanStr(r.nama);
+      }
+
+      const key = `${r.role || 'Siswa'}_${personId}`;
 
       if (!groups[key]) {
         groups[key] = {
           id: personId,
-          nama: r.nama,
+          nama: personName,
           role: r.role || 'Siswa',
-          kelas: r.kelas || '-',
+          kelas: personKelas,
           hadirCount: 0,
           izinCount: 0,
           sakitCount: 0,
