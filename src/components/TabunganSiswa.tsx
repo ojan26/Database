@@ -1202,7 +1202,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
                       'text-indigo-500 bg-indigo-50 border-indigo-100'
                     ];
                     return (
-                      <div key={acc.nisn} className="py-3 flex items-center justify-between first:pt-0 last:pb-0">
+                      <div key={`${acc.nisn}-${idx}`} className="py-3 flex items-center justify-between first:pt-0 last:pb-0">
                         <div className="flex items-center gap-3">
                           <span className={`w-6 h-6 rounded-lg flex items-center justify-center border font-black text-[10px] ${colors[idx] || 'text-slate-500 bg-slate-100 border-slate-200'}`}>
                             {idx + 1}
@@ -1248,10 +1248,10 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
                     </td>
                   </tr>
                 ) : (
-                  filteredAccounts.map(acc => {
+                  filteredAccounts.map((acc, idx) => {
                     const badges = getStudentBadges(acc);
                     return (
-                      <tr key={acc.nisn} className="hover:bg-slate-50/40 transition-colors">
+                      <tr key={`${acc.nisn}-${idx}`} className="hover:bg-slate-50/40 transition-colors">
                         <td className="py-4 px-5">
                           <div className="flex items-center gap-3">
                             <div className="w-8.5 h-8.5 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-xs shadow-xs shrink-0">
@@ -1945,9 +1945,9 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
                         a.namaSiswa.toLowerCase().includes(studentSearchQuery.toLowerCase()) ||
                         a.nisn.includes(studentSearchQuery) ||
                         a.kelas.toLowerCase().includes(studentSearchQuery.toLowerCase())
-                      ).map(a => (
+                      ).map((a, idx) => (
                         <div
-                          key={a.nisn}
+                          key={`${a.nisn}-${idx}`}
                           onMouseDown={() => {
                             setTargetNisn(a.nisn);
                             setStudentSearchQuery(a.namaSiswa);
@@ -2114,9 +2114,9 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
                         a.namaSiswa.toLowerCase().includes(goalStudentSearchQuery.toLowerCase()) ||
                         a.nisn.includes(goalStudentSearchQuery) ||
                         a.kelas.toLowerCase().includes(goalStudentSearchQuery.toLowerCase())
-                      ).map(a => (
+                      ).map((a, idx) => (
                         <div
-                          key={a.nisn}
+                          key={`${a.nisn}-${idx}`}
                           onMouseDown={() => {
                             setGoalNisn(a.nisn);
                             setGoalStudentSearchQuery(a.namaSiswa);

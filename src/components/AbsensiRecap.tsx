@@ -1,0 +1,1125 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Siswa, Guru } from '../types';
+import {
+  fetchKehadiranByNpsn,
+  Kehadiran,
+} from '../lib/firestore';
+import {
+  Search,
+  FileSpreadsheet,
+  Calendar,
+  Filter,
+  CheckCircle,
+  Clock,
+  RefreshCw,
+  Users,
+  GraduationCap,
+  ClipboardList,
+  X,
+  AlertCircle,
+  Check,
+  FileDown,
+} from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+
+interface AbsensiRecapProps {
+  siswaList: Siswa[];
+  guruList: Guru[];
+  userEmail: string;
+}
+
+export default function AbsensiRecap({ siswaList, guruList, userEmail }: AbsensiRecapProps) {
+  const NPSN_TARGET = '20530923';
+
+  // State for attendance records
+  const [records, setRecords] = useState<Kehadiran[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // De-duplicate records by date and person identifier, keeping the newest record
+  const uniqueRecords = useMemo(() => {
+    const seenKeys = new Set<string>();
+    const uniqueList: Kehadiran[] = [];
+
+    const cleanStr = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
+
+    // Sort by createdAt descending first so that the newest record is processed first and kept
+    const sorted = [...records].sort((a, b) => {
+      const aCreated = a.createdAt || '';
+      const bCreated = b.createdAt || '';
+      return bCreated.localeCompare(aCreated);
+    });
+
+    for (const item of sorted) {
+      const date = item.tanggal;
+      const role = item.role || 'Siswa';
+      const nameKey = cleanStr(item.nama);
+      const idKey = item.id || '';
+      const studentNisnKey = (item as any).studentNisn || '';
+      const uidKey = (item as any).uid || '';
+      const nisnKey = (item as any).nisn || '';
+      const studentId = studentNisnKey || nisnKey || uidKey || '';
+
+      const keyByName = `${date}_${role}_name_${nameKey}`;
+      const keyById = idKey && !idKey.startsWith('auto-') ? `${date}_${role}_id_${idKey}` : '';
+      const keyByNisn = studentId ? `${date}_${role}_nisn_${studentId}` : '';
+
+      let alreadySeen = false;
+      if (seenKeys.has(keyByName)) alreadySeen = true;
+      if (!alreadySeen && keyByNisn && seenKeys.has(keyByNisn)) alreadySeen = true;
+      if (!alreadySeen && keyById && seenKeys.has(keyById)) alreadySeen = true;
+
+      if (!alreadySeen) {
+        seenKeys.add(keyByName);
+        if (keyByNisn) seenKeys.add(keyByNisn);
+        if (keyById) seenKeys.add(keyById);
+        
+        uniqueList.push(item);
+      }
+    }
+
+    // Sort: Date desc, Name asc
+    uniqueList.sort((a, b) => {
+      const dateCompare = b.tanggal.localeCompare(a.tanggal);
+      if (dateCompare !== 0) return dateCompare;
+      return a.nama.localeCompare(b.nama);
+    });
+
+    return uniqueList;
+  }, [records]);
+
+  // Filter States
+  const [recapMode, setRecapMode] = useState<'harian' | 'bulanan'>('harian');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterStatus, setFilterStatus] = useState<string>('Semua');
+  const [filterKelas, setFilterKelas] = useState<string>('Semua');
+  const [filterDate, setFilterDate] = useState<string>(() => {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  });
+  const [filterMonth, setFilterMonth] = useState<string>(() => {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    return `${yyyy}-${mm}`;
+  });
+
+  // Helpers
+  const getStatusCategory = (status: string) => {
+    const s = (status || '').toLowerCase();
+    if (s === 'hadir' || s === 'tepat waktu' || s === 'terlambat') {
+      return 'hadir';
+    }
+    if (s === 'izin') {
+      return 'izin';
+    }
+    if (s === 'sakit') {
+      return 'sakit';
+    }
+    return 'alpa';
+  };
+
+  const formatMonthIndo = (yearMonth: string) => {
+    if (!yearMonth) return 'Semua Waktu';
+    const [year, month] = yearMonth.split('-');
+    const months = [
+      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+    ];
+    const monthName = months[parseInt(month, 10) - 1] || month;
+    return `${monthName} ${year}`;
+  };
+
+  // Generate list of unique classes for filtering
+  const classOptions = useMemo(() => {
+    const classes = new Set<string>();
+    siswaList.forEach(s => {
+      if (s.kelas) classes.add(s.kelas);
+    });
+    // Include any custom classes from attendance records (such as "Pendidik")
+    uniqueRecords.forEach(r => {
+      if (r.kelas) {
+        classes.add(r.kelas);
+      }
+    });
+    return Array.from(classes).sort();
+  }, [siswaList, uniqueRecords]);
+
+  // Fetch data from Firestore
+  const loadAttendanceData = async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const data = await fetchKehadiranByNpsn(NPSN_TARGET);
+      // Sort by tanggal descending, then createdAt descending
+      data.sort((a, b) => {
+        const dateCompare = b.tanggal.localeCompare(a.tanggal);
+        if (dateCompare !== 0) return dateCompare;
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+      setRecords(data);
+    } catch (err: any) {
+      console.error('Error fetching attendance:', err);
+      setError('Gagal memuat data absensi dari Firestore. Menampilkan data lokal jika tersedia.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAttendanceData();
+  }, []);
+
+  // Export Filtered Data to Excel
+  const handleExportExcel = () => {
+    if (recapMode === 'harian') {
+      if (filteredRecords.length === 0) {
+        alert('Tidak ada data yang dapat diekspor.');
+        return;
+      }
+
+      const dataToExport = filteredRecords.map((r, idx) => ({
+        'No': idx + 1,
+        'NPSN': r.npsn,
+        'Tanggal': r.tanggal,
+        'Nama': r.nama,
+        'Kategori/Peran': r.role,
+        'Kelas': r.kelas || '-',
+        'Status Kehadiran': r.status,
+        'Keterangan': r.keterangan || '-',
+        'Tanggal Sinkronisasi': r.createdAt
+      }));
+
+      const worksheet = XLSX.utils.json_to_sheet(dataToExport);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Rekap Absensi Harian');
+
+      const fileDateStr = filterDate || 'semua_tanggal';
+      XLSX.writeFile(workbook, `rekap_harian_npsn_${NPSN_TARGET}_${fileDateStr}.xlsx`);
+    } else {
+      if (monthlyGroups.length === 0) {
+        alert('Tidak ada data yang dapat diekspor.');
+        return;
+      }
+
+      const dataToExport = monthlyGroups.map((g, idx) => ({
+        'No': idx + 1,
+        'Nama': g.nama,
+        'Kategori/Peran': g.role,
+        'Kelas': g.kelas,
+        'Hadir (Hari)': g.hadirCount,
+        'Izin (Hari)': g.izinCount,
+        'Sakit (Hari)': g.sakitCount,
+        'Alfa (Hari)': g.alpaCount,
+        'Total Hari Efektif': g.totalDays,
+        'Persentase Kehadiran': g.totalDays ? `${Math.round((g.hadirCount / g.totalDays) * 100)}%` : '0%'
+      }));
+
+      const worksheet = XLSX.utils.json_to_sheet(dataToExport);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Rekap Absensi Bulanan');
+
+      const fileMonthStr = filterMonth || 'semua_bulan';
+      XLSX.writeFile(workbook, `rekap_bulanan_npsn_${NPSN_TARGET}_${fileMonthStr}.xlsx`);
+    }
+  };
+
+  // Export Filtered Data to PDF
+  const handleExportPDF = () => {
+    try {
+      const doc = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4'
+      });
+
+      // Add report metadata and title
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(16);
+      doc.setTextColor(30, 41, 59); // slate-800
+      
+      const title = recapMode === 'harian' ? 'LAPORAN REKAP ABSENSI HARIAN' : 'LAPORAN REKAP ABSENSI BULANAN';
+      doc.text(title, 14, 20);
+
+      doc.setFont('Helvetica', 'normal');
+      doc.setFontSize(10);
+      doc.setTextColor(100, 116, 139); // slate-500
+      doc.text(`NPSN Sekolah: ${NPSN_TARGET}`, 14, 26);
+      
+      const periodText = recapMode === 'harian' 
+        ? `Tanggal: ${filterDate || 'Semua Tanggal'}`
+        : `Bulan: ${formatMonthIndo(filterMonth)}`;
+      doc.text(periodText, 14, 31);
+      doc.text(`Diunduh pada: ${new Date().toLocaleString('id-ID')}`, 14, 36);
+
+      // Add a line separator
+      doc.setDrawColor(226, 232, 240); // slate-200
+      doc.setLineWidth(0.5);
+      doc.line(14, 40, 196, 40);
+
+      // Add stats box
+      doc.setFillColor(248, 250, 252); // slate-50
+      doc.rect(14, 44, 182, 18, 'F');
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(71, 85, 105); // slate-600
+
+      if (recapMode === 'harian') {
+        doc.text(`Total Baris: ${stats.total}`, 20, 51);
+        doc.text(`Hadir: ${stats.hadir}`, 55, 51);
+        doc.text(`Izin: ${stats.izin}`, 85, 51);
+        doc.text(`Sakit: ${stats.sakit}`, 115, 51);
+        doc.text(`Alpa: ${stats.alpa}`, 145, 51);
+        doc.text(`Persentase: ${stats.percentage}`, 170, 51);
+      } else {
+        doc.text(`Total Hari Kehadiran: ${monthlyStats.totalDays} hari-orang`, 20, 51);
+        doc.text(`Hadir: ${monthlyStats.totalHadir} hari`, 80, 51);
+        doc.text(`Izin: ${monthlyStats.totalIzin} hari`, 115, 51);
+        doc.text(`Sakit: ${monthlyStats.totalSakit} hari`, 145, 51);
+        doc.text(`Alpa: ${monthlyStats.totalAlpa} hari`, 175, 51);
+        doc.setFont('Helvetica', 'bold');
+        doc.text(`Persentase Kehadiran: ${monthlyStats.percentage}`, 20, 57);
+      }
+
+      // Add table
+      if (recapMode === 'harian') {
+        if (filteredRecords.length === 0) {
+          alert('Tidak ada data yang dapat diekspor.');
+          return;
+        }
+
+        const tableHeaders = [['No', 'Tanggal', 'Nama Lengkap', 'Kategori', 'Kelas', 'Status', 'Keterangan']];
+        const tableRows = filteredRecords.map((r, idx) => [
+          idx + 1,
+          r.tanggal,
+          r.nama,
+          r.role,
+          r.kelas || '-',
+          r.status,
+          r.keterangan || '-'
+        ]);
+
+        autoTable(doc, {
+          startY: 68,
+          head: tableHeaders,
+          body: tableRows,
+          theme: 'striped',
+          headStyles: { fillColor: [79, 70, 229] }, // indigo-600
+          styles: { fontSize: 8, font: 'Helvetica' },
+          columnStyles: {
+            0: { cellWidth: 10, halign: 'center' },
+            1: { cellWidth: 22 },
+            2: { cellWidth: 45 },
+            3: { cellWidth: 20 },
+            4: { cellWidth: 20 },
+            5: { cellWidth: 20, fontStyle: 'bold' },
+            6: { cellWidth: 45 }
+          }
+        });
+        
+        const fileDateStr = filterDate || 'semua_tanggal';
+        doc.save(`rekap_harian_npsn_${NPSN_TARGET}_${fileDateStr}.pdf`);
+      } else {
+        if (monthlyGroups.length === 0) {
+          alert('Tidak ada data yang dapat diekspor.');
+          return;
+        }
+
+        const tableHeaders = [['No', 'Nama Lengkap', 'Kategori', 'Kelas', 'Hadir', 'Izin', 'Sakit', 'Alfa', 'Total', 'Persentase']];
+        const tableRows = monthlyGroups.map((g, idx) => [
+          idx + 1,
+          g.nama,
+          g.role,
+          g.kelas,
+          `${g.hadirCount} hr`,
+          `${g.izinCount} hr`,
+          `${g.sakitCount} hr`,
+          `${g.alpaCount} hr`,
+          `${g.totalDays} hr`,
+          g.totalDays ? `${Math.round((g.hadirCount / g.totalDays) * 100)}%` : '0%'
+        ]);
+
+        autoTable(doc, {
+          startY: 68,
+          head: tableHeaders,
+          body: tableRows,
+          theme: 'striped',
+          headStyles: { fillColor: [79, 70, 229] }, // indigo-600
+          styles: { fontSize: 8, font: 'Helvetica' },
+          columnStyles: {
+            0: { cellWidth: 10, halign: 'center' },
+            1: { cellWidth: 45 },
+            2: { cellWidth: 20 },
+            3: { cellWidth: 20 },
+            4: { cellWidth: 15, halign: 'center' },
+            5: { cellWidth: 15, halign: 'center' },
+            6: { cellWidth: 15, halign: 'center' },
+            7: { cellWidth: 15, halign: 'center' },
+            8: { cellWidth: 15, halign: 'center' },
+            9: { cellWidth: 18, halign: 'center', fontStyle: 'bold' }
+          }
+        });
+
+        const fileMonthStr = filterMonth || 'semua_bulan';
+        doc.save(`rekap_bulanan_npsn_${NPSN_TARGET}_${fileMonthStr}.pdf`);
+      }
+    } catch (err) {
+      console.error('Error generating PDF:', err);
+      alert('Gagal mengekspor PDF. Pastikan data valid.');
+    }
+  };
+
+  // Get unique dates that have attendance records to match students with
+  const uniqueDates = useMemo(() => {
+    // Get local date string instead of UTC to avoid timezone differences
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const todayStr = `${yyyy}-${mm}-${dd}`;
+    
+    if (recapMode === 'harian') {
+      if (filterDate) {
+        return new Set([filterDate]);
+      }
+      return new Set([todayStr]);
+    } else {
+      // For bulanan, gather all unique dates in the selected month from the database
+      const dates = new Set<string>();
+      const targetMonth = filterMonth;
+      records.forEach(r => {
+        if (r.tanggal && (!targetMonth || r.tanggal.startsWith(targetMonth))) {
+          dates.add(r.tanggal);
+        }
+      });
+      if (!targetMonth || todayStr.startsWith(targetMonth)) {
+        dates.add(todayStr);
+      }
+      return dates;
+    }
+  }, [records, filterDate, filterMonth, recapMode]);
+
+  // Synthesize "Alpa" status records for students who don't have records on a given date
+  const allRecordsWithAutoAlpa = useMemo(() => {
+    const list = [...uniqueRecords];
+    
+    const cleanStr = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
+
+    // Create a Set of existing student NISNs and names on each date to avoid duplicate synthesis
+    const existingStudentNisnsByDate = new Set<string>();
+    const existingStudentNamesByDate = new Set<string>();
+
+    uniqueRecords.forEach(r => {
+      const isSiswa = r.role && r.role.toLowerCase() === 'siswa';
+      if (isSiswa) {
+        // Try to find student in siswaList by NISN first
+        const studentByNisn = siswaList.find(s => 
+          s.nisn === r.id ||
+          (r as any).uid === s.nisn ||
+          (r as any).studentNisn === s.nisn ||
+          (r as any).nisn === s.nisn
+        );
+
+        if (studentByNisn) {
+          existingStudentNisnsByDate.add(`${r.tanggal}_${studentByNisn.nisn}`);
+        } else {
+          // Fallback: match by name if we cannot find by NISN
+          const studentByName = siswaList.find(s => cleanStr(s.nama) === cleanStr(r.nama));
+          if (studentByName) {
+            existingStudentNisnsByDate.add(`${r.tanggal}_${studentByName.nisn}`);
+          } else {
+            // If the name is not in siswaList, just track the name
+            existingStudentNamesByDate.add(`${r.tanggal}_${cleanStr(r.nama)}`);
+          }
+        }
+      }
+    });
+
+    // For each unique date, check every student in the master student list
+    uniqueDates.forEach(date => {
+      siswaList.forEach(student => {
+        const hasRecord = existingStudentNisnsByDate.has(`${date}_${student.nisn}`) || 
+                          existingStudentNamesByDate.has(`${date}_${cleanStr(student.nama)}`);
+        
+        if (!hasRecord) {
+          // Synthesize an automatic Alpa record
+          list.push({
+            id: `auto-${student.nisn}-${date}`,
+            npsn: NPSN_TARGET,
+            nama: student.nama,
+            role: 'Siswa',
+            kelas: student.kelas || 'Belum Ditentukan',
+            status: 'Alpa',
+            tanggal: date,
+            keterangan: 'Alpa Otomatis (Belum Absen)',
+            createdAt: new Date().toISOString(),
+            isAuto: true, // Custom flag to identify synthesized records
+            studentNisn: student.nisn
+          } as any);
+        }
+      });
+    });
+
+    // Final bulletproof de-duplication pass
+    // Priority order:
+    // 1. Real records (isAuto !== true) over automatic synthesized records (isAuto === true)
+    // 2. Newer real records (via createdAt comparison)
+    const combinedSorted = [...list].sort((a, b) => {
+      const aAuto = !!(a as any).isAuto;
+      const bAuto = !!(b as any).isAuto;
+      if (aAuto !== bAuto) {
+        return aAuto ? 1 : -1; // non-auto records first
+      }
+      const aCreated = a.createdAt || '';
+      const bCreated = b.createdAt || '';
+      return bCreated.localeCompare(aCreated);
+    });
+
+    const finalSeenKeys = new Set<string>();
+    const finalUniqueList: Kehadiran[] = [];
+
+    for (const item of combinedSorted) {
+      const date = item.tanggal;
+      const role = item.role || 'Siswa';
+      const nameKey = cleanStr(item.nama);
+      const studentId = (item as any).studentNisn || item.nisn || (item as any).uid || '';
+      const idKey = item.id && !item.id.startsWith('auto-') ? item.id : '';
+
+      const keyByName = `${date}_${role}_name_${nameKey}`;
+      const keyByNisn = studentId ? `${date}_${role}_nisn_${studentId}` : '';
+      const keyById = idKey ? `${date}_${role}_id_${idKey}` : '';
+
+      let alreadySeen = false;
+      if (finalSeenKeys.has(keyByName)) alreadySeen = true;
+      if (!alreadySeen && keyByNisn && finalSeenKeys.has(keyByNisn)) alreadySeen = true;
+      if (!alreadySeen && keyById && finalSeenKeys.has(keyById)) alreadySeen = true;
+
+      if (!alreadySeen) {
+        finalSeenKeys.add(keyByName);
+        if (keyByNisn) finalSeenKeys.add(keyByNisn);
+        if (keyById) finalSeenKeys.add(keyById);
+        finalUniqueList.push(item);
+      }
+    }
+
+    // Sort final list: Date desc, Role (Guru first then Siswa), Class asc, Name asc
+    finalUniqueList.sort((a, b) => {
+      const dateCompare = b.tanggal.localeCompare(a.tanggal);
+      if (dateCompare !== 0) return dateCompare;
+      
+      // Guru first
+      if (a.role === 'Guru' && b.role !== 'Guru') return -1;
+      if (a.role !== 'Guru' && b.role === 'Guru') return 1;
+      
+      const classCompare = (a.kelas || '').localeCompare(b.kelas || '');
+      if (classCompare !== 0) return classCompare;
+
+      return a.nama.localeCompare(b.nama);
+    });
+
+    return finalUniqueList;
+  }, [uniqueRecords, uniqueDates, siswaList]);
+
+  // Filter records based on active filters (For Harian view)
+  const filteredRecords = useMemo(() => {
+    return allRecordsWithAutoAlpa.filter(r => {
+      const matchesSearch = r.nama.toLowerCase().includes(searchTerm.toLowerCase()) || 
+                            (r.kelas && r.kelas.toLowerCase().includes(searchTerm.toLowerCase()));
+      const matchesStatus = filterStatus === 'Semua' || getStatusCategory(r.status) === getStatusCategory(filterStatus);
+      const matchesKelas = filterKelas === 'Semua' || (r.kelas && r.kelas === filterKelas);
+      const matchesDate = !filterDate || r.tanggal === filterDate;
+      return matchesSearch && matchesStatus && matchesKelas && matchesDate;
+    });
+  }, [allRecordsWithAutoAlpa, searchTerm, filterStatus, filterKelas, filterDate]);
+
+  // Statistics calculation for Harian view
+  const stats = useMemo(() => {
+    const total = filteredRecords.length;
+    if (total === 0) {
+      return { total: 0, hadir: 0, sakit: 0, izin: 0, alpa: 0, percentage: '0%' };
+    }
+    const hadir = filteredRecords.filter(r => getStatusCategory(r.status) === 'hadir').length;
+    const sakit = filteredRecords.filter(r => getStatusCategory(r.status) === 'sakit').length;
+    const izin = filteredRecords.filter(r => getStatusCategory(r.status) === 'izin').length;
+    const alpa = filteredRecords.filter(r => getStatusCategory(r.status) === 'alpa').length;
+    const percentage = `${Math.round((hadir / total) * 100)}%`;
+
+    return { total, hadir, sakit, izin, alpa, percentage };
+  }, [filteredRecords]);
+
+  // Monthly group aggregation
+  const monthlyGroups = useMemo(() => {
+    const targetMonth = filterMonth;
+    
+    // We filter all records with auto alpa by search, class and month
+    const filteredForMonthly = allRecordsWithAutoAlpa.filter(r => {
+      const matchesSearch = r.nama.toLowerCase().includes(searchTerm.toLowerCase()) || 
+                            (r.kelas && r.kelas.toLowerCase().includes(searchTerm.toLowerCase()));
+      const matchesKelas = filterKelas === 'Semua' || (r.kelas && r.kelas === filterKelas);
+      const matchesMonth = !targetMonth || r.tanggal.startsWith(targetMonth);
+      return matchesSearch && matchesKelas && matchesMonth;
+    });
+
+    const groups: { [key: string]: {
+      id: string;
+      nama: string;
+      role: string;
+      kelas: string;
+      hadirCount: number;
+      izinCount: number;
+      sakitCount: number;
+      alpaCount: number;
+      totalDays: number;
+    } } = {};
+
+    filteredForMonthly.forEach(r => {
+      const personId = (r as any).studentNisn || r.id || r.nama;
+      const key = `${r.role}_${personId}`;
+
+      if (!groups[key]) {
+        groups[key] = {
+          id: personId,
+          nama: r.nama,
+          role: r.role || 'Siswa',
+          kelas: r.kelas || '-',
+          hadirCount: 0,
+          izinCount: 0,
+          sakitCount: 0,
+          alpaCount: 0,
+          totalDays: 0,
+        };
+      }
+
+      const category = getStatusCategory(r.status);
+      if (category === 'hadir') groups[key].hadirCount++;
+      else if (category === 'izin') groups[key].izinCount++;
+      else if (category === 'sakit') groups[key].sakitCount++;
+      else if (category === 'alpa') groups[key].alpaCount++;
+      
+      groups[key].totalDays++;
+    });
+
+    return Object.values(groups).sort((a, b) => {
+      if (a.role === 'Guru' && b.role !== 'Guru') return -1;
+      if (a.role !== 'Guru' && b.role === 'Guru') return 1;
+      
+      const classCompare = a.kelas.localeCompare(b.kelas);
+      if (classCompare !== 0) return classCompare;
+      
+      return a.nama.localeCompare(b.nama);
+    });
+  }, [allRecordsWithAutoAlpa, searchTerm, filterKelas, filterMonth]);
+
+  // Monthly statistics
+  const monthlyStats = useMemo(() => {
+    let totalHadir = 0;
+    let totalIzin = 0;
+    let totalSakit = 0;
+    let totalAlpa = 0;
+    let totalDays = 0;
+
+    monthlyGroups.forEach(g => {
+      totalHadir += g.hadirCount;
+      totalIzin += g.izinCount;
+      totalSakit += g.sakitCount;
+      totalAlpa += g.alpaCount;
+      totalDays += g.totalDays;
+    });
+
+    const percentage = totalDays ? `${Math.round((totalHadir / totalDays) * 100)}%` : '0%';
+
+    return {
+      totalHadir,
+      totalIzin,
+      totalSakit,
+      totalAlpa,
+      totalDays,
+      percentage
+    };
+  }, [monthlyGroups]);
+
+  return (
+    <div id="absensi-recap-container" className="space-y-6">
+      {/* Top Banner and Actions */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-150 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="p-3 bg-indigo-50 rounded-lg text-indigo-600">
+            <ClipboardList className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-800 tracking-tight">Halaman Rekap Absensi</h2>
+            <p className="text-xs text-slate-500 font-medium mt-0.5">
+              Sinkronisasi data kehadiran otomatis dari Aplikasi X-Degan Qr
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 self-end md:self-auto">
+          <button
+            onClick={loadAttendanceData}
+            disabled={isLoading}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold border border-slate-200 transition-all cursor-pointer disabled:opacity-50"
+            title="Muat Ulang Data"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            Segarkan
+          </button>
+          
+          <button
+            onClick={handleExportExcel}
+            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-200 transition-all cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Ekspor Excel
+          </button>
+
+          <button
+            onClick={handleExportPDF}
+            className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-bold border border-rose-200 transition-all cursor-pointer"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            Ekspor PDF
+          </button>
+        </div>
+      </div>
+
+      {/* Tab Mode Toggle */}
+      <div className="flex bg-slate-100 p-1 rounded-xl w-fit border border-slate-200">
+        <button
+          onClick={() => setRecapMode('harian')}
+          className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+            recapMode === 'harian'
+              ? 'bg-white text-indigo-600 shadow-sm border border-slate-200/50'
+              : 'text-slate-600 hover:text-slate-800'
+          }`}
+        >
+          <Calendar className="w-3.5 h-3.5" />
+          Rekap Harian
+        </button>
+        <button
+          onClick={() => setRecapMode('bulanan')}
+          className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+            recapMode === 'bulanan'
+              ? 'bg-white text-indigo-600 shadow-sm border border-slate-200/50'
+              : 'text-slate-600 hover:text-slate-800'
+          }`}
+        >
+          <Clock className="w-3.5 h-3.5" />
+          Rekap Bulanan
+        </button>
+      </div>
+
+      {/* Stats Dashboard cards */}
+      {recapMode === 'harian' ? (
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+          {/* Total Records */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm flex flex-col justify-between">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Total Rekaman</span>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-slate-800">{stats.total}</span>
+              <span className="text-xs text-slate-400 font-bold">baris</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-slate-400 h-full rounded-full" style={{ width: '100%' }}></div>
+            </div>
+          </div>
+
+          {/* Present (Hadir) */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-extrabold text-emerald-600 uppercase tracking-wider">Hadir</span>
+              <span className="text-[10px] font-extrabold bg-emerald-50 text-emerald-600 px-1.5 py-0.5 rounded-full">{stats.percentage}</span>
+            </div>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-emerald-600">{stats.hadir}</span>
+              <span className="text-xs text-slate-400 font-bold">orang</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-emerald-500 h-full rounded-full" style={{ width: stats.percentage }}></div>
+            </div>
+          </div>
+
+          {/* Sick (Sakit) */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm flex flex-col justify-between">
+            <span className="text-[10px] font-extrabold text-amber-500 uppercase tracking-wider">Sakit</span>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-amber-500">{stats.sakit}</span>
+              <span className="text-xs text-slate-400 font-bold">orang</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-amber-400 h-full rounded-full" style={{ width: stats.total ? `${(stats.sakit / stats.total) * 100}%` : '0%' }}></div>
+            </div>
+          </div>
+
+          {/* Excused (Izin) */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm flex flex-col justify-between">
+            <span className="text-[10px] font-extrabold text-blue-500 uppercase tracking-wider">Izin</span>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-blue-600">{stats.izin}</span>
+              <span className="text-xs text-slate-400 font-bold">orang</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-blue-500 h-full rounded-full" style={{ width: stats.total ? `${(stats.izin / stats.total) * 100}%` : '0%' }}></div>
+            </div>
+          </div>
+
+          {/* Absent (Alpa) */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm col-span-2 lg:col-span-1 flex flex-col justify-between">
+            <span className="text-[10px] font-extrabold text-rose-500 uppercase tracking-wider">Alpa</span>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-rose-600">{stats.alpa}</span>
+              <span className="text-xs text-slate-400 font-bold">orang</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-rose-500 h-full rounded-full" style={{ width: stats.total ? `${(stats.alpa / stats.total) * 100}%` : '0%' }}></div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+          {/* Total Days */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm flex flex-col justify-between">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Total Hari Kehadiran</span>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-slate-800">{monthlyStats.totalDays}</span>
+              <span className="text-xs text-slate-400 font-bold">hari-orang</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-slate-400 h-full rounded-full" style={{ width: '100%' }}></div>
+            </div>
+          </div>
+
+          {/* Present (Hadir) */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-extrabold text-emerald-600 uppercase tracking-wider">Hadir</span>
+              <span className="text-[10px] font-extrabold bg-emerald-50 text-emerald-600 px-1.5 py-0.5 rounded-full">{monthlyStats.percentage}</span>
+            </div>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-emerald-600">{monthlyStats.totalHadir}</span>
+              <span className="text-xs text-slate-400 font-bold">hari</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-emerald-500 h-full rounded-full" style={{ width: monthlyStats.percentage }}></div>
+            </div>
+          </div>
+
+          {/* Sick (Sakit) */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm flex flex-col justify-between">
+            <span className="text-[10px] font-extrabold text-amber-500 uppercase tracking-wider">Sakit</span>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-amber-500">{monthlyStats.totalSakit}</span>
+              <span className="text-xs text-slate-400 font-bold">hari</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-amber-400 h-full rounded-full" style={{ width: monthlyStats.totalDays ? `${(monthlyStats.totalSakit / monthlyStats.totalDays) * 100}%` : '0%' }}></div>
+            </div>
+          </div>
+
+          {/* Excused (Izin) */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm flex flex-col justify-between">
+            <span className="text-[10px] font-extrabold text-blue-500 uppercase tracking-wider">Izin</span>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-blue-600">{monthlyStats.totalIzin}</span>
+              <span className="text-xs text-slate-400 font-bold">hari</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-blue-500 h-full rounded-full" style={{ width: monthlyStats.totalDays ? `${(monthlyStats.totalIzin / monthlyStats.totalDays) * 100}%` : '0%' }}></div>
+            </div>
+          </div>
+
+          {/* Absent (Alpa) */}
+          <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm col-span-2 lg:col-span-1 flex flex-col justify-between">
+            <span className="text-[10px] font-extrabold text-rose-500 uppercase tracking-wider">Alpa</span>
+            <div className="flex items-baseline gap-1.5 mt-2">
+              <span className="text-2xl font-black text-rose-600">{monthlyStats.totalAlpa}</span>
+              <span className="text-xs text-slate-400 font-bold">hari</span>
+            </div>
+            <div className="w-full bg-slate-100 h-1 rounded-full mt-3 overflow-hidden">
+              <div className="bg-rose-500 h-full rounded-full" style={{ width: monthlyStats.totalDays ? `${(monthlyStats.totalAlpa / monthlyStats.totalDays) * 100}%` : '0%' }}></div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Filtering Section */}
+      <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm">
+        <div className={`grid grid-cols-1 ${recapMode === 'harian' ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-3`}>
+          {/* Search bar */}
+          <div className={`relative ${recapMode === 'harian' ? 'md:col-span-2' : 'md:col-span-2'}`}>
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Cari berdasarkan nama atau kelas..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all font-medium text-slate-700"
+            />
+          </div>
+
+          {/* Status Filter (Only show for daily recap) */}
+          {recapMode === 'harian' && (
+            <div className="relative">
+              <select
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-bold text-slate-600"
+              >
+                <option value="Semua">Semua Kehadiran</option>
+                <option value="Hadir">Hadir</option>
+                <option value="Sakit">Sakit</option>
+                <option value="Izin">Izin</option>
+                <option value="Alpa">Alpa</option>
+              </select>
+            </div>
+          )}
+
+          {/* Class (Kelas) Filter */}
+          <div className="relative">
+            <select
+              value={filterKelas}
+              onChange={(e) => setFilterKelas(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-bold text-slate-600"
+            >
+              <option value="Semua">Semua Kelas / Pendidik</option>
+              {classOptions.map(cls => (
+                <option key={cls} value={cls}>{cls}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Date / Month Filter */}
+          <div className="relative">
+            {recapMode === 'harian' ? (
+              <>
+                <input
+                  type="date"
+                  value={filterDate}
+                  onChange={(e) => setFilterDate(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-bold text-slate-600"
+                />
+                {filterDate && (
+                  <button
+                    onClick={() => setFilterDate('')}
+                    className="absolute right-8 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <input
+                  type="month"
+                  value={filterMonth}
+                  onChange={(e) => setFilterMonth(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-bold text-slate-600"
+                />
+                {filterMonth && (
+                  <button
+                    onClick={() => setFilterMonth('')}
+                    className="absolute right-8 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {filterMonth && (
+                  <div className="absolute right-2 -bottom-5 text-[9px] text-indigo-600 font-bold whitespace-nowrap">
+                    Bulan: {formatMonthIndo(filterMonth)}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Table */}
+      <div className="bg-white rounded-xl border border-slate-150 shadow-sm overflow-hidden">
+        {isLoading ? (
+          <div className="flex flex-col items-center justify-center py-16 gap-3">
+            <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin" />
+            <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Menyelaraskan dengan Firestore...</p>
+          </div>
+        ) : error ? (
+          <div className="p-6 text-center">
+            <div className="w-12 h-12 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-3">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <p className="text-xs font-bold text-red-600">{error}</p>
+            <button
+              onClick={loadAttendanceData}
+              className="mt-4 px-4 py-2 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 text-xs font-bold rounded-lg border border-indigo-150 transition-all cursor-pointer"
+            >
+              Coba Lagi
+            </button>
+          </div>
+        ) : (recapMode === 'harian' ? filteredRecords.length === 0 : monthlyGroups.length === 0) ? (
+          <div className="py-16 text-center">
+            <div className="w-12 h-12 bg-slate-50 text-slate-400 rounded-full flex items-center justify-center mx-auto mb-3">
+              <Calendar className="w-6 h-6" />
+            </div>
+            <h3 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">Tidak Ada Data</h3>
+            <p className="text-xs text-slate-500 font-medium mt-1">
+              Tidak ada data absensi untuk NPSN {NPSN_TARGET} yang sesuai filter.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
+                  <th className="py-3.5 px-4 w-12 text-center">No</th>
+                  {recapMode === 'harian' && <th className="py-3.5 px-4">Tanggal</th>}
+                  <th className="py-3.5 px-4">Nama Lengkap</th>
+                  <th className="py-3.5 px-4">Kategori / Peran</th>
+                  <th className="py-3.5 px-4">Kelas / Unit</th>
+                  {recapMode === 'harian' ? (
+                    <>
+                      <th className="py-3.5 px-4 text-center bg-emerald-50/30 text-emerald-700 border-x border-slate-100 w-20">Hadir</th>
+                      <th className="py-3.5 px-4 text-center bg-blue-50/30 text-blue-700 border-r border-slate-100 w-20">Izin</th>
+                      <th className="py-3.5 px-4 text-center bg-amber-50/30 text-amber-700 border-r border-slate-100 w-20">Sakit</th>
+                      <th className="py-3.5 px-4 text-center bg-rose-50/30 text-rose-700 border-r border-slate-100 w-20">Alfa</th>
+                      <th className="py-3.5 px-4">Keterangan</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="py-3.5 px-4 text-center bg-emerald-50/30 text-emerald-700 border-x border-slate-100 w-24">Hadir (Hari)</th>
+                      <th className="py-3.5 px-4 text-center bg-blue-50/30 text-blue-700 border-r border-slate-100 w-24">Izin (Hari)</th>
+                      <th className="py-3.5 px-4 text-center bg-amber-50/30 text-amber-700 border-r border-slate-100 w-24">Sakit (Hari)</th>
+                      <th className="py-3.5 px-4 text-center bg-rose-50/30 text-rose-700 border-r border-slate-100 w-24">Alfa (Hari)</th>
+                      <th className="py-3.5 px-4 text-center bg-indigo-50/30 text-indigo-700 border-r border-slate-100 w-28">Persentase</th>
+                    </>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {recapMode === 'harian' ? (
+                  filteredRecords.map((record, index) => {
+                    const cat = getStatusCategory(record.status);
+
+                    return (
+                      <tr key={`${record.id}-${record.tanggal}-${record.role}-${index}`} className={`hover:bg-slate-50/50 transition-all ${(record as any).isAuto ? 'bg-rose-50/5' : ''}`}>
+                        <td className="py-3.5 px-4 text-center text-slate-400 font-bold">{index + 1}</td>
+                        <td className="py-3.5 px-4 font-bold text-slate-700 whitespace-nowrap">
+                          <span className="flex items-center gap-1.5 text-slate-600">
+                            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                            {record.tanggal}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 font-extrabold text-slate-800">
+                          {record.nama}
+                          {(record as any).isAuto && (
+                            <span className="ml-2 text-[9px] font-bold text-rose-400 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100">Auto Alpa</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="flex items-center gap-1 text-xs font-bold text-slate-600">
+                            {record.role === 'Siswa' ? (
+                              <GraduationCap className="w-3.5 h-3.5 text-indigo-500" />
+                            ) : (
+                              <Users className="w-3.5 h-3.5 text-amber-500" />
+                            )}
+                            {record.role}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 font-bold text-slate-600">
+                          {record.kelas || '-'}
+                        </td>
+                        
+                        {/* Status Checkmarks */}
+                        <td className="py-3.5 px-4 text-center bg-emerald-50/5 border-x border-slate-50/50">
+                          {cat === 'hadir' ? (
+                            <div className="flex flex-col items-center justify-center">
+                              <Check className="w-4 h-4 text-emerald-600 stroke-[3] mx-auto" />
+                              {record.status !== 'Hadir' && (
+                                <span className="text-[8px] font-bold text-emerald-500 uppercase tracking-tight">{record.status}</span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-200">-</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-center bg-blue-50/5 border-r border-slate-50/50">
+                          {cat === 'izin' ? <Check className="w-4 h-4 text-blue-600 stroke-[3] mx-auto" /> : <span className="text-slate-200">-</span>}
+                        </td>
+                        <td className="py-3.5 px-4 text-center bg-amber-50/5 border-r border-slate-50/50">
+                          {cat === 'sakit' ? <Check className="w-4 h-4 text-amber-500 stroke-[3] mx-auto" /> : <span className="text-slate-200">-</span>}
+                        </td>
+                        <td className="py-3.5 px-4 text-center bg-rose-50/5 border-r border-slate-50/50">
+                          {cat === 'alpa' ? <Check className="w-4 h-4 text-rose-600 stroke-[3] mx-auto" /> : <span className="text-slate-200">-</span>}
+                        </td>
+
+                        <td className="py-3.5 px-4 text-slate-500 font-medium max-w-xs truncate" title={record.keterangan}>
+                          <span className={(record as any).isAuto ? 'text-slate-400 italic text-[10px]' : ''}>
+                            {record.keterangan || '-'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  monthlyGroups.map((group, index) => {
+                    const percentageVal = group.totalDays ? Math.round((group.hadirCount / group.totalDays) * 100) : 0;
+                    let pctColor = 'text-rose-600 bg-rose-50 border-rose-100';
+                    if (percentageVal >= 90) pctColor = 'text-emerald-700 bg-emerald-50 border-emerald-100';
+                    else if (percentageVal >= 75) pctColor = 'text-indigo-700 bg-indigo-50 border-indigo-100';
+                    else if (percentageVal >= 50) pctColor = 'text-amber-700 bg-amber-50 border-amber-100';
+
+                    return (
+                      <tr key={`group-${group.role}-${group.id}-${index}`} className="hover:bg-slate-50/50 transition-all">
+                        <td className="py-3.5 px-4 text-center text-slate-400 font-bold">{index + 1}</td>
+                        <td className="py-3.5 px-4 font-extrabold text-slate-800">
+                          {group.nama}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="flex items-center gap-1 text-xs font-bold text-slate-600">
+                            {group.role === 'Siswa' ? (
+                              <GraduationCap className="w-3.5 h-3.5 text-indigo-500" />
+                            ) : (
+                              <Users className="w-3.5 h-3.5 text-amber-500" />
+                            )}
+                            {group.role}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 font-bold text-slate-600">
+                          {group.kelas}
+                        </td>
+
+                        {/* Numeric Counts */}
+                        <td className="py-3.5 px-4 text-center bg-emerald-50/5 border-x border-slate-50/50 font-black text-emerald-700 text-sm">
+                          {group.hadirCount}
+                        </td>
+                        <td className="py-3.5 px-4 text-center bg-blue-50/5 border-r border-slate-50/50 font-black text-blue-700 text-sm">
+                          {group.izinCount}
+                        </td>
+                        <td className="py-3.5 px-4 text-center bg-amber-50/5 border-r border-slate-50/50 font-black text-amber-600 text-sm">
+                          {group.sakitCount}
+                        </td>
+                        <td className="py-3.5 px-4 text-center bg-rose-50/5 border-r border-slate-50/50 font-black text-rose-700 text-sm">
+                          {group.alpaCount}
+                        </td>
+                        <td className="py-3.5 px-4 text-center bg-indigo-50/5 border-r border-slate-50/50">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black border ${pctColor}`}>
+                            {percentageVal}%
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+
+    </div>
+  );
+}

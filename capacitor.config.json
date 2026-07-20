@@ -1,6 +1,6 @@
 {
   "appId": "com.fasen.myidxdeganedu",
-  "appName": "LoneBase",
+  "appName": "Data Induk & Absensi Sekolah",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

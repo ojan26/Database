@@ -694,7 +694,7 @@ export default function SiswaTable({
                 const totalNo = (currentPage - 1) * itemsPerPage + idx + 1;
 
                 return (
-                  <tr key={s.nisn} className="hover:bg-gray-50/50 transition-colors">
+                  <tr key={`${s.nisn}-${idx}`} className="hover:bg-gray-50/50 transition-colors">
                     <td className="py-3 px-4 text-center font-medium text-gray-400">{totalNo}</td>
                     <td className="py-3 px-3">
                       <div className="flex items-center gap-3">
@@ -1942,7 +1942,7 @@ export default function SiswaTable({
           <tbody>
             {filteredStudents.map((s, idx) => {
               return (
-                <tr key={s.nisn}>
+                <tr key={`${s.nisn}-${idx}`}>
                   <td className="border border-black p-1.5 text-center">{idx + 1}</td>
                   <td className="border border-black p-1.5 font-semibold">{s.nama}</td>
                   <td className="border border-black p-1.5 text-center">{s.nisn}</td>

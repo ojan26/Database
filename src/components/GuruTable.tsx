@@ -418,7 +418,7 @@ export default function GuruTable({
                 const totalNo = (currentPage - 1) * itemsPerPage + idx + 1;
 
                 return (
-                  <tr key={g.nip} className="hover:bg-gray-50/50 transition-colors">
+                  <tr key={`${g.nip}-${idx}`} className="hover:bg-gray-50/50 transition-colors">
                     <td className="py-3 px-4 text-center font-medium text-gray-400">{totalNo}</td>
                     <td className="py-3 px-3">
                       <div className="flex items-center gap-3">
@@ -980,7 +980,7 @@ Tugas Tambahan: ${selectedDetailGuru.tugasTambahan || '-'}`;
           </thead>
           <tbody>
             {filteredGuru.map((g, idx) => (
-              <tr key={g.nip}>
+              <tr key={`${g.nip}-${idx}`}>
                 <td className="border border-black p-1.5 text-center">{idx + 1}</td>
                 <td className="border border-black p-1.5 font-semibold">{g.nama}</td>
                 <td className="border border-black p-1.5 text-center">{g.nip}</td>

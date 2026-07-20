@@ -1,6 +1,18 @@
 import { db, auth } from './firebase';
-import { collection, doc, getDoc, getDocs, setDoc, deleteDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where } from 'firebase/firestore';
 import { AppUser, AppUserRole } from '../types';
+
+export interface Kehadiran {
+  id: string;
+  npsn: string;
+  nama: string;
+  role: string;
+  kelas?: string;
+  status: 'Hadir' | 'Sakit' | 'Izin' | 'Alpa';
+  tanggal: string; // YYYY-MM-DD
+  keterangan?: string;
+  createdAt: string;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -208,5 +220,188 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
       role: 'Guru',
       createdAt: new Date().toISOString()
     };
+  }
+}
+
+// Helper to parse Firestore/ISO/numeric timestamp into standard date strings
+function parseTimestamp(timestamp: any, defaultDateStr?: string): { tanggal: string, createdAt: string } {
+  let dateForTanggal = new Date();
+  let dateForCreatedAt = new Date();
+  
+  const parseStr = (str: string): Date | null => {
+    if (!str) return null;
+    const s = str.trim();
+    // Check YYYY-MM-DD
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+      const parts = s.split('T')[0].split('-');
+      return new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
+    }
+    // Check DD/MM/YYYY or DD-MM-YYYY
+    const parts = s.split(/[\/\-\.]/);
+    if (parts.length === 3) {
+      const p0 = parseInt(parts[0]);
+      const p1 = parseInt(parts[1]);
+      const p2 = parseInt(parts[2]);
+      if (!isNaN(p0) && !isNaN(p1) && !isNaN(p2)) {
+        if (parts[0].length === 4) {
+          return new Date(p0, p1 - 1, p2);
+        } else if (parts[2].length === 4) {
+          return new Date(p2, p1 - 1, p0);
+        }
+      }
+    }
+    const parsed = Date.parse(s);
+    if (!isNaN(parsed)) {
+      return new Date(parsed);
+    }
+    return null;
+  };
+
+  // Determine the attendance date (tanggal) - prefer the explicit defaultDateStr (data.tanggal)
+  let tanggalStr = '';
+  if (defaultDateStr) {
+    const parsedDefault = parseStr(defaultDateStr);
+    if (parsedDefault) {
+      const yyyy = parsedDefault.getFullYear();
+      const mm = String(parsedDefault.getMonth() + 1).padStart(2, '0');
+      const dd = String(parsedDefault.getDate()).padStart(2, '0');
+      tanggalStr = `${yyyy}-${mm}-${dd}`;
+    }
+  }
+
+  // Parse timestamp for createdAt
+  if (timestamp) {
+    if (typeof timestamp.toDate === 'function') {
+      dateForCreatedAt = timestamp.toDate();
+    } else if (typeof timestamp === 'object' && timestamp.seconds) {
+      dateForCreatedAt = new Date(timestamp.seconds * 1000);
+    } else if (typeof timestamp === 'number') {
+      if (timestamp < 10000000000) {
+        dateForCreatedAt = new Date(timestamp * 1000);
+      } else {
+        dateForCreatedAt = new Date(timestamp);
+      }
+    } else if (typeof timestamp === 'string') {
+      const d = parseStr(timestamp);
+      if (d) dateForCreatedAt = d;
+    }
+  }
+
+  // If we couldn't parse tanggal from defaultDateStr, fall back to the timestamp date
+  if (!tanggalStr) {
+    const yyyy = dateForCreatedAt.getFullYear();
+    const mm = String(dateForCreatedAt.getMonth() + 1).padStart(2, '0');
+    const dd = String(dateForCreatedAt.getDate()).padStart(2, '0');
+    tanggalStr = `${yyyy}-${mm}-${dd}`;
+  }
+
+  return { tanggal: tanggalStr, createdAt: dateForCreatedAt.toISOString() };
+}
+
+// Fetch attendance records by NPSN
+export async function fetchKehadiranByNpsn(npsn: string): Promise<Kehadiran[]> {
+  const path = 'kehadiran';
+  try {
+    const colRef = collection(db, path);
+    // Perform both queries to support both 'npsn' and 'school_id' field designs
+    const q1 = query(colRef, where('npsn', '==', npsn));
+    const q2 = query(colRef, where('school_id', '==', npsn));
+    
+    const [snapshot1, snapshot2] = await Promise.all([
+      getDocs(q1).catch(() => null),
+      getDocs(q2).catch(() => null)
+    ]);
+    
+    const result: Kehadiran[] = [];
+    const seenIds = new Set<string>();
+    
+    const processSnapshot = (snapshot: any) => {
+      if (!snapshot) return;
+      snapshot.forEach((docSnap: any) => {
+        if (!seenIds.has(docSnap.id)) {
+          seenIds.add(docSnap.id);
+          const data = docSnap.data();
+          
+          // Parse date/time fields safely
+          const timeData = parseTimestamp(data.timestamp || data.createdAt, data.tanggal);
+
+          const rawRole = data.role || 'Siswa';
+          const normalizedRole = rawRole.toLowerCase().trim() === 'guru' || rawRole.toLowerCase().trim() === 'pendidik' ? 'Guru' : 'Siswa';
+
+          result.push({
+            id: data.uid || data.id || docSnap.id,
+            npsn: data.school_id || data.npsn || npsn,
+            nama: data.name || data.nama || '',
+            role: normalizedRole,
+            kelas: data.kelas || '',
+            status: (data.status as any) || 'Hadir',
+            tanggal: timeData.tanggal,
+            keterangan: data.keterangan || '',
+            createdAt: timeData.createdAt,
+            // Attach additional matching identifiers securely
+            uid: data.uid || '',
+            nisn: data.nisn || data.uid || '',
+            studentNisn: data.studentNisn || data.nisn || ''
+          } as any);
+        }
+      });
+    };
+    
+    processSnapshot(snapshot1);
+    processSnapshot(snapshot2);
+
+    // Save to local cache
+    try {
+      localStorage.setItem(`edumaster_kehadiran_${npsn}`, JSON.stringify(result));
+    } catch (e) {
+      console.warn('Failed to cache attendance records', e);
+    }
+    return result;
+  } catch (error) {
+    console.warn('Failed to fetch from firestore, loading from cache:', error);
+    // Try to load from cache if network fails
+    try {
+      const cached = localStorage.getItem(`edumaster_kehadiran_${npsn}`);
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  }
+}
+
+// Add or update an attendance record
+export async function saveKehadiran(record: Kehadiran): Promise<void> {
+  const docId = record.id;
+  const path = `kehadiran/${docId}`;
+  try {
+    const docRef = doc(db, 'kehadiran', docId);
+    await setDoc(docRef, {
+      id: docId,
+      uid: docId, // Save uid field for perfect compatibility
+      npsn: record.npsn,
+      school_id: record.npsn, // Save school_id as well for perfect backward compatibility
+      nama: record.nama,
+      name: record.nama, // Save name field for perfect compatibility
+      role: record.role,
+      kelas: record.kelas || '',
+      status: record.status,
+      tanggal: record.tanggal,
+      keterangan: record.keterangan || '',
+      createdAt: record.createdAt,
+      timestamp: record.createdAt // Save timestamp field for perfect compatibility
+    }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// Delete an attendance record
+export async function deleteKehadiran(id: string): Promise<void> {
+  const path = `kehadiran/${id}`;
+  try {
+    const docRef = doc(db, 'kehadiran', id);
+    await deleteDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

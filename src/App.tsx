@@ -54,6 +54,7 @@ import SuratKeluarTable from './components/SuratKeluarTable';
 import SettingsPanel from './components/SettingsPanel';
 import NotificationCenter from './components/NotificationCenter';
 import TabunganSiswa from './components/TabunganSiswa';
+import AbsensiRecap from './components/AbsensiRecap';
 import {
   Database,
   GraduationCap,
@@ -74,6 +75,7 @@ import {
   Settings,
   Server,
   Globe,
+  ClipboardList,
 } from 'lucide-react';
 
 export default function App() {
@@ -137,7 +139,7 @@ export default function App() {
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi'>('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -439,7 +441,7 @@ export default function App() {
 
     if (!hasPermission) {
       // Find the first tab they do have permission for
-      const tabsOrdered = ['dashboard', 'siswa', 'guru', 'tabungan', 'surat_masuk', 'surat_keluar'] as const;
+      const tabsOrdered = ['dashboard', 'siswa', 'guru', 'tabungan', 'absensi', 'surat_masuk', 'surat_keluar'] as const;
       const fallbackTab = tabsOrdered.find(t => isTabVisible(t));
       if (fallbackTab) {
         setActiveTab(fallbackTab);
@@ -2125,6 +2127,26 @@ export default function App() {
                 </button>
               )}
 
+              {isTabVisible('absensi') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('absensi');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'absensi'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <ClipboardList className="w-4 h-4 shrink-0" />
+                  Rekap Absensi X-Degan QR
+                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-indigo-50 text-indigo-600 rounded-full">
+                    LIVE
+                  </span>
+                </button>
+              )}
+
               {(isTabVisible('surat_masuk') || isTabVisible('surat_keluar')) && (
                 <div className="pt-4 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Surat</div>
               )}
@@ -2291,6 +2313,23 @@ export default function App() {
             </button>
           )}
 
+          {isTabVisible('absensi') && (
+            <button
+              onClick={() => setActiveTab('absensi')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'absensi'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+              }`}
+            >
+              <ClipboardList className="w-4.5 h-4.5 shrink-0" />
+              Rekap Absensi X-Degan QR
+              <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-indigo-50 text-indigo-600 rounded-full">
+                LIVE
+              </span>
+            </button>
+          )}
+
           {(isTabVisible('surat_masuk') || isTabVisible('surat_keluar')) && (
             <div className="px-6 pt-4 mb-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Persuratan</div>
           )}
@@ -2374,6 +2413,8 @@ export default function App() {
               {activeTab === 'dashboard' && 'Statistik & Visualisasi Sekolah'}
               {activeTab === 'siswa' && 'Manajemen Master Data Siswa'}
               {activeTab === 'guru' && 'Manajemen Pendidik & Guru'}
+              {activeTab === 'tabungan' && 'Tabungan Siswa Kreatif'}
+              {activeTab === 'absensi' && 'Rekap Kehadiran X-Degan Qr'}
               {activeTab === 'surat_masuk' && 'Agenda Surat Masuk Sekolah'}
               {activeTab === 'surat_keluar' && 'Agenda Surat Keluar Sekolah'}
               {activeTab === 'settings' && 'Pengaturan & Hak Akses Sistem'}
@@ -2701,6 +2742,22 @@ export default function App() {
                 </motion.div>
               )}
 
+              {activeTab === 'absensi' && (
+                <motion.div
+                  key="absensi"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.15, ease: 'easeInOut' }}
+                >
+                  <AbsensiRecap
+                    siswaList={siswa}
+                    guruList={guru}
+                    userEmail={user?.email || ''}
+                  />
+                </motion.div>
+              )}
+
               {activeTab === 'settings' && isSuperadmin && (
                 <motion.div
                   key="settings"
@@ -2781,7 +2838,7 @@ export default function App() {
                           : '-';
 
                       return (
-                        <tr key={s.nisn}>
+                        <tr key={`${s.nisn}-${idx}`}>
                           <td className="border border-black p-1.5 text-center">{idx + 1}</td>
                           <td className="border border-black p-1.5 font-bold">{s.nama}</td>
                           <td className="border border-black p-1.5 text-center">{s.nisn}</td>
@@ -2823,7 +2880,7 @@ export default function App() {
                   </thead>
                   <tbody>
                     {guru.map((g, idx) => (
-                      <tr key={g.nip}>
+                      <tr key={`${g.nip}-${idx}`}>
                         <td className="border border-black p-1.5 text-center">{idx + 1}</td>
                         <td className="border border-black p-1.5 font-bold">{g.nama}</td>
                         <td className="border border-black p-1.5 text-center">{g.nip}</td>

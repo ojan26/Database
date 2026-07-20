@@ -31,12 +31,60 @@
         }
       },
       "required": ["id", "email", "role", "name", "createdAt", "lastLogin"]
+    },
+    "kehadiran": {
+      "title": "Kehadiran",
+      "description": "Student or teacher attendance records",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique record document ID"
+        },
+        "npsn": {
+          "type": "string",
+          "description": "National School Identification Number"
+        },
+        "nama": {
+          "type": "string",
+          "description": "Name of the person (siswa or guru)"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role of the person, e.g. Siswa, Guru"
+        },
+        "kelas": {
+          "type": "string",
+          "description": "Class name if applicable"
+        },
+        "status": {
+          "type": "string",
+          "description": "Attendance status: Hadir, Sakit, Izin, Alpa"
+        },
+        "tanggal": {
+          "type": "string",
+          "description": "Date of attendance (YYYY-MM-DD)"
+        },
+        "keterangan": {
+          "type": "string",
+          "description": "Optional details or remarks"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp when record was saved"
+        }
+      },
+      "required": ["id", "npsn", "nama", "status", "tanggal", "createdAt"]
     }
   },
   "firestore": {
     "ll1login/{docId}": {
       "schema": "login",
       "description": "Collection storing user login and role data"
+    },
+    "kehadiran/{docId}": {
+      "schema": "kehadiran",
+      "description": "Collection storing student or teacher attendance records"
     }
   }
 }

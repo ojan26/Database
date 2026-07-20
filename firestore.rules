@@ -60,6 +60,17 @@ service cloud.firestore {
         && (!data.keys().hasAll(['allowedMenus']) || (data.allowedMenus is list && data.allowedMenus.size() <= 20));
     }
 
+    function isValidKehadiran(data) {
+      return data.keys().hasAll(['id', 'npsn', 'nama', 'status', 'tanggal', 'createdAt'])
+        && (data.keys().size() >= 6 && data.keys().size() <= 10)
+        && data.id is string && data.id.size() > 1 && data.id.size() <= 128
+        && data.npsn is string && data.npsn.size() > 0 && data.npsn.size() <= 50
+        && data.nama is string && data.nama.size() > 0 && data.nama.size() <= 128
+        && data.status is string && data.status in ['Hadir', 'Sakit', 'Izin', 'Alpa']
+        && data.tanggal is string && data.tanggal.size() <= 32
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
     // Collection: ll1login
     match /ll1login/{emailId} {
       allow read: if isOwner(emailId) || isAdmin();
@@ -89,6 +100,11 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin();
+    }
+
+    // Collection: kehadiran
+    match /kehadiran/{docId} {
+      allow read, write: if true;
     }
   }
 }
