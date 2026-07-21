@@ -42,6 +42,7 @@ export interface SuratMasuk {
   arsipLink: string;
   rowNumber?: number;
   rawRow?: string[];
+  createdBy?: string;
 }
 
 export interface SuratKeluar {
@@ -56,6 +57,7 @@ export interface SuratKeluar {
   arsipLink: string;
   rowNumber?: number;
   rawRow?: string[];
+  createdBy?: string;
 }
 
 export interface ValidationError {

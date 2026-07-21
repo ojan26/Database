@@ -26,6 +26,7 @@ interface GuruTableProps {
   onUpdate: (g: Guru) => Promise<void>;
   onDelete: (g: Guru) => Promise<void>;
   isLoading: boolean;
+  currentUserRole?: string;
 }
 
 export default function GuruTable({
@@ -34,6 +35,7 @@ export default function GuruTable({
   onUpdate,
   onDelete,
   isLoading,
+  currentUserRole,
 }: GuruTableProps) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -318,14 +320,16 @@ export default function GuruTable({
               <FileSpreadsheet className="w-4 h-4" />
               Ekspor Excel
             </button>
-            <button
-              onClick={handleOpenAdd}
-              disabled={isLoading || actionLoading}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-100"
-            >
-              <Plus className="w-4 h-4" />
-              Tambah Guru
-            </button>
+            {currentUserRole !== 'Guru' && (
+              <button
+                onClick={handleOpenAdd}
+                disabled={isLoading || actionLoading}
+                className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-100"
+              >
+                <Plus className="w-4 h-4" />
+                Tambah Guru
+              </button>
+            )}
           </div>
         </div>
 
@@ -502,20 +506,24 @@ export default function GuruTable({
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          onClick={() => handleOpenEdit(g)}
-                          className="p-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
-                          title="Ubah Biodata"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteClick(g)}
-                          className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors"
-                          title="Hapus Guru"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {currentUserRole !== 'Guru' && (
+                          <>
+                            <button
+                              onClick={() => handleOpenEdit(g)}
+                              className="p-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
+                              title="Ubah Biodata"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteClick(g)}
+                              className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors"
+                              title="Hapus Guru"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>

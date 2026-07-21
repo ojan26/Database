@@ -38,6 +38,7 @@ interface SiswaTableProps {
   onUpdate: (s: Siswa) => Promise<void>;
   onDelete: (s: Siswa) => Promise<void>;
   isLoading: boolean;
+  currentUserRole?: string;
 }
 
 export default function SiswaTable({
@@ -46,6 +47,7 @@ export default function SiswaTable({
   onUpdate,
   onDelete,
   isLoading,
+  currentUserRole,
 }: SiswaTableProps) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -596,14 +598,16 @@ export default function SiswaTable({
               <FileSpreadsheet className="w-4 h-4" />
               Ekspor Excel
             </button>
-            <button
-              onClick={handleOpenAdd}
-              disabled={isLoading || actionLoading}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-100"
-            >
-              <Plus className="w-4 h-4" />
-              Tambah Siswa
-            </button>
+            {currentUserRole !== 'Guru' && (
+              <button
+                onClick={handleOpenAdd}
+                disabled={isLoading || actionLoading}
+                className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-100"
+              >
+                <Plus className="w-4 h-4" />
+                Tambah Siswa
+              </button>
+            )}
           </div>
         </div>
 
@@ -755,20 +759,24 @@ export default function SiswaTable({
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          onClick={() => handleOpenEdit(s)}
-                          className="p-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
-                          title="Ubah Biodata"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteClick(s)}
-                          className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors"
-                          title="Hapus Siswa"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {currentUserRole !== 'Guru' && (
+                          <>
+                            <button
+                              onClick={() => handleOpenEdit(s)}
+                              className="p-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
+                              title="Ubah Biodata"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteClick(s)}
+                              className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors"
+                              title="Hapus Siswa"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>

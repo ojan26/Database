@@ -35,6 +35,8 @@ interface SuratMasukTableProps {
   onResetOpenAdd?: () => void;
   agendaPrefix?: string;
   accessToken?: string | null;
+  currentUserEmail?: string;
+  currentUserRole?: string;
 }
 
 export default function SuratMasukTable({
@@ -47,6 +49,8 @@ export default function SuratMasukTable({
   onResetOpenAdd,
   agendaPrefix,
   accessToken,
+  currentUserEmail,
+  currentUserRole,
 }: SuratMasukTableProps) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -571,20 +575,24 @@ Link Arsip: ${s.arsipLink}`;
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            onClick={() => handleOpenEdit(s)}
-                            className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-blue-600 rounded-lg transition-colors cursor-pointer"
-                            title="Edit"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteClick(s)}
-                            className="p-1.5 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-lg transition-colors cursor-pointer"
-                            title="Hapus"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {(!currentUserRole || currentUserRole !== 'Guru' || (s.createdBy && s.createdBy.toLowerCase() === currentUserEmail?.toLowerCase())) && (
+                            <>
+                              <button
+                                onClick={() => handleOpenEdit(s)}
+                                className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-blue-600 rounded-lg transition-colors cursor-pointer"
+                                title="Edit"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteClick(s)}
+                                className="p-1.5 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-lg transition-colors cursor-pointer"
+                                title="Hapus"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>

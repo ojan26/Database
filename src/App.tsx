@@ -385,7 +385,8 @@ export default function App() {
                                       uEmailLower === 'ahmadrohman66@guru.sd.belajar.id';
           
           const allowedListSafe = (allowedList || []).filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
-          if (isSuper || isDefaultSuperadmin || !allowedList || (uEmailLower && allowedListSafe.includes(uEmailLower))) {
+          const isAllowedByDefault = !allowedList && mId !== 'tabungan';
+          if (isSuper || isDefaultSuperadmin || isAllowedByDefault || (uEmailLower && allowedListSafe.includes(uEmailLower))) {
             allowedMenusForUser.push(mId);
           }
         });
@@ -424,6 +425,11 @@ export default function App() {
     const userEmail = user?.email?.toLowerCase();
     if (!userEmail) return false;
     const allowedEmails = menuPermissions[tab];
+    if (tab === 'tabungan') {
+      if (!allowedEmails) return false; // Default deny for tabungan
+      const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
+      return allowedEmailsSafe.includes(userEmail);
+    }
     if (!allowedEmails) return true; // default to allowed if not set
     const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
     return allowedEmailsSafe.includes(userEmail);
@@ -703,6 +709,10 @@ export default function App() {
 
   // 4. CRUD operations for Siswa (Students)
   const handleAddSiswa = async (student: Siswa) => {
+    if (currentUserRole === 'Guru') {
+      alert('Akun Guru hanya diizinkan untuk melihat/membaca data siswa!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -752,6 +762,10 @@ export default function App() {
   };
 
   const handleUpdateSiswa = async (student: Siswa) => {
+    if (currentUserRole === 'Guru') {
+      alert('Akun Guru hanya diizinkan untuk melihat/membaca data siswa!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -800,6 +814,10 @@ export default function App() {
   };
 
   const handleDeleteSiswa = async (student: Siswa) => {
+    if (currentUserRole === 'Guru') {
+      alert('Akun Guru hanya diizinkan untuk melihat/membaca data siswa!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -854,6 +872,10 @@ export default function App() {
 
   // 5. CRUD operations for Guru (Teachers)
   const handleAddGuru = async (teacher: Guru) => {
+    if (currentUserRole === 'Guru') {
+      alert('Akun Guru hanya diizinkan untuk melihat/membaca data guru!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -903,6 +925,10 @@ export default function App() {
   };
 
   const handleUpdateGuru = async (teacher: Guru) => {
+    if (currentUserRole === 'Guru') {
+      alert('Akun Guru hanya diizinkan untuk melihat/membaca data guru!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -951,6 +977,10 @@ export default function App() {
   };
 
   const handleDeleteGuru = async (teacher: Guru) => {
+    if (currentUserRole === 'Guru') {
+      alert('Akun Guru hanya diizinkan untuk melihat/membaca data guru!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -1005,10 +1035,12 @@ export default function App() {
 
   // 5.5. CRUD operations for Surat Masuk (Incoming Mail)
   const handleAddSuratMasuk = async (surat: SuratMasuk) => {
+    const userEmail = user?.email || 'Sistem';
+    const suratWithCreator = { ...surat, createdBy: userEmail };
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
-        const suratWithRow = { ...surat, rowNumber: suratMasuk.length + 2 };
+        const suratWithRow = { ...suratWithCreator, rowNumber: suratMasuk.length + 2 };
         const updated = [...suratMasuk, suratWithRow];
         setSuratMasuk(updated);
         localStorage.setItem('edumaster_demo_surat_masuk', JSON.stringify(updated));
@@ -1037,7 +1069,7 @@ export default function App() {
     setIsDataLoading(true);
     try {
       if (isSupabaseConfigured()) {
-        await upsertSuratMasukToSupabase(surat);
+        await upsertSuratMasukToSupabase(suratWithCreator);
         if (token) {
           try {
             await addAuditLog(token, spreadsheetId, {
@@ -1063,6 +1095,13 @@ export default function App() {
   };
 
   const handleUpdateSuratMasuk = async (surat: SuratMasuk) => {
+    const userEmail = user?.email?.toLowerCase() || '';
+    const isGuru = currentUserRole === 'Guru';
+    const isOwner = surat.createdBy && surat.createdBy.toLowerCase() === userEmail;
+    if (isGuru && surat.createdBy && !isOwner) {
+      alert('Anda hanya bisa memperbarui data surat yang Anda buat sendiri!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -1120,6 +1159,13 @@ export default function App() {
   };
 
   const handleDeleteSuratMasuk = async (surat: SuratMasuk) => {
+    const userEmail = user?.email?.toLowerCase() || '';
+    const isGuru = currentUserRole === 'Guru';
+    const isOwner = surat.createdBy && surat.createdBy.toLowerCase() === userEmail;
+    if (isGuru && surat.createdBy && !isOwner) {
+      alert('Anda hanya bisa menghapus data surat yang Anda buat sendiri!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -1178,10 +1224,12 @@ export default function App() {
 
   // 5.6. CRUD operations for Surat Keluar (Outgoing Mail)
   const handleAddSuratKeluar = async (surat: SuratKeluar) => {
+    const userEmail = user?.email || 'Sistem';
+    const suratWithCreator = { ...surat, createdBy: userEmail };
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
-        const suratWithRow = { ...surat, rowNumber: suratKeluar.length + 2 };
+        const suratWithRow = { ...suratWithCreator, rowNumber: suratKeluar.length + 2 };
         const updated = [...suratKeluar, suratWithRow];
         setSuratKeluar(updated);
         localStorage.setItem('edumaster_demo_surat_keluar', JSON.stringify(updated));
@@ -1210,7 +1258,7 @@ export default function App() {
     setIsDataLoading(true);
     try {
       if (isSupabaseConfigured()) {
-        await upsertSuratKeluarToSupabase(surat);
+        await upsertSuratKeluarToSupabase(suratWithCreator);
         if (token) {
           try {
             await addAuditLog(token, spreadsheetId, {
@@ -1236,6 +1284,13 @@ export default function App() {
   };
 
   const handleUpdateSuratKeluar = async (surat: SuratKeluar) => {
+    const userEmail = user?.email?.toLowerCase() || '';
+    const isGuru = currentUserRole === 'Guru';
+    const isOwner = surat.createdBy && surat.createdBy.toLowerCase() === userEmail;
+    if (isGuru && surat.createdBy && !isOwner) {
+      alert('Anda hanya bisa memperbarui data surat yang Anda buat sendiri!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -1293,6 +1348,13 @@ export default function App() {
   };
 
   const handleDeleteSuratKeluar = async (surat: SuratKeluar) => {
+    const userEmail = user?.email?.toLowerCase() || '';
+    const isGuru = currentUserRole === 'Guru';
+    const isOwner = surat.createdBy && surat.createdBy.toLowerCase() === userEmail;
+    if (isGuru && surat.createdBy && !isOwner) {
+      alert('Anda hanya bisa menghapus data surat yang Anda buat sendiri!');
+      return;
+    }
     if (isDemoMode) {
       setIsDataLoading(true);
       try {
@@ -2582,6 +2644,7 @@ export default function App() {
                     onUpdate={handleUpdateSiswa}
                     onDelete={handleDeleteSiswa}
                     isLoading={isDataLoading}
+                    currentUserRole={currentUserRole}
                   />
                 </motion.div>
               )}
@@ -2600,6 +2663,7 @@ export default function App() {
                     onUpdate={handleUpdateGuru}
                     onDelete={handleDeleteGuru}
                     isLoading={isDataLoading}
+                    currentUserRole={currentUserRole}
                   />
                 </motion.div>
               )}
@@ -2622,6 +2686,8 @@ export default function App() {
                     onResetOpenAdd={() => setAutoOpenAddSuratMasuk(false)}
                     agendaPrefix={suratMasukPrefix}
                     accessToken={token}
+                    currentUserEmail={user?.email || ''}
+                    currentUserRole={currentUserRole}
                   />
                 </motion.div>
               )}
@@ -2645,6 +2711,8 @@ export default function App() {
                     agendaPrefix={suratKeluarPrefix}
                     accessToken={token}
                     currentUserName={currentUserObj?.name || user?.displayName || user?.email || ''}
+                    currentUserEmail={user?.email || ''}
+                    currentUserRole={currentUserRole}
                   />
                 </motion.div>
               )}
