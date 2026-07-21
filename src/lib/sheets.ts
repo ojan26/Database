@@ -497,10 +497,10 @@ export async function fetchGuru(
   const idxStatus = headers.indexOf('status') !== -1 ? headers.indexOf('status') : 7;
 
   // Other standard/fallback columns
-  const idxJk = headers.indexOf('jeniskelamin') !== -1 ? headers.indexOf('jeniskelamin') : (headers.indexOf('jk') !== -1 ? headers.indexOf('jk') : 2); // default Column C
+  const idxJk = headers.indexOf('jeniskelamin') !== -1 ? headers.indexOf('jeniskelamin') : (headers.indexOf('jk') !== -1 ? headers.indexOf('jk') : 3); // default Column D (index 3) because Column C (index 2) is NUPTK
   const idxJenisPtk = headers.indexOf('jenisptk') !== -1 ? headers.indexOf('jenisptk') : (headers.indexOf('jenis_ptk') !== -1 ? headers.indexOf('jenis_ptk') : 8); // default Column I (index 8)
-  const idxNuptk = headers.indexOf('nuptk') !== -1 ? headers.indexOf('nuptk') : 9; // Column J
-  const idxTugasTambahan = headers.indexOf('tugastambahan') !== -1 ? headers.indexOf('tugastambahan') : 11; // Column L
+  const idxNuptk = headers.indexOf('nuptk') !== -1 ? headers.indexOf('nuptk') : 2; // Column C (index 2)
+  const idxTugasTambahan = headers.indexOf('tugastambahan') !== -1 ? headers.indexOf('tugastambahan') : 20; // Column U (index 20)
   
   // Since the user explicitly specified Column S (18) and Column AA (26), we use these exact indices directly.
   const idxTelepon = 18; 
@@ -588,12 +588,12 @@ function buildGuruRow(teacher: Guru): any[] {
   const idxTanggal = 5; // Column F
   const idxNip = 6; // Column G
   const idxStatus = 7; // Column H
-  const idxJk = 2; // Column C
+  const idxJk = 3; // Column D (index 3) because Column C is NUPTK
   const idxJenisPtk = 8; // Column I
   const idxTelepon = 18; // Column S
   const idxGolongan = 26; // Column AA
-  const idxNuptk = 9; // Column J
-  const idxTugasTambahan = 11; // Column L
+  const idxNuptk = 2; // Column C (index 2)
+  const idxTugasTambahan = 20; // Column U (index 20)
 
   row[idxNama] = teacher.nama;
   row[idxTempat] = teacher.tempatLahir || '-';

@@ -228,7 +228,7 @@ export default function App() {
       ];
     } else {
       // Ensure mohammadilyas69@guru.sd.belajar.id is in the list as Superadmin
-      const hasIlyas = parsed.some(u => u.email.toLowerCase() === 'mohammadilyas69@guru.sd.belajar.id');
+      const hasIlyas = parsed.some(u => u?.email && u.email.toLowerCase() === 'mohammadilyas69@guru.sd.belajar.id');
       if (!hasIlyas) {
         parsed.unshift({
           id: 'mohammad-ilyas-superadmin',
@@ -238,11 +238,11 @@ export default function App() {
           createdAt: new Date().toISOString()
         });
       } else {
-        parsed = parsed.map(u => u.email.toLowerCase() === 'mohammadilyas69@guru.sd.belajar.id' ? { ...u, role: 'Superadmin' as const } : u);
+        parsed = parsed.map(u => u?.email && u.email.toLowerCase() === 'mohammadilyas69@guru.sd.belajar.id' ? { ...u, role: 'Superadmin' as const } : u);
       }
 
       // Ensure ahmadrohman66@guru.sd.belajar.id is in the list as Superadmin
-      const hasAhmadRohman = parsed.some(u => u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id');
+      const hasAhmadRohman = parsed.some(u => u?.email && u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id');
       if (!hasAhmadRohman) {
         parsed.unshift({
           id: 'ahmad-rohman-superadmin',
@@ -253,11 +253,11 @@ export default function App() {
         });
       } else {
         // Double check role is Superadmin
-        parsed = parsed.map(u => u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id' ? { ...u, role: 'Superadmin' as const } : u);
+        parsed = parsed.map(u => u?.email && u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id' ? { ...u, role: 'Superadmin' as const } : u);
       }
 
       // Ensure ahmadfawzanrohman@gmail.com is in the list as Superadmin
-      const hasAhmad = parsed.some(u => u.email.toLowerCase() === 'ahmadfawzanrohman@gmail.com');
+      const hasAhmad = parsed.some(u => u?.email && u.email.toLowerCase() === 'ahmadfawzanrohman@gmail.com');
       if (!hasAhmad) {
         parsed.unshift({
           id: 'ahmad-superadmin',
@@ -268,11 +268,11 @@ export default function App() {
         });
       } else {
         // Double check role is Superadmin
-        parsed = parsed.map(u => u.email.toLowerCase() === 'ahmadfawzanrohman@gmail.com' ? { ...u, role: 'Superadmin' as const } : u);
+        parsed = parsed.map(u => u?.email && u.email.toLowerCase() === 'ahmadfawzanrohman@gmail.com' ? { ...u, role: 'Superadmin' as const } : u);
       }
 
       // Ensure fasen.syl@gmail.com is also in the list as Superadmin (fixing the typo)
-      const hasFasen = parsed.some(u => u.email.toLowerCase() === 'fasen.syl@gmail.com');
+      const hasFasen = parsed.some(u => u?.email && u.email.toLowerCase() === 'fasen.syl@gmail.com');
       if (!hasFasen) {
         parsed.unshift({
           id: 'fasen-superadmin',
@@ -283,11 +283,11 @@ export default function App() {
         });
       } else {
         // Double check role is Superadmin
-        parsed = parsed.map(u => u.email.toLowerCase() === 'fasen.syl@gmail.com' ? { ...u, role: 'Superadmin' as const } : u);
+        parsed = parsed.map(u => u?.email && u.email.toLowerCase() === 'fasen.syl@gmail.com' ? { ...u, role: 'Superadmin' as const } : u);
       }
 
       // Ensure fazan.syl@gmail.com is in the list as Superadmin
-      const hasFazan = parsed.some(u => u.email.toLowerCase() === 'fazan.syl@gmail.com');
+      const hasFazan = parsed.some(u => u?.email && u.email.toLowerCase() === 'fazan.syl@gmail.com');
       if (!hasFazan) {
         parsed.unshift({
           id: 'fazan-superadmin',
@@ -298,7 +298,7 @@ export default function App() {
         });
       } else {
         // Double check role is Superadmin
-        parsed = parsed.map(u => u.email.toLowerCase() === 'fazan.syl@gmail.com' ? { ...u, role: 'Superadmin' as const } : u);
+        parsed = parsed.map(u => u?.email && u.email.toLowerCase() === 'fazan.syl@gmail.com' ? { ...u, role: 'Superadmin' as const } : u);
       }
     }
 
@@ -378,12 +378,14 @@ export default function App() {
         menuIds.forEach(mId => {
           const allowedList = updated[mId];
           const isSuper = u.role === 'Superadmin';
-          const isDefaultSuperadmin = u.email.toLowerCase() === 'ahmadfawzanrohman@gmail.com' ||
-                                      u.email.toLowerCase() === 'fasen.syl@gmail.com' ||
-                                      u.email.toLowerCase() === 'fazan.syl@gmail.com' ||
-                                      u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id';
+          const uEmailLower = (u?.email || '').toLowerCase();
+          const isDefaultSuperadmin = uEmailLower === 'ahmadfawzanrohman@gmail.com' ||
+                                      uEmailLower === 'fasen.syl@gmail.com' ||
+                                      uEmailLower === 'fazan.syl@gmail.com' ||
+                                      uEmailLower === 'ahmadrohman66@guru.sd.belajar.id';
           
-          if (isSuper || isDefaultSuperadmin || !allowedList || allowedList.map(e => e.toLowerCase()).includes(u.email.toLowerCase())) {
+          const allowedListSafe = (allowedList || []).filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
+          if (isSuper || isDefaultSuperadmin || !allowedList || (uEmailLower && allowedListSafe.includes(uEmailLower))) {
             allowedMenusForUser.push(mId);
           }
         });
@@ -408,11 +410,12 @@ export default function App() {
   const [isAiLoading, setIsAiLoading] = useState(false);
 
   // Compute current user role and superadmin status
-  const currentUserObj = users.find(u => u.email.toLowerCase() === user?.email?.toLowerCase());
-  const isDefaultSuperadmin = user?.email?.toLowerCase() === 'ahmadfawzanrohman@gmail.com' || 
-                              user?.email?.toLowerCase() === 'fasen.syl@gmail.com' || 
-                              user?.email?.toLowerCase() === 'fazan.syl@gmail.com' ||
-                              user?.email?.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id';
+  const currentUserObj = users.find(u => u?.email && user?.email && u.email.toLowerCase() === user.email.toLowerCase());
+  const userEmailLower = user?.email?.toLowerCase() || '';
+  const isDefaultSuperadmin = userEmailLower === 'ahmadfawzanrohman@gmail.com' || 
+                              userEmailLower === 'fasen.syl@gmail.com' || 
+                              userEmailLower === 'fazan.syl@gmail.com' ||
+                              userEmailLower === 'ahmadrohman66@guru.sd.belajar.id';
   const currentUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
   const isSuperadmin = currentUserRole === 'Superadmin';
 
@@ -422,7 +425,8 @@ export default function App() {
     if (!userEmail) return false;
     const allowedEmails = menuPermissions[tab];
     if (!allowedEmails) return true; // default to allowed if not set
-    return allowedEmails.map(e => e.toLowerCase()).includes(userEmail);
+    const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
+    return allowedEmailsSafe.includes(userEmail);
   };
 
   // Redirect to dashboard if user is not a superadmin and settings tab is active, or if they don't have access to active tab
@@ -529,7 +533,7 @@ export default function App() {
 
         let hasCustomPermission = false;
         dbUsers.forEach(u => {
-          if (u.allowedMenus) {
+          if (u.allowedMenus && u.email) {
             hasCustomPermission = true;
             u.allowedMenus.forEach(menuId => {
               if (reconstructedPermissions[menuId]) {
@@ -616,42 +620,30 @@ export default function App() {
       setSheetMetadata(meta);
 
       // Step C: Fetch rows and map them
-      const [siswaList, guruList, sheetSuratMasuk, sheetSuratKeluar, auditLogList] = await Promise.all([
+      const [siswaList, guruList, auditLogList] = await Promise.all([
         fetchSiswa(token, spreadsheetId),
         fetchGuru(token, spreadsheetId),
-        fetchSuratMasuk(token, spreadsheetId),
-        fetchSuratKeluar(token, spreadsheetId),
         fetchAuditLogs(token, spreadsheetId),
       ]);
 
-      let finalSuratMasuk = sheetSuratMasuk;
-      let finalSuratKeluar = sheetSuratKeluar;
+      let finalSuratMasuk: SuratMasuk[] = [];
+      let finalSuratKeluar: SuratKeluar[] = [];
 
       if (isSupabaseConfigured()) {
         try {
-          const supabaseSuratMasuk = await fetchSuratMasukFromSupabase();
-          const supabaseSuratKeluar = await fetchSuratKeluarFromSupabase();
-
-          if (supabaseSuratMasuk.length > 0 || supabaseSuratKeluar.length > 0) {
-            finalSuratMasuk = supabaseSuratMasuk;
-            finalSuratKeluar = supabaseSuratKeluar;
-          } else {
-            // Supabase is empty, let's migrate on the fly!
-            for (const s of sheetSuratMasuk) {
-              await upsertSuratMasukToSupabase(s);
-            }
-            for (const s of sheetSuratKeluar) {
-              await upsertSuratKeluarToSupabase(s);
-            }
-            console.log('Migrated all letters from Google Sheets to Supabase.');
-          }
+          finalSuratMasuk = await fetchSuratMasukFromSupabase();
+          finalSuratKeluar = await fetchSuratKeluarFromSupabase();
         } catch (err: any) {
-          if (err?.code === 'TABLE_NOT_FOUND') {
-            console.warn('Tabel surat_masuk atau surat_keluar belum dibuat di Supabase. Menggunakan data Google Sheets untuk sementara.');
+          if (err?.code === 'TABLE_NOT_FOUND' || err?.message?.includes('TABLE_NOT_FOUND')) {
+            console.warn('Tabel surat_masuk atau surat_keluar belum dibuat di Supabase.');
+            setErrorMessage('Tabel surat_masuk/surat_keluar belum dibuat di Supabase! Harap jalankan script SQL Setup di menu Tabungan.');
           } else {
-            console.error('Failed to load or migrate letters to/from Supabase:', err);
+            console.error('Failed to load letters from Supabase:', err);
+            setErrorMessage(`Gagal memuat agenda surat dari Supabase: ${err.message || err}`);
           }
         }
+      } else {
+        setErrorMessage('Peringatan: Supabase belum dikonfigurasi. Agenda Surat Masuk & Keluar hanya disimpan ke Supabase.');
       }
 
       setSiswa(siswaList);
@@ -1048,7 +1040,6 @@ export default function App() {
         await upsertSuratMasukToSupabase(surat);
         if (token) {
           try {
-            await addSuratMasuk(token, spreadsheetId, surat);
             await addAuditLog(token, spreadsheetId, {
               timestamp: new Date().toISOString(),
               userEmail: user?.email || 'Sistem',
@@ -1057,19 +1048,11 @@ export default function App() {
               detail: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
             });
           } catch (err) {
-            console.warn("Gagal mencatat cadangan ke Google Sheets:", err);
+            console.warn("Gagal mencatat audit log ke Google Sheets:", err);
           }
         }
       } else {
-        if (!token) return;
-        await addSuratMasuk(token, spreadsheetId, surat);
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'TAMBAH',
-          category: 'SURAT_MASUK',
-          detail: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        });
+        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
@@ -1114,7 +1097,6 @@ export default function App() {
         await upsertSuratMasukToSupabase(surat);
         if (token) {
           try {
-            await updateSuratMasuk(token, spreadsheetId, surat);
             await addAuditLog(token, spreadsheetId, {
               timestamp: new Date().toISOString(),
               userEmail: user?.email || 'Sistem',
@@ -1123,19 +1105,11 @@ export default function App() {
               detail: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
             });
           } catch (err) {
-            console.warn("Gagal memperbarui cadangan di Google Sheets:", err);
+            console.warn("Gagal memperbarui audit log di Google Sheets:", err);
           }
         }
       } else {
-        if (!token) return;
-        await updateSuratMasuk(token, spreadsheetId, surat);
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'UBAH',
-          category: 'SURAT_MASUK',
-          detail: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        });
+        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
@@ -1178,38 +1152,21 @@ export default function App() {
     try {
       if (isSupabaseConfigured()) {
         await deleteSuratMasukFromSupabase(surat.noAgenda);
-        if (token && sheetMetadata && surat.rowNumber) {
-          const smSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_MASUK');
-          if (smSheet) {
-            try {
-              await deleteRow(token, spreadsheetId, smSheet.id, surat.rowNumber);
-              await addAuditLog(token, spreadsheetId, {
-                timestamp: new Date().toISOString(),
-                userEmail: user?.email || 'Sistem',
-                action: 'HAPUS',
-                category: 'SURAT_MASUK',
-                detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-              });
-            } catch (err) {
-              console.warn("Gagal menghapus cadangan di Google Sheets:", err);
-            }
+        if (token) {
+          try {
+            await addAuditLog(token, spreadsheetId, {
+              timestamp: new Date().toISOString(),
+              userEmail: user?.email || 'Sistem',
+              action: 'HAPUS',
+              category: 'SURAT_MASUK',
+              detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+            });
+          } catch (err) {
+            console.warn("Gagal mencatat audit log di Google Sheets:", err);
           }
         }
       } else {
-        if (!token || !sheetMetadata) return;
-        if (!surat.rowNumber) return;
-
-        const smSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_MASUK');
-        if (!smSheet) return;
-
-        await deleteRow(token, spreadsheetId, smSheet.id, surat.rowNumber);
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'HAPUS',
-          category: 'SURAT_MASUK',
-          detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        });
+        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
@@ -1256,7 +1213,6 @@ export default function App() {
         await upsertSuratKeluarToSupabase(surat);
         if (token) {
           try {
-            await addSuratKeluar(token, spreadsheetId, surat);
             await addAuditLog(token, spreadsheetId, {
               timestamp: new Date().toISOString(),
               userEmail: user?.email || 'Sistem',
@@ -1265,19 +1221,11 @@ export default function App() {
               detail: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
             });
           } catch (err) {
-            console.warn("Gagal menambahkan cadangan ke Google Sheets:", err);
+            console.warn("Gagal mencatat audit log ke Google Sheets:", err);
           }
         }
       } else {
-        if (!token) return;
-        await addSuratKeluar(token, spreadsheetId, surat);
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'TAMBAH',
-          category: 'SURAT_KELUAR',
-          detail: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        });
+        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
@@ -1322,7 +1270,6 @@ export default function App() {
         await upsertSuratKeluarToSupabase(surat);
         if (token) {
           try {
-            await updateSuratKeluar(token, spreadsheetId, surat);
             await addAuditLog(token, spreadsheetId, {
               timestamp: new Date().toISOString(),
               userEmail: user?.email || 'Sistem',
@@ -1331,19 +1278,11 @@ export default function App() {
               detail: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
             });
           } catch (err) {
-            console.warn("Gagal memperbarui cadangan di Google Sheets:", err);
+            console.warn("Gagal memperbarui audit log di Google Sheets:", err);
           }
         }
       } else {
-        if (!token) return;
-        await updateSuratKeluar(token, spreadsheetId, surat);
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'UBAH',
-          category: 'SURAT_KELUAR',
-          detail: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        });
+        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
@@ -1386,38 +1325,21 @@ export default function App() {
     try {
       if (isSupabaseConfigured()) {
         await deleteSuratKeluarFromSupabase(surat.noAgenda);
-        if (token && sheetMetadata && surat.rowNumber) {
-          const skSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_KELUAR');
-          if (skSheet) {
-            try {
-              await deleteRow(token, spreadsheetId, skSheet.id, surat.rowNumber);
-              await addAuditLog(token, spreadsheetId, {
-                timestamp: new Date().toISOString(),
-                userEmail: user?.email || 'Sistem',
-                action: 'HAPUS',
-                category: 'SURAT_KELUAR',
-                detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-              });
-            } catch (err) {
-              console.warn("Gagal menghapus cadangan di Google Sheets:", err);
-            }
+        if (token) {
+          try {
+            await addAuditLog(token, spreadsheetId, {
+              timestamp: new Date().toISOString(),
+              userEmail: user?.email || 'Sistem',
+              action: 'HAPUS',
+              category: 'SURAT_KELUAR',
+              detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+            });
+          } catch (err) {
+            console.warn("Gagal mencatat audit log di Google Sheets:", err);
           }
         }
       } else {
-        if (!token || !sheetMetadata) return;
-        if (!surat.rowNumber) return;
-
-        const skSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SURAT_KELUAR');
-        if (!skSheet) return;
-
-        await deleteRow(token, spreadsheetId, skSheet.id, surat.rowNumber);
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'HAPUS',
-          category: 'SURAT_KELUAR',
-          detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        });
+        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {

@@ -720,7 +720,7 @@ export default function GuruTable({
 
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                    NUPTK (Kolom J)
+                    NUPTK (Kolom C)
                   </label>
                   <input
                     type="text"
@@ -733,7 +733,7 @@ export default function GuruTable({
 
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                    Tugas Tambahan (Kolom L)
+                    Tugas Tambahan (Kolom U)
                   </label>
                   <input
                     type="text"
