@@ -13,7 +13,7 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && (request.auth.token.email_verified == true || request.auth.token.firebase.sign_in_provider == 'google.com');
+      return isSignedIn() && request.auth.token.email != null;
     }
 
     // Bootstrap bypass for pre-seeded superadmins
@@ -27,14 +27,14 @@ service cloud.firestore {
     }
 
     function getUserRole() {
-      return get(/databases/$(database)/documents/ll1login/$(request.auth.token.email.lower())).data.role;
+      return get(/databases/$(database)/documents/ll1login/$(request.auth.token.email)).data.role;
     }
 
     // Admin authorization lookup
     function isAdmin() {
       return isBootstrapAdmin() || (
         isVerified() && 
-        exists(/databases/$(database)/documents/ll1login/$(request.auth.token.email.lower())) && 
+        exists(/databases/$(database)/documents/ll1login/$(request.auth.token.email)) && 
         getUserRole() in ['Superadmin', 'Admin']
       );
     }
@@ -57,7 +57,7 @@ service cloud.firestore {
         && data.role is string && data.role in ['Superadmin', 'Admin', 'Kepala Sekolah', 'Guru']
         && data.createdAt is string && data.createdAt.size() <= 64
         && data.lastLogin is string && data.lastLogin.size() <= 64
-        && (!data.keys().hasAll(['allowedMenus']) || (data.allowedMenus is list && data.allowedMenus.size() <= 20));
+        && (!data.keys().hasAll(['allowedMenus']) || data.allowedMenus == null || (data.allowedMenus is list && data.allowedMenus.size() <= 20));
     }
 
     function isValidKehadiran(data) {
@@ -77,23 +77,25 @@ service cloud.firestore {
       
       allow create: if isSignedIn() 
         && isValidId(emailId) 
-        && isValidLogin(request.resource.data)
-        && request.resource.data.email.lower() == emailId.lower()
         && (
-          isBootstrapAdmin() 
-          || (isOwner(emailId) && request.resource.data.role == 'Guru')
-          || isAdmin()
+          isAdmin()
+          || (
+            isValidLogin(request.resource.data)
+            && request.resource.data.email.lower() == emailId.lower()
+            && isOwner(emailId)
+            && request.resource.data.role == 'Guru'
+          )
         );
 
       allow update: if isSignedIn()
         && isValidId(emailId)
-        && isValidLogin(request.resource.data)
-        && request.resource.data.email == resource.data.email
-        && request.resource.data.createdAt == resource.data.createdAt
         && (
           isAdmin()
           || (
-            isOwner(emailId) 
+            isValidLogin(request.resource.data)
+            && (!('email' in resource.data) || request.resource.data.email == resource.data.email)
+            && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+            && isOwner(emailId) 
             && request.resource.data.role == resource.data.role
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'lastLogin'])
           )

@@ -112,7 +112,7 @@ export async function saveLl1Login(user: AppUser): Promise<void> {
       role: user.role,
       createdAt: user.createdAt,
       lastLogin: new Date().toISOString(),
-      allowedMenus: user.allowedMenus || null
+      allowedMenus: user.allowedMenus || []
     }, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
