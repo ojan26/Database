@@ -140,20 +140,42 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
   const docId = email.trim().toLowerCase();
   const path = `ll1login/${docId}`;
   
+  const superadmins = [
+    'ahmadrohman66@guru.sd.belajar.id',
+    'ahmadfawzanrohman@gmail.com',
+    'fasen.syl@gmail.com',
+    'fazan.syl@gmail.com'
+  ];
+
+  const allowedAdmins = [
+    'm.hodri36@admin.sd.belajar.id',
+    'mohnaufan56@guru.sd.belajar.id'
+  ];
+
+  const allowedGurus = [
+    'mohammadilyas69@guru.sd.belajar.id',
+    'tayidatulbiroh97@guru.sd.belajar.id',
+    'muhandokokuncoro99@guru.sd.belajar.id',
+    'nurmadjid24@guru.sd.belajar.id',
+    'homsiatulfalah10@guru.sd.belajar.id',
+    'mohammadkurdi711@guru.sd.belajar.id'
+  ];
+
+  const emailLower = email.toLowerCase().trim();
+
   if (!auth.currentUser) {
     console.warn('Skipping syncUserOnLogin: User is not authenticated via Firebase Auth. Returning offline/bypass profile.');
-    const superadmins = [
-      'mohammadilyas69@guru.sd.belajar.id',
-      'ahmadrohman66@guru.sd.belajar.id',
-      'ahmadfawzanrohman@gmail.com',
-      'fasen.syl@gmail.com',
-      'fazan.syl@gmail.com'
-    ];
+    let role: AppUserRole = 'Guru';
+    if (superadmins.includes(emailLower)) {
+      role = 'Superadmin';
+    } else if (allowedAdmins.includes(emailLower)) {
+      role = 'Admin';
+    }
     return {
       id: docId,
       email,
       name: displayName,
-      role: superadmins.includes(email.toLowerCase()) ? 'Superadmin' : 'Guru',
+      role: role,
       createdAt: new Date().toISOString()
     };
   }
@@ -175,16 +197,14 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
         allowedMenus: data.allowedMenus || undefined
       };
     } else {
-      // Create new user mapping ONLY if they are predefined superadmins.
-      const superadmins = [
-        'mohammadilyas69@guru.sd.belajar.id',
-        'ahmadrohman66@guru.sd.belajar.id',
-        'ahmadfawzanrohman@gmail.com',
-        'fasen.syl@gmail.com',
-        'fazan.syl@gmail.com'
-      ];
-      if (superadmins.includes(email.toLowerCase())) {
-        const role: AppUserRole = 'Superadmin';
+      // Create new user mapping ONLY if they are predefined superadmins or allowed teachers/admins.
+      if (superadmins.includes(emailLower) || allowedAdmins.includes(emailLower) || allowedGurus.includes(emailLower)) {
+        let role: AppUserRole = 'Guru';
+        if (superadmins.includes(emailLower)) {
+          role = 'Superadmin';
+        } else if (allowedAdmins.includes(emailLower)) {
+          role = 'Admin';
+        }
         const newUser: AppUser = {
           id: docId,
           email: email,

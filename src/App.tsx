@@ -173,7 +173,21 @@ export default function App() {
           id: 'mohammad-ilyas-superadmin',
           name: 'Mohammad Ilyas, M.Pd.',
           email: 'mohammadilyas69@guru.sd.belajar.id',
-          role: 'Superadmin',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'admin-m-hodri36',
+          name: 'M. Hodri',
+          email: 'm.hodri36@admin.sd.belajar.id',
+          role: 'Admin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'admin-mohnaufan56',
+          name: 'Moh. Naufan',
+          email: 'mohnaufan56@guru.sd.belajar.id',
+          role: 'Admin',
           createdAt: new Date().toISOString()
         },
         {
@@ -224,22 +238,78 @@ export default function App() {
           email: 'budi.guru@sekolah.sch.id',
           role: 'Guru',
           createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-tayidatulbiroh97',
+          name: 'Tayidatul Biroh',
+          email: 'tayidatulbiroh97@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-muhandokokuncoro99',
+          name: 'Muhandoko Kuncoro',
+          email: 'muhandokokuncoro99@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-nurmadjid24',
+          name: 'Nur Madjid',
+          email: 'nurmadjid24@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-homsiatulfalah10',
+          name: 'Homsiatul Falah',
+          email: 'homsiatulfalah10@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-mohammadkurdi711',
+          name: 'Mohammad Kurdi',
+          email: 'mohammadkurdi711@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
         }
       ];
     } else {
-      // Ensure mohammadilyas69@guru.sd.belajar.id is in the list as Superadmin
+      // Ensure mohammadilyas69@guru.sd.belajar.id is in the list as Guru
       const hasIlyas = parsed.some(u => u?.email && u.email.toLowerCase() === 'mohammadilyas69@guru.sd.belajar.id');
       if (!hasIlyas) {
         parsed.unshift({
           id: 'mohammad-ilyas-superadmin',
           name: 'Mohammad Ilyas, M.Pd.',
           email: 'mohammadilyas69@guru.sd.belajar.id',
-          role: 'Superadmin',
+          role: 'Guru',
           createdAt: new Date().toISOString()
         });
       } else {
-        parsed = parsed.map(u => u?.email && u.email.toLowerCase() === 'mohammadilyas69@guru.sd.belajar.id' ? { ...u, role: 'Superadmin' as const } : u);
+        parsed = parsed.map(u => u?.email && u.email.toLowerCase() === 'mohammadilyas69@guru.sd.belajar.id' ? { ...u, role: 'Guru' as const } : u);
       }
+
+      // Ensure newly requested admins are in the list as Admin
+      const requestedAdmins = [
+        { email: 'm.hodri36@admin.sd.belajar.id', name: 'M. Hodri' },
+        { email: 'mohnaufan56@guru.sd.belajar.id', name: 'Moh. Naufan' }
+      ];
+
+      requestedAdmins.forEach(admin => {
+        const hasAdmin = parsed.some(u => u?.email && u.email.toLowerCase() === admin.email);
+        if (!hasAdmin) {
+          parsed.push({
+            id: 'admin-' + admin.email.replace(/[^a-zA-Z0-9]/g, ''),
+            name: admin.name,
+            email: admin.email,
+            role: 'Admin',
+            createdAt: new Date().toISOString()
+          });
+        } else {
+          parsed = parsed.map(u => u?.email && u.email.toLowerCase() === admin.email ? { ...u, role: 'Admin' as const } : u);
+        }
+      });
 
       // Ensure ahmadrohman66@guru.sd.belajar.id is in the list as Superadmin
       const hasAhmadRohman = parsed.some(u => u?.email && u.email.toLowerCase() === 'ahmadrohman66@guru.sd.belajar.id');
@@ -300,6 +370,32 @@ export default function App() {
         // Double check role is Superadmin
         parsed = parsed.map(u => u?.email && u.email.toLowerCase() === 'fazan.syl@gmail.com' ? { ...u, role: 'Superadmin' as const } : u);
       }
+
+      // Ensure newly requested gurus are in the list as Guru
+      const requestedGurus = [
+        { email: 'mohammadilyas69@guru.sd.belajar.id', name: 'Mohammad Ilyas, M.Pd.' },
+        { email: 'tayidatulbiroh97@guru.sd.belajar.id', name: 'Tayidatul Biroh' },
+        { email: 'muhandokokuncoro99@guru.sd.belajar.id', name: 'Muhandoko Kuncoro' },
+        { email: 'nurmadjid24@guru.sd.belajar.id', name: 'Nur Madjid' },
+        { email: 'homsiatulfalah10@guru.sd.belajar.id', name: 'Homsiatul Falah' },
+        { email: 'mohammadkurdi711@guru.sd.belajar.id', name: 'Mohammad Kurdi' }
+      ];
+
+      requestedGurus.forEach(guru => {
+        const hasGuru = parsed.some(u => u?.email && u.email.toLowerCase() === guru.email);
+        if (!hasGuru) {
+          parsed.push({
+            id: 'guru-' + guru.email.replace(/[^a-zA-Z0-9]/g, ''),
+            name: guru.name,
+            email: guru.email,
+            role: 'Guru',
+            createdAt: new Date().toISOString()
+          });
+        } else {
+          // Force their role to Guru as requested
+          parsed = parsed.map(u => u?.email && u.email.toLowerCase() === guru.email ? { ...u, role: 'Guru' as const } : u);
+        }
+      });
     }
 
     localStorage.setItem('edumaster_users', JSON.stringify(parsed));
@@ -1541,11 +1637,24 @@ export default function App() {
       }
 
       const superadmins = [
-        'mohammadilyas69@guru.sd.belajar.id',
         'ahmadrohman66@guru.sd.belajar.id',
         'ahmadfawzanrohman@gmail.com',
         'fasen.syl@gmail.com',
         'fazan.syl@gmail.com'
+      ];
+
+      const allowedAdmins = [
+        'm.hodri36@admin.sd.belajar.id',
+        'mohnaufan56@guru.sd.belajar.id'
+      ];
+
+      const allowedGurus = [
+        'mohammadilyas69@guru.sd.belajar.id',
+        'tayidatulbiroh97@guru.sd.belajar.id',
+        'muhandokokuncoro99@guru.sd.belajar.id',
+        'nurmadjid24@guru.sd.belajar.id',
+        'homsiatulfalah10@guru.sd.belajar.id',
+        'mohammadkurdi711@guru.sd.belajar.id'
       ];
 
       setIsAuthChecking(true);
@@ -1565,6 +1674,22 @@ export default function App() {
               email: emailLower,
               name: 'Superadmin User',
               role: 'Superadmin',
+              createdAt: new Date().toISOString()
+            };
+          } else if (allowedAdmins.includes(emailLower)) {
+            matchedUser = {
+              id: emailLower,
+              email: emailLower,
+              name: 'Admin User',
+              role: 'Admin',
+              createdAt: new Date().toISOString()
+            };
+          } else if (allowedGurus.includes(emailLower)) {
+            matchedUser = {
+              id: emailLower,
+              email: emailLower,
+              name: 'Guru User',
+              role: 'Guru',
               createdAt: new Date().toISOString()
             };
           }
