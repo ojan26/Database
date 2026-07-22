@@ -2011,7 +2011,6 @@ export default function App() {
   if (isAuthChecking) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-slate-600">
-        <div className="w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mb-3"></div>
         <p className="text-sm font-semibold">Menginisialisasi sistem Database Sekolah...</p>
       </div>
     );
@@ -2029,7 +2028,7 @@ export default function App() {
             className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-500 hover:text-indigo-400 hover:bg-slate-800/60 transition-all cursor-pointer"
             title="Pengaturan Koneksi"
           >
-            <Settings size={14} className={showLoginSettings ? 'text-indigo-400 animate-spin-slow' : ''} />
+            <Settings size={14} className={showLoginSettings ? 'text-indigo-400' : ''} />
           </button>
 
           <div className="space-y-2">
@@ -2098,12 +2097,7 @@ export default function App() {
                     disabled={isTestingConn}
                     className="w-full py-1.5 px-3 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-800 text-slate-300 rounded-xl text-[10px] font-extrabold tracking-wider uppercase transition-all cursor-pointer border border-slate-700/50 flex items-center justify-center gap-2"
                   >
-                    {isTestingConn ? (
-                      <>
-                        <div className="w-3.5 h-3.5 border-2 border-slate-300 border-t-transparent rounded-full animate-spin"></div>
-                        Menguji Koneksi...
-                      </>
-                    ) : '🔍 Uji Hubungan Script'}
+                    {isTestingConn ? 'Menguji Koneksi...' : '🔍 Uji Hubungan Script'}
                   </button>
 
                   {testConnResult && (
@@ -2148,7 +2142,6 @@ export default function App() {
                   </label>
                   {isFetchingAllowedUsers ? (
                     <div className="text-xs text-indigo-400 py-1.5 flex items-center gap-1.5">
-                      <div className="w-3 h-3 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin"></div>
                       Memuat daftar pengguna...
                     </div>
                   ) : allowedUsers.length > 0 ? (
@@ -2308,7 +2301,7 @@ export default function App() {
             onClick={loadAllData}
             disabled={isDataLoading}
             className={`p-2 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200 transition-colors ${
-              isDataLoading ? 'animate-spin' : ''
+              isDataLoading ? 'opacity-50 cursor-not-allowed' : ''
             }`}
           >
             <RefreshCw className="w-4 h-4" />
@@ -2733,7 +2726,7 @@ export default function App() {
               onClick={loadAllData}
               disabled={isDataLoading}
               className={`p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition-all ${
-                isDataLoading ? 'animate-spin cursor-not-allowed' : 'cursor-pointer active:scale-95'
+                isDataLoading ? 'cursor-not-allowed opacity-50' : 'cursor-pointer active:scale-95'
               }`}
               title="Sinkronisasi Ulang Google Sheets"
             >
@@ -2976,6 +2969,8 @@ export default function App() {
                     onDelete={handleDeleteSiswa}
                     isLoading={isDataLoading}
                     currentUserRole={currentUserRole}
+                    accessToken={token}
+                    spreadsheetId={spreadsheetId}
                   />
                 </motion.div>
               )}
@@ -3378,90 +3373,7 @@ export default function App() {
             </div>
           )}
 
-          {isDataLoading && (
-            <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4">
-              {/* Dark frosted glass backdrop */}
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 bg-slate-950/30 backdrop-blur-md"
-              />
 
-              {/* Centered card with syncing illustration */}
-              <motion.div
-                initial={{ scale: 0.9, opacity: 0, y: 20 }}
-                animate={{ scale: 1, opacity: 1, y: 0 }}
-                exit={{ scale: 0.9, opacity: 0, y: 20 }}
-                transition={{ type: 'spring', damping: 25, stiffness: 220 }}
-                className="bg-white border border-slate-100 rounded-3xl p-8 max-w-sm w-full shadow-2xl relative z-10 text-center space-y-6"
-              >
-                {/* Orbital Spinner Animation */}
-                <div className="relative flex items-center justify-center h-28 w-28 mx-auto">
-                  {/* Outer pulsating wave */}
-                  <div className="absolute inset-0 rounded-full bg-indigo-500/10 animate-ping" />
-                  
-                  {/* Rotating orbital path */}
-                  <svg className="absolute w-full h-full" style={{ animation: 'spin 3s linear infinite' }} viewBox="0 0 100 100">
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="40"
-                      stroke="#f1f5f9"
-                      strokeWidth="2"
-                      fill="transparent"
-                    />
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="40"
-                      stroke="#4f46e5"
-                      strokeWidth="4"
-                      fill="transparent"
-                      strokeDasharray="251.2"
-                      strokeDashoffset="180"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  
-                  {/* Floating Central Icon */}
-                  <div className="relative p-5 bg-indigo-600 text-white rounded-full shadow-lg shadow-indigo-200">
-                    <RefreshCw className="w-8 h-8 animate-spin" style={{ animationDuration: '3s' }} />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <h3 className="text-base font-extrabold text-slate-800 tracking-tight">Sinkronisasi Data</h3>
-                  <div className="flex items-center justify-center gap-1.5 text-[10px] font-extrabold text-indigo-600 uppercase tracking-wider bg-indigo-50/70 py-1.5 px-3 rounded-full border border-indigo-150/50 w-fit mx-auto">
-                    <span className="w-1.5 h-1.5 bg-indigo-500 rounded-full animate-ping" />
-                    <span>TUNGGU</span>
-                  </div>
-                </div>
-
-                <div className="text-xs text-slate-500 leading-relaxed font-medium px-2 min-h-[3rem] flex items-center justify-center">
-                  {syncMessage || 'Menghubungkan ke database Google Sheets...'}
-                </div>
-
-                {/* Animated Loading Bar */}
-                <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden relative">
-                  <div 
-                    className="h-full bg-indigo-600 rounded-full absolute left-0 top-0" 
-                    style={{ 
-                      width: '40%',
-                      animation: 'loading-bar 1.8s infinite ease-in-out'
-                    }} 
-                  />
-                  <style>{`
-                    @keyframes loading-bar {
-                      0% { left: -40%; width: 40%; }
-                      50% { left: 40%; width: 60%; }
-                      100% { left: 100%; width: 40%; }
-                    }
-                  `}</style>
-                </div>
-              </motion.div>
-            </div>
-          )}
         </AnimatePresence>
       </div>
     </div>

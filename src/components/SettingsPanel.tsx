@@ -660,7 +660,7 @@ function doPost(e) {
                 >
                   {isSavingPermissions ? (
                     <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <RefreshCw className="w-4 h-4" />
                       Menyimpan...
                     </>
                   ) : (
@@ -712,12 +712,9 @@ function doPost(e) {
               {onRefreshUsers && (
                 <button
                   onClick={async () => {
-                    const btn = document.getElementById('sync-firestore-btn');
-                    if (btn) btn.classList.add('animate-spin');
                     try {
                       await onRefreshUsers();
                     } finally {
-                      if (btn) btn.classList.remove('animate-spin');
                     }
                   }}
                   className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold border border-slate-200 transition-all cursor-pointer active:scale-95 shrink-0"
@@ -1065,9 +1062,6 @@ function doPost(e) {
                       disabled={isTestingInPanel}
                       className="px-4 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
                     >
-                      {isTestingInPanel ? (
-                        <div className="w-3.5 h-3.5 border-2 border-slate-500 border-t-transparent rounded-full animate-spin"></div>
-                      ) : null}
                       {isTestingInPanel ? 'Menguji...' : 'Uji Koneksi'}
                     </button>
                   </div>

@@ -18,7 +18,7 @@ service cloud.firestore {
 
     // Bootstrap bypass for pre-seeded superadmins
     function isBootstrapAdmin() {
-      return isVerified() && request.auth.token.email.lower() in [
+      return isVerified() && request.auth.token.email in [
         'ahmadrohman66@guru.sd.belajar.id',
         'ahmadfawzanrohman@gmail.com',
         'fasen.syl@gmail.com',
@@ -40,7 +40,7 @@ service cloud.firestore {
     }
 
     function isOwner(docId) {
-      return isVerified() && request.auth.token.email.lower() == docId.lower();
+      return isVerified() && request.auth.token.email == docId;
     }
 
     function isValidId(id) {
@@ -81,7 +81,7 @@ service cloud.firestore {
           isAdmin()
           || (
             isValidLogin(request.resource.data)
-            && request.resource.data.email.lower() == emailId.lower()
+            && request.resource.data.email == emailId
             && isOwner(emailId)
             && request.resource.data.role == 'Guru'
           )

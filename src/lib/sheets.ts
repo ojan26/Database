@@ -330,22 +330,152 @@ export async function fetchSiswa(
   let rows: string[][] | undefined;
   let rawHeaders: string[] = [];
 
-  if (connectionMethod === 'apps_script') {
-    const data = await callAppsScript('fetchRange', { range: 'SISWA!A1:BN1000' });
-    rows = data.values;
-  } else {
-    const range = 'SISWA!A1:BN1000';
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
-    const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-
-    if (!response.ok) {
-      throw new Error(`Gagal mengambil data Siswa: ${response.statusText}`);
+  // 1. Fetch full headers first (A1:BN1)
+  try {
+    if (connectionMethod === 'apps_script') {
+      const headerData = await callAppsScript('fetchRange', { range: 'SISWA!A1:BN1' });
+      if (headerData && headerData.values && headerData.values[0]) {
+        rawHeaders = headerData.values[0];
+      }
+    } else {
+      const headerUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/SISWA!A1:BN1`;
+      const headerResponse = await fetch(headerUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (headerResponse.ok) {
+        const headerData = await headerResponse.json();
+        if (headerData && headerData.values && headerData.values[0]) {
+          rawHeaders = headerData.values[0];
+        }
+      }
     }
+  } catch (err) {
+    console.warn('Gagal memuat header penuh SISWA!A1:BN1:', err);
+  }
 
-    const data = await response.json();
-    rows = data.values as string[][] | undefined;
+  // Helper function to convert numeric column index to Google Sheets A-Z column letter
+  const getColLetter = (index: number): string => {
+    let temp = index;
+    let letter = '';
+    while (temp >= 0) {
+      letter = String.fromCharCode((temp % 26) + 65) + letter;
+      temp = Math.floor(temp / 26) - 1;
+    }
+    return letter;
+  };
+
+  const headersNormal = rawHeaders.map(normalizeHeader);
+  const targetIdxWali = headersNormal.indexOf('orangtua') !== -1 ? headersNormal.indexOf('orangtua') : (headersNormal.indexOf('wali') !== -1 ? headersNormal.indexOf('wali') : 24);
+  const targetIdxKelas = headersNormal.indexOf('kelas') !== -1 ? headersNormal.indexOf('kelas') : 42;
+
+  const waliLetter = targetIdxWali > 8 ? getColLetter(targetIdxWali) : null;
+  const kelasLetter = targetIdxKelas > 8 ? getColLetter(targetIdxKelas) : null;
+
+  const rangesToFetch = ['SISWA!A1:I1000'];
+  if (waliLetter) rangesToFetch.push(`SISWA!${waliLetter}1:${waliLetter}1000`);
+  if (kelasLetter) rangesToFetch.push(`SISWA!${kelasLetter}1:${kelasLetter}1000`);
+
+  let rowsA_I: string[][] = [];
+  let rowsY: string[][] = [];
+  let rowsAQ: string[][] = [];
+
+  // 2. Fetch only the necessary columns (A-I, Wali if index > 8, Kelas if index > 8)
+  if (connectionMethod === 'apps_script') {
+    try {
+      const fetchPromises = rangesToFetch.map(r => callAppsScript('fetchRange', { range: r }));
+      const results = await Promise.all(fetchPromises);
+      rowsA_I = results[0]?.values || [];
+      if (waliLetter) {
+        const idx = rangesToFetch.indexOf(`SISWA!${waliLetter}1:${waliLetter}1000`);
+        rowsY = results[idx]?.values || [];
+      }
+      if (kelasLetter) {
+        const idx = rangesToFetch.indexOf(`SISWA!${kelasLetter}1:${kelasLetter}1000`);
+        rowsAQ = results[idx]?.values || [];
+      }
+    } catch (err) {
+      console.warn('Gagal memuat range kolom teroptimasi via Apps Script, mencba fallback A1:AQ1000...', err);
+      const data = await callAppsScript('fetchRange', { range: 'SISWA!A1:AQ1000' });
+      rowsA_I = data.values || [];
+    }
+  } else {
+    try {
+      const queryParams = rangesToFetch.map(r => `ranges=${encodeURIComponent(r)}`).join('&');
+      const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${queryParams}`;
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const valueRanges = data.valueRanges || [];
+        rowsA_I = valueRanges[0]?.values || [];
+        if (waliLetter) {
+          const idx = rangesToFetch.indexOf(`SISWA!${waliLetter}1:${waliLetter}1000`);
+          rowsY = valueRanges[idx]?.values || [];
+        }
+        if (kelasLetter) {
+          const idx = rangesToFetch.indexOf(`SISWA!${kelasLetter}1:${kelasLetter}1000`);
+          rowsAQ = valueRanges[idx]?.values || [];
+        }
+      } else {
+        throw new Error(`BatchGet failed: ${response.statusText}`);
+      }
+    } catch (err) {
+      console.warn('Gagal memuat range kolom teroptimasi via batchGet, mencoba fallback range A1:AQ1000...', err);
+      const range = 'SISWA!A1:AQ1000';
+      const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Gagal mengambil data Siswa fallback: ${response.statusText}`);
+      }
+
+      const data = await response.json();
+      rowsA_I = data.values as string[][] || [];
+    }
+  }
+
+  // Combine fetched columns into a single virtual row array
+  const maxLength = Math.max(
+    rowsA_I.length,
+    waliLetter ? rowsY.length : 0,
+    kelasLetter ? rowsAQ.length : 0
+  );
+
+  if (maxLength > 0) {
+    const totalCols = Math.max(9, targetIdxWali + 1, targetIdxKelas + 1);
+    const combinedRows: string[][] = [];
+    
+    for (let i = 0; i < maxLength; i++) {
+      const rowA_I = rowsA_I[i] || [];
+      const rowY = rowsY[i] || [];
+      const rowAQ = rowsAQ[i] || [];
+
+      const combined: string[] = new Array(totalCols).fill('');
+      
+      // Copy columns A-I (indices 0 to 8)
+      for (let j = 0; j < 9; j++) {
+        if (j < rowA_I.length) {
+          combined[j] = rowA_I[j];
+        }
+      }
+
+      // Merge Wali (Y, index 24)
+      if (waliLetter && rowY.length > 0) {
+        combined[targetIdxWali] = rowY[0];
+      }
+
+      // Merge Kelas (AQ, index 42)
+      if (kelasLetter && rowAQ.length > 0) {
+        combined[targetIdxKelas] = rowAQ[0];
+      }
+
+      combinedRows.push(combined);
+    }
+    rows = combinedRows;
   }
 
   if (!rows || rows.length === 0) {
@@ -355,8 +485,12 @@ export async function fetchSiswa(
     return [];
   }
 
+  // Fallback if rawHeaders is empty for some reason
+  if (!rawHeaders || rawHeaders.length === 0) {
+    rawHeaders = rows[0];
+  }
+
   const headers = rows[0].map(normalizeHeader);
-  rawHeaders = rows[0];
   const students: Siswa[] = [];
 
   // Define indexes based on headers with explicit column overrides
@@ -402,6 +536,37 @@ export async function fetchSiswa(
   }
 
   return students;
+}
+
+/**
+ * Fetch full row (A to BN) for a specific Siswa based on rowNumber.
+ */
+export async function fetchSiswaDetail(
+  accessToken: string,
+  spreadsheetId: string,
+  rowNumber: number
+): Promise<string[]> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const range = `SISWA!A${rowNumber}:BN${rowNumber}`;
+  
+  if (connectionMethod === 'apps_script') {
+    const data = await callAppsScript('fetchRange', { range });
+    if (data && data.values && data.values[0]) {
+      return data.values[0];
+    }
+  } else {
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (response.ok) {
+      const data = await response.json();
+      if (data && data.values && data.values[0]) {
+        return data.values[0];
+      }
+    }
+  }
+  return [];
 }
 
 /**

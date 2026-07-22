@@ -62,6 +62,8 @@ export default function SuratKeluarTable({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('Semua');
 
+  const isGuest = currentUserEmail === 'pembaca.qr@lombanglaok1.sch.id';
+
   // Modal / Form state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSurat, setEditingSurat] = useState<SuratKeluar | null>(null);
@@ -516,13 +518,15 @@ Link Arsip: ${s.arsipLink}`;
             <span className="hidden sm:inline">Cetak PDF</span>
           </button>
 
-          <button
-            onClick={handleOpenAdd}
-            className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer active:scale-95"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Tambah Surat Keluar</span>
-          </button>
+          {!isGuest && (
+            <button
+              onClick={handleOpenAdd}
+              className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer active:scale-95"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Tambah Surat Keluar</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -565,7 +569,6 @@ Link Arsip: ${s.arsipLink}`;
       <div className="border border-slate-100 rounded-2xl overflow-hidden shadow-xs">
         {isLoading ? (
           <div className="py-20 flex flex-col items-center justify-center text-slate-400">
-            <div className="w-7 h-7 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mb-3"></div>
             <p className="text-xs font-semibold">Mengambil Data Lembar Google Sheets...</p>
           </div>
         ) : filteredSurat.length === 0 ? (
@@ -577,7 +580,7 @@ Link Arsip: ${s.arsipLink}`;
                 ? 'Tidak ada data yang cocok dengan kriteria filter pencarian Anda saat ini.'
                 : 'Belum ada agenda surat keluar yang terdaftar dalam sistem.'}
             </p>
-            {(!searchTerm && selectedStatus === 'Semua') && (
+            {(!searchTerm && selectedStatus === 'Semua' && !isGuest) && (
               <button
                 onClick={handleOpenAdd}
                 className="mt-5 flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-5 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/15 cursor-pointer active:scale-95"
@@ -693,7 +696,7 @@ Link Arsip: ${s.arsipLink}`;
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
-                          {(!currentUserRole || currentUserRole !== 'Guru' || (s.createdBy && s.createdBy.toLowerCase() === currentUserEmail?.toLowerCase())) && (
+                           {!isGuest && (!currentUserRole || currentUserRole !== 'Guru' || (s.createdBy && s.createdBy.toLowerCase() === currentUserEmail?.toLowerCase())) && (
                             <>
                               <button
                                 onClick={() => handleOpenEdit(s)}
@@ -931,7 +934,6 @@ Link Arsip: ${s.arsipLink}`;
                 disabled={actionLoading}
                 className="py-2.5 px-5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-all shadow-md shadow-indigo-500/10 cursor-pointer flex items-center gap-1.5"
               >
-                {actionLoading && <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>}
                 <span>{editingSurat ? 'Simpan Perubahan' : 'Daftarkan Agenda'}</span>
               </button>
             </div>

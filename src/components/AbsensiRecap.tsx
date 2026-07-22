@@ -702,7 +702,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold border border-slate-200 transition-all cursor-pointer disabled:opacity-50"
             title="Muat Ulang Data"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className="w-3.5 h-3.5" />
             Segarkan
           </button>
           
@@ -979,7 +979,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
       <div className="bg-white rounded-xl border border-slate-150 shadow-sm overflow-hidden">
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-16 gap-3">
-            <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin" />
+            <RefreshCw className="w-8 h-8 text-indigo-500" />
             <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Menyelaraskan dengan Firestore...</p>
           </div>
         ) : error ? (

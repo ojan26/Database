@@ -904,7 +904,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
               className="px-3 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:bg-teal-400 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95"
               title="Sinkronisasi Data"
             >
-              <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+              <RefreshCw className="w-4 h-4" />
               <span className="hidden sm:inline">Sinkron</span>
             </button>
           )}

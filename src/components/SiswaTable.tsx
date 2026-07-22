@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Siswa } from '../types';
+import { fetchSiswaDetail } from '../lib/sheets';
 import {
   Search,
   Plus,
@@ -39,6 +40,8 @@ interface SiswaTableProps {
   onDelete: (s: Siswa) => Promise<void>;
   isLoading: boolean;
   currentUserRole?: string;
+  accessToken?: string | null;
+  spreadsheetId?: string;
 }
 
 export default function SiswaTable({
@@ -48,11 +51,18 @@ export default function SiswaTable({
   onDelete,
   isLoading,
   currentUserRole,
+  accessToken,
+  spreadsheetId,
 }: SiswaTableProps) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedKelas, setSelectedKelas] = useState('Semua');
   const [selectedGender, setSelectedGender] = useState('Semua');
+
+  // Smart Sync & Dynamic Loader states
+  const [loadedRawRows, setLoadedRawRows] = useState<Record<number, string[]>>({});
+  const [isFetchingDetails, setIsFetchingDetails] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
 
   // Modal / Form state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -191,13 +201,43 @@ export default function SiswaTable({
     setIsModalOpen(true);
   };
 
-  // Open Details Modal for Columns B-AQ
+  // Open Details Modal for Columns B-AQ (and beyond, BN)
   const handleOpenDetails = (s: Siswa) => {
     setSelectedDetailStudent(s);
     setDetailsSearchTerm('');
     setFilterStatus('all');
     setDetailsViewMode('list');
     setIsDetailsOpen(true);
+
+    // If we already have the fully-loaded details (length >= 66), no need to fetch again
+    const alreadyLoaded = loadedRawRows[s.rowNumber || 0] || s.rawRow;
+    if (alreadyLoaded && alreadyLoaded.length >= 66) {
+      setIsFetchingDetails(false);
+      setDetailsError(null);
+      return;
+    }
+
+    // Otherwise, fetch from Google Sheets dynamically
+    if (accessToken && spreadsheetId && s.rowNumber) {
+      setIsFetchingDetails(true);
+      setDetailsError(null);
+      fetchSiswaDetail(accessToken, spreadsheetId, s.rowNumber)
+        .then((fetchedRow) => {
+          if (fetchedRow && fetchedRow.length > 0) {
+            setLoadedRawRows((prev) => ({ ...prev, [s.rowNumber || 0]: fetchedRow }));
+          }
+          setIsFetchingDetails(false);
+        })
+        .catch((err) => {
+          console.error('Gagal memuat detail siswa:', err);
+          setDetailsError(err.message || 'Gagal memuat detail data dari Google Sheets');
+          setIsFetchingDetails(false);
+        });
+    } else {
+      // Offline fallback / mock demo mode
+      setIsFetchingDetails(false);
+      setDetailsError(null);
+    }
   };
 
   // Process details fields B-AQ (indices 1 to 42)
@@ -205,7 +245,7 @@ export default function SiswaTable({
     if (!selectedDetailStudent) return [];
     const fields = [];
     const headers = selectedDetailStudent.headers || [];
-    const rawRow = selectedDetailStudent.rawRow || [];
+    const rawRow = loadedRawRows[selectedDetailStudent.rowNumber || 0] || selectedDetailStudent.rawRow || [];
     
     for (let c = 1; c <= 42; c++) {
       const colLetter = getColumnLetter(c);
@@ -221,7 +261,7 @@ export default function SiswaTable({
       });
     }
     return fields;
-  }, [selectedDetailStudent]);
+  }, [selectedDetailStudent, loadedRawRows]);
 
   // Statistics for completeness
   const detailsStats = useMemo(() => {
@@ -257,7 +297,7 @@ export default function SiswaTable({
       return { value: fallbackVal, colLetter: '', colHeader: '' };
     }
     const headers = selectedDetailStudent.headers;
-    const rawRow = selectedDetailStudent.rawRow;
+    const rawRow = loadedRawRows[selectedDetailStudent.rowNumber || 0] || selectedDetailStudent.rawRow || [];
 
     let idx = -1;
     // First try exact match
@@ -682,7 +722,6 @@ export default function SiswaTable({
               <tr>
                 <td colSpan={7} className="py-12 text-center text-gray-400">
                   <div className="flex flex-col items-center justify-center gap-2">
-                    <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
                     Memproses data dari Google Sheets...
                   </div>
                 </td>
@@ -1007,9 +1046,17 @@ export default function SiswaTable({
                   {selectedDetailStudent.nama.charAt(0).toUpperCase()}
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-slate-800 text-base sm:text-lg tracking-tight">
-                    {selectedDetailStudent.nama}
-                  </h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-extrabold text-slate-800 text-base sm:text-lg tracking-tight">
+                      {selectedDetailStudent.nama}
+                    </h3>
+                    {isFetchingDetails && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-600 animate-pulse">
+                        <span className="w-1 h-1 rounded-full bg-blue-500 animate-ping"></span>
+                        Sinkronisasi...
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5 text-xs text-slate-500 font-mono">
                     <span>NISN: <strong className="text-slate-700">{selectedDetailStudent.nisn}</strong></span>
                     <span className="text-slate-300">•</span>
@@ -1055,8 +1102,38 @@ export default function SiswaTable({
               </div>
             </div>
 
+            {/* Render any error banner if syncing fails, but don't block the screen */}
+            {detailsError && (
+              <div className="mx-5 my-3 p-3 bg-rose-50 text-rose-700 rounded-xl text-xs font-bold flex items-center justify-between border border-rose-100">
+                <span>⚠️ {detailsError}</span>
+                <button 
+                  onClick={() => {
+                    if (selectedDetailStudent && accessToken && spreadsheetId) {
+                      setIsFetchingDetails(true);
+                      setDetailsError(null);
+                      fetchSiswaDetail(accessToken, spreadsheetId, selectedDetailStudent.rowNumber || 0)
+                        .then(fetchedRow => {
+                          if (fetchedRow && fetchedRow.length > 0) {
+                            setLoadedRawRows(prev => ({ ...prev, [selectedDetailStudent.rowNumber || 0]: fetchedRow }));
+                          }
+                          setIsFetchingDetails(false);
+                        })
+                        .catch(err => {
+                          setDetailsError(err.message || 'Gagal memuat detail data dari Google Sheets');
+                          setIsFetchingDetails(false);
+                        });
+                    }
+                  }}
+                  className="underline hover:text-rose-900 ml-2 shrink-0"
+                >
+                  Coba lagi
+                </button>
+              </div>
+            )}
+
+
             {/* Completeness Meter Dashboard Panel */}
-            <div className="bg-slate-900 text-white p-5 border-b border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-5 items-center relative overflow-hidden">
+                <div className="bg-slate-900 text-white p-5 border-b border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-5 items-center relative overflow-hidden">
               <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
               
               <div className="space-y-1">
