@@ -140,7 +140,71 @@ export default function App() {
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi'>('dashboard');
+  const [initialAgenda, setInitialAgenda] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Deep link check from QR scan or shared links
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      const agendaParam = params.get('agenda');
+      
+      if (tabParam === 'surat_keluar' || tabParam === 'surat_masuk') {
+        setActiveTab(tabParam);
+        if (agendaParam) {
+          setInitialAgenda(agendaParam);
+        }
+      } else if (agendaParam) {
+        setInitialAgenda(agendaParam);
+        // Deduce tab based on prefix or content of agenda Param
+        if (agendaParam.includes('M-') || agendaParam.toLowerCase().includes('masuk')) {
+          setActiveTab('surat_masuk');
+        } else {
+          setActiveTab('surat_keluar');
+        }
+      }
+
+      // Auto-bypass login for QR scan if no active session
+      if (agendaParam) {
+        const cachedBypassUser = localStorage.getItem('edumaster_bypass_user');
+        if (!cachedBypassUser && !user) {
+          console.log("Auto-bypass login triggered for QR scan of agenda:", agendaParam);
+          const guestEmail = 'pembaca.qr@lombanglaok1.sch.id';
+          const guestName = 'Pembaca QR Publik (Tamu)';
+          const emailLower = guestEmail.toLowerCase();
+          
+          const mockUser = {
+            uid: 'bypass-uid-' + emailLower.replace(/[^a-zA-Z0-9]/g, ''),
+            email: emailLower,
+            displayName: guestName,
+            emailVerified: true,
+            isAnonymous: false,
+            providerData: [],
+            providerId: 'google.com',
+            phoneNumber: null,
+            photoURL: null,
+            metadata: {},
+            tenantId: null,
+            delete: async () => {},
+            getIdToken: async () => 'bypass-id-token',
+            getIdTokenResult: async () => ({} as any),
+            reload: async () => {},
+            toJSON: () => ({})
+          };
+
+          localStorage.setItem('edumaster_bypass_user', JSON.stringify(mockUser));
+          localStorage.setItem('edumaster_bypass_token', 'bypass-access-token');
+          setUser(mockUser as any);
+          setToken('bypass-access-token');
+          setNeedsAuth(false);
+          setIsAuthChecking(false);
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to parse URL query params:', e);
+    }
+  }, [user]);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -619,9 +683,128 @@ export default function App() {
   const loadUsersFromFirestore = async () => {
     try {
       const dbUsers = await fetchLl1Logins();
-      if (dbUsers && dbUsers.length > 0) {
-        setUsers(dbUsers);
-        localStorage.setItem('edumaster_users', JSON.stringify(dbUsers));
+      
+      // Default/pre-seeded users list to ensure they always show up in settings
+      const defaultUsers: AppUser[] = [
+        {
+          id: 'mohammad-ilyas-superadmin',
+          name: 'Mohammad Ilyas, M.Pd.',
+          email: 'mohammadilyas69@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'admin-m-hodri36',
+          name: 'M. Hodri',
+          email: 'm.hodri36@admin.sd.belajar.id',
+          role: 'Admin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'admin-mohnaufan56',
+          name: 'Moh. Naufan',
+          email: 'mohnaufan56@guru.sd.belajar.id',
+          role: 'Admin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'ahmad-rohman-superadmin',
+          name: 'Ahmad Rohman',
+          email: 'ahmadrohman66@guru.sd.belajar.id',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'ahmad-superadmin',
+          name: 'Ahmad Fawzan Rohman',
+          email: 'ahmadfawzanrohman@gmail.com',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'fasen-superadmin',
+          name: 'Fasen SYL (Superadmin)',
+          email: 'fasen.syl@gmail.com',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'fazan-superadmin',
+          name: 'Fazan SYL (Superadmin)',
+          email: 'fazan.syl@gmail.com',
+          role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'default-ks',
+          name: 'Drs. H. Mulyadi (Kepala Sekolah)',
+          email: 'mulyadi@sekolah.sch.id',
+          role: 'Kepala Sekolah',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'default-admin',
+          name: 'Siti Aminah, S.Pd. (Admin TU)',
+          email: 'siti.tu@sekolah.sch.id',
+          role: 'Admin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'default-guru',
+          name: 'Budi Hartono, S.Kom.',
+          email: 'budi.guru@sekolah.sch.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-tayidatulbiroh97',
+          name: 'Tayidatul Biroh',
+          email: 'tayidatulbiroh97@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-muhandokokuncoro99',
+          name: 'Muhandoko Kuncoro',
+          email: 'muhandokokuncoro99@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-nurmadjid24',
+          name: 'Nur Madjid',
+          email: 'nurmadjid24@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-homsiatulfalah10',
+          name: 'Homsiatul Falah',
+          email: 'homsiatulfalah10@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'guru-mohammadkurdi711',
+          name: 'Mohammad Kurdi',
+          email: 'mohammadkurdi711@guru.sd.belajar.id',
+          role: 'Guru',
+          createdAt: new Date().toISOString()
+        }
+      ];
+
+      // Merge: For each default user, if their email is not present in dbUsers (case-insensitive), add them
+      const mergedUsers = [...(dbUsers || [])];
+      defaultUsers.forEach(defUser => {
+        const alreadyExists = mergedUsers.some(u => u?.email && u.email.toLowerCase() === defUser.email.toLowerCase());
+        if (!alreadyExists) {
+          mergedUsers.push(defUser);
+        }
+      });
+
+      if (mergedUsers.length > 0) {
+        setUsers(mergedUsers);
+        localStorage.setItem('edumaster_users', JSON.stringify(mergedUsers));
 
         // Reconstruct menu permissions from each user's allowedMenus!
         const reconstructedPermissions: Record<string, string[]> = {
@@ -634,7 +817,7 @@ export default function App() {
         };
 
         let hasCustomPermission = false;
-        dbUsers.forEach(u => {
+        mergedUsers.forEach(u => {
           if (u.allowedMenus && u.email) {
             hasCustomPermission = true;
             u.allowedMenus.forEach(menuId => {
@@ -1802,6 +1985,12 @@ export default function App() {
     await logout();
     localStorage.removeItem('edumaster_bypass_user');
     localStorage.removeItem('edumaster_bypass_token');
+    // Clear URL parameters on logout to avoid auto-login loops if logged out from deep links
+    try {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } catch (e) {
+      console.warn('Gagal membersihkan parameter URL:', e);
+    }
     setUser(null);
     setToken(null);
     setNeedsAuth(true);
@@ -2593,12 +2782,29 @@ export default function App() {
         </header>
 
         {/* Global Sync Status or Database Warning Banners */}
-        {(syncMessage || errorMessage) && (
+        {(syncMessage || errorMessage || (user && user.email === 'pembaca.qr@lombanglaok1.sch.id')) && (
           <div className="px-6 pt-4 print:hidden shrink-0">
             {syncMessage && (
               <div className="p-3 bg-emerald-50 text-emerald-800 border border-emerald-100 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs">
                 <Check className="w-4 h-4 text-emerald-600 shrink-0" />
                 {syncMessage}
+              </div>
+            )}
+            {user && user.email === 'pembaca.qr@lombanglaok1.sch.id' && (
+              <div className="p-4 bg-indigo-50 border border-indigo-200 text-indigo-950 rounded-2xl text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md">
+                <div className="flex items-start gap-2.5">
+                  <span className="text-lg shrink-0">🔍</span>
+                  <div className="space-y-0.5">
+                    <span className="font-extrabold text-indigo-950 text-sm block">Mode Validasi QR Aktif (Bypass Login)</span>
+                    <span className="text-indigo-800 leading-relaxed block font-medium">Anda masuk secara otomatis sebagai <strong>Tamu / Validator</strong> untuk membaca dan memverifikasi rincian digital surat ini secara resmi.</span>
+                  </div>
+                </div>
+                <button
+                  onClick={confirmLogout}
+                  className="py-1.5 px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs transition-all active:scale-95 shrink-0"
+                >
+                  Keluar & Login Staff
+                </button>
               </div>
             )}
             {errorMessage && (
@@ -2813,6 +3019,8 @@ export default function App() {
                     accessToken={token}
                     currentUserEmail={user?.email || ''}
                     currentUserRole={currentUserRole}
+                    initialSelectedAgenda={initialAgenda}
+                    onResetInitialSelectedAgenda={() => setInitialAgenda(null)}
                   />
                 </motion.div>
               )}
@@ -2838,6 +3046,8 @@ export default function App() {
                     currentUserName={currentUserObj?.name || user?.displayName || user?.email || ''}
                     currentUserEmail={user?.email || ''}
                     currentUserRole={currentUserRole}
+                    initialSelectedAgenda={initialAgenda}
+                    onResetInitialSelectedAgenda={() => setInitialAgenda(null)}
                   />
                 </motion.div>
               )}
