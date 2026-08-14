@@ -1,5 +1,18 @@
 {
   "entities": {
+    "ll1login": {
+      "title": "LL1 Login",
+      "description": "User login, roles and allowed permissions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string" },
+        "name": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "lastLogin": { "type": "string" }
+      }
+    },
     "login": {
       "title": "Login",
       "description": "User login and role mapping information",

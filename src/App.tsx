@@ -1749,9 +1749,13 @@ export default function App() {
         setNeedsAuth(false);
       }
     } catch (err: any) {
+      const errMsg = err?.message || String(err);
+      if (err?.code === 'auth/cancelled-popup-request' || err?.code === 'auth/popup-closed-by-user' || errMsg.includes('cancelled-popup-request') || errMsg.includes('popup-closed-by-user')) {
+        console.warn('Login popup closed or cancelled by user.');
+        return;
+      }
       console.error(err);
       await logout();
-      const errMsg = err?.message || String(err);
       if (err.message === 'NOT_IN_ALLOWED_LIST') {
         setLoginError('not-allowed');
       } else if (errMsg.includes('auth/unauthorized-domain') || errMsg.includes('unauthorized-domain')) {

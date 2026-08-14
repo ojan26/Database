@@ -67,6 +67,10 @@ export const googleSignIn = async (withScopes: boolean = true): Promise<{ user: 
     cachedAccessToken = credential?.accessToken || 'apps_script_token';
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error: any) {
+    if (error?.code === 'auth/cancelled-popup-request' || error?.code === 'auth/popup-closed-by-user') {
+      console.warn('Google sign-in popup was cancelled or closed by the user:', error.code);
+      return null;
+    }
     console.error('Sign in error:', error);
     throw error;
   } finally {

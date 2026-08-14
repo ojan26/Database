@@ -1,6 +1,15 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    match /ll1login/{document=**} {
+      allow read, write: if true;
+    }
+    match /login/{document=**} {
+      allow read, write: if true;
+    }
+    match /kehadiran/{document=**} {
+      allow read, write: if true;
+    }
     match /{document=**} {
       allow read, write: if true;
     }
