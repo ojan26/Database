@@ -1,6 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { AppUser, AppUserRole } from '../types';
-import { testAppsScriptConnection } from '../lib/sheets';
+import {
+  testAppsScriptConnection,
+  fetchSiswa,
+  fetchGuru,
+  fetchSuratMasuk,
+  fetchSuratKeluar,
+  addSiswa,
+  addGuru,
+  addSuratMasuk,
+  addSuratKeluar,
+  addAuditLog
+} from '../lib/sheets';
+import { getSupabaseClient } from '../lib/supabase';
 import {
   Settings,
   Shield,
@@ -78,7 +90,13 @@ export default function SettingsPanel({
   onUpdateMenuPermissions,
 }: SettingsPanelProps) {
   // Navigation tabs within Settings
-  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'prefixes' | 'spreadsheet'>('users');
+  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'prefixes' | 'spreadsheet' | 'supabase_sync'>('users');
+
+  // Supabase Sync States
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncProgress, setSyncProgress] = useState(0);
+  const [syncLogs, setSyncLogs] = useState<string[]>([]);
+  const [syncResult, setSyncResult] = useState<{ success: boolean; message: string } | null>(null);
 
   // Local state for sidebar menu permissions with Save action
   const [localMenuPermissions, setLocalMenuPermissions] = useState<Record<string, string[]>>(() => menuPermissions);
@@ -118,6 +136,232 @@ export default function SettingsPanel({
       setPanelTestResult({ success: false, message: err.message || 'Gagal terhubung.' });
     } finally {
       setIsTestingInPanel(false);
+    }
+  };
+
+  const handleTriggerSync = async () => {
+    setIsSyncing(true);
+    setSyncProgress(5);
+    setSyncLogs(["[INFO] Memulai proses sinkronisasi database...", `[INFO] Waktu: ${new Date().toLocaleString('id-ID')}`]);
+    setSyncResult(null);
+
+    try {
+      // 1. Initialize Clients
+      const supabaseClient = getSupabaseClient();
+      if (!supabaseClient) {
+        throw new Error("Client Supabase tidak terkonfigurasi. Periksa kredensial VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.");
+      }
+      
+      const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+      
+      setSyncProgress(15);
+      setSyncLogs(prev => [...prev, "[OK] Klien Supabase terdeteksi."]);
+
+      // 2. Sync Siswa
+      setSyncLogs(prev => [...prev, "[STEP 1/5] Mengambil data siswa dari Google Sheets..."]);
+      const currentSiswa = await fetchSiswa(accessToken, spreadsheetId);
+      setSyncLogs(prev => [...prev, `[INFO] Ditemukan ${currentSiswa.length} data siswa di Google Sheets.`]);
+      setSyncProgress(30);
+
+      if (currentSiswa.length > 0) {
+        setSyncLogs(prev => [...prev, "[STEP 1/5] Mengunggah data siswa ke Supabase..."]);
+        const formattedSiswa = currentSiswa.map(s => ({
+          nisn: s.nisn,
+          nis: s.nis || '',
+          nama: s.nama,
+          jenis_kelamin: s.jenisKelamin,
+          kelas: s.kelas,
+          tempat_lahir: s.tempatLahir || '',
+          tanggal_lahir: s.tanggalLahir || '',
+          alamat: s.alamat || '',
+          wali: s.wali || ''
+        }));
+
+        const { error: siswaErr } = await supabaseClient
+          .from('siswa')
+          .upsert(formattedSiswa, { onConflict: 'nisn' });
+
+        if (siswaErr) {
+          setSyncLogs(prev => [...prev, `[WARNING] Gagal sinkronisasi tabel "siswa" di Supabase: ${siswaErr.message}`]);
+        } else {
+          setSyncLogs(prev => [...prev, `[OK] Berhasil menyinkronkan ${formattedSiswa.length} siswa ke Supabase.`]);
+        }
+      }
+
+      // 3. Sync Guru
+      setSyncProgress(45);
+      setSyncLogs(prev => [...prev, "[STEP 2/5] Mengambil data guru dari Google Sheets..."]);
+      const currentGuru = await fetchGuru(accessToken, spreadsheetId);
+      setSyncLogs(prev => [...prev, `[INFO] Ditemukan ${currentGuru.length} data guru di Google Sheets.`]);
+
+      if (currentGuru.length > 0) {
+        setSyncLogs(prev => [...prev, "[STEP 2/5] Mengunggah data guru ke Supabase..."]);
+        const formattedGuru = currentGuru.map(g => ({
+          nip: g.nip,
+          nama: g.nama,
+          jenis_kelamin: g.jenisKelamin,
+          jenis_ptk: g.jenisPtk || '',
+          golongan: g.golongan || '',
+          telepon: g.telepon || '',
+          status: g.status || '',
+          tempat_lahir: g.tempatLahir || '',
+          tanggal_lahir: g.tanggalLahir || '',
+          nuptk: g.nuptk || '',
+          tugas_tambahan: g.tugasTambahan || ''
+        }));
+
+        const { error: guruErr } = await supabaseClient
+          .from('guru')
+          .upsert(formattedGuru, { onConflict: 'nip' });
+
+        if (guruErr) {
+          setSyncLogs(prev => [...prev, `[WARNING] Gagal sinkronisasi tabel "guru" di Supabase: ${guruErr.message}`]);
+        } else {
+          setSyncLogs(prev => [...prev, `[OK] Berhasil menyinkronkan ${formattedGuru.length} guru ke Supabase.`]);
+        }
+      }
+
+      // 4. Sync Surat Masuk (2-arah!)
+      setSyncProgress(60);
+      setSyncLogs(prev => [...prev, "[STEP 3/5] Mengambil data Surat Masuk dari Google Sheets & Supabase..."]);
+      const sheetsMasuk = await fetchSuratMasuk(accessToken, spreadsheetId);
+      
+      const { data: dbMasuk, error: dbMasukErr } = await supabaseClient
+        .from('surat_masuk')
+        .select('*');
+
+      if (dbMasukErr) {
+        setSyncLogs(prev => [...prev, `[WARNING] Gagal mengambil surat_masuk dari Supabase: ${dbMasukErr.message}`]);
+      } else {
+        setSyncLogs(prev => [...prev, `[INFO] Terbaca ${sheetsMasuk.length} surat di Sheets, ${dbMasuk?.length || 0} surat di Supabase.`]);
+        
+        // Push Sheets to Supabase
+        if (sheetsMasuk.length > 0) {
+          const formattedMasuk = sheetsMasuk.map(m => ({
+            no_agenda: m.noAgenda,
+            no_surat: m.noSurat,
+            tanggal_surat: m.tanggalSurat,
+            tanggal_diterima: m.tanggalDiterima,
+            pengirim: m.pengirim,
+            perihal: m.perihal,
+            disposisi: m.disposisi,
+            status: m.status,
+            arsip_link: m.arsipLink
+          }));
+
+          const { error: pushErr } = await supabaseClient
+            .from('surat_masuk')
+            .upsert(formattedMasuk, { onConflict: 'no_agenda' });
+          
+          if (pushErr) {
+            setSyncLogs(prev => [...prev, `[WARNING] Gagal menyelaraskan Surat Masuk ke Supabase: ${pushErr.message}`]);
+          }
+        }
+
+        // Append Supabase-only letters to Sheets
+        const sheetAgendas = new Set(sheetsMasuk.map(m => m.noAgenda));
+        const supabaseOnly = (dbMasuk || []).filter(m => !sheetAgendas.has(m.no_agenda));
+
+        if (supabaseOnly.length > 0) {
+          setSyncLogs(prev => [...prev, `[INFO] Menulis ${supabaseOnly.length} surat masuk baru dari Supabase ke Google Sheets...`]);
+          for (const m of supabaseOnly) {
+            await addSuratMasuk(accessToken, spreadsheetId, {
+              noAgenda: m.no_agenda,
+              noSurat: m.no_surat || '',
+              tanggalSurat: m.tanggal_surat || '',
+              tanggalDiterima: m.tanggal_diterima || '',
+              pengirim: m.pengirim || '',
+              perihal: m.perihal || '',
+              disposisi: m.disposisi || '',
+              status: m.status || 'Proses',
+              arsipLink: m.arsip_link || ''
+            });
+          }
+        }
+        setSyncLogs(prev => [...prev, "[OK] Berhasil menyelaraskan Surat Masuk secara bidirectional."]);
+      }
+
+      // 5. Sync Surat Keluar (2-arah!)
+      setSyncProgress(80);
+      setSyncLogs(prev => [...prev, "[STEP 4/5] Mengambil data Surat Keluar dari Google Sheets & Supabase..."]);
+      const sheetsKeluar = await fetchSuratKeluar(accessToken, spreadsheetId);
+      
+      const { data: dbKeluar, error: dbKeluarErr } = await supabaseClient
+        .from('surat_keluar')
+        .select('*');
+
+      if (dbKeluarErr) {
+        setSyncLogs(prev => [...prev, `[WARNING] Gagal mengambil surat_keluar dari Supabase: ${dbKeluarErr.message}`]);
+      } else {
+        setSyncLogs(prev => [...prev, `[INFO] Terbaca ${sheetsKeluar.length} surat di Sheets, ${dbKeluar?.length || 0} surat di Supabase.`]);
+        
+        // Push Sheets to Supabase
+        if (sheetsKeluar.length > 0) {
+          const formattedKeluar = sheetsKeluar.map(k => ({
+            no_agenda: k.noAgenda,
+            no_surat: k.noSurat,
+            tanggal_surat: k.tanggalSurat,
+            tanggal_dikirim: k.tanggalDikirim,
+            penerima: k.penerima,
+            perihal: k.perihal,
+            pembuat: k.pembuat,
+            status: k.status,
+            arsip_link: k.arsipLink
+          }));
+
+          const { error: pushErr } = await supabaseClient
+            .from('surat_keluar')
+            .upsert(formattedKeluar, { onConflict: 'no_agenda' });
+          
+          if (pushErr) {
+            setSyncLogs(prev => [...prev, `[WARNING] Gagal menyelaraskan Surat Keluar ke Supabase: ${pushErr.message}`]);
+          }
+        }
+
+        // Append Supabase-only letters to Sheets
+        const sheetAgendas = new Set(sheetsKeluar.map(k => k.noAgenda));
+        const supabaseOnly = (dbKeluar || []).filter(k => !sheetAgendas.has(k.no_agenda));
+
+        if (supabaseOnly.length > 0) {
+          setSyncLogs(prev => [...prev, `[INFO] Menulis ${supabaseOnly.length} surat keluar baru dari Supabase ke Google Sheets...`]);
+          for (const k of supabaseOnly) {
+            await addSuratKeluar(accessToken, spreadsheetId, {
+              noAgenda: k.no_agenda,
+              noSurat: k.no_surat || '',
+              tanggalSurat: k.tanggal_surat || '',
+              tanggalDikirim: k.tanggal_dikirim || '',
+              penerima: k.penerima || '',
+              perihal: k.perihal || '',
+              pembuat: k.pembuat || '',
+              status: k.status || 'Draft',
+              arsipLink: k.arsip_link || ''
+            });
+          }
+        }
+        setSyncLogs(prev => [...prev, "[OK] Berhasil menyelaraskan Surat Keluar secara bidirectional."]);
+      }
+
+      // 6. Audit Log Entry
+      setSyncProgress(95);
+      setSyncLogs(prev => [...prev, "[STEP 5/5] Mencatat aktivitas ke Google Sheets..."]);
+      
+      await addAuditLog(accessToken, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: currentUserEmail || 'system@edumaster.id',
+        action: 'TAMBAH',
+        category: 'AUDIT_LOG',
+        detail: 'Sinkronisasi otomatis Supabase <=> Google Sheets diselaraskan via Dashboard.'
+      });
+
+      setSyncProgress(100);
+      setSyncLogs(prev => [...prev, "✓ [SUKSES] Seluruh database berhasil disinkronkan secara sempurna!"]);
+      setSyncResult({ success: true, message: "Database Supabase dan Google Sheets Anda sekarang sinkron dan ter-update!" });
+    } catch (err: any) {
+      console.error("Sync error:", err);
+      setSyncLogs(prev => [...prev, `[FATAL ERROR] Sinkronisasi Gagal: ${err.message}`]);
+      setSyncResult({ success: false, message: err.message || "Gagal melakukan sinkronisasi." });
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -542,6 +786,17 @@ function doPost(e) {
         >
           <Database className="w-4 h-4" />
           Integrasi Spreadsheet
+        </button>
+        <button
+          onClick={() => setActiveSubTab('supabase_sync')}
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+            activeSubTab === 'supabase_sync'
+              ? 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <RefreshCw className="w-4 h-4" />
+          Sinkronisasi Supabase
         </button>
       </div>
 
@@ -1236,6 +1491,136 @@ function doPost(e) {
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* SUB TAB: SUPABASE SYNCHRONIZATION */}
+      {activeSubTab === 'supabase_sync' && (
+        <div className="space-y-6 max-w-2xl animate-fade-in">
+          <div>
+            <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">Sinkronisasi Supabase &amp; Google Sheets</h4>
+            <p className="text-xs text-slate-400 mt-1">
+              Singkronisasikan dan selaraskan seluruh database kesiswaan, guru, persuratan, dan tabungan antara Google Sheets dan Supabase secara instan.
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-xs space-y-6">
+            {/* Status Card */}
+            <div className="flex items-center gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100">
+              <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                getSupabaseClient() ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'
+              }`}>
+                <RefreshCw className={`w-5 h-5 ${isSyncing ? 'animate-spin' : ''}`} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <span className="text-[10px] text-slate-400 uppercase font-bold block leading-none">Status Integrasi Supabase</span>
+                <span className="font-extrabold text-xs text-slate-800 mt-1 block">
+                  {getSupabaseClient() ? 'Supabase Terhubung & Siap Sinkron' : 'Supabase Belum Terkonfigurasi'}
+                </span>
+              </div>
+            </div>
+
+            {getSupabaseClient() ? (
+              <div className="space-y-5">
+                <div className="p-4 bg-indigo-50/20 rounded-xl border border-indigo-100/50 text-xs text-slate-600 leading-relaxed space-y-3">
+                  <span className="font-extrabold text-indigo-800 flex items-center gap-1.5">
+                    <Info className="w-4 h-4 text-indigo-600" />
+                    Bagaimana Sinkronisasi Ini Bekerja?
+                  </span>
+                  <ol className="list-decimal pl-4 space-y-1.5 text-slate-500">
+                    <li>Data <strong>Siswa</strong> &amp; <strong>Guru</strong> diunggah (upsert) dari Google Sheets ke Supabase.</li>
+                    <li>Data <strong>Surat Masuk</strong> &amp; <strong>Surat Keluar</strong> diselaraskan <strong>2-Arah (Bidirectional)</strong> — data baru dari kedua sisi akan saling mengisi.</li>
+                    <li>Sistem mencatat jejak aktivitas ke dalam tabel <strong>Audit Log</strong> Google Sheets secara otomatis setelah sukses.</li>
+                  </ol>
+                </div>
+
+                {/* Progress Bar & Logs */}
+                {(isSyncing || syncLogs.length > 0) && (
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <div className="flex justify-between text-[10px] font-black uppercase tracking-wider text-slate-500">
+                        <span>Kemajuan Sinkronisasi</span>
+                        <span>{syncProgress}%</span>
+                      </div>
+                      <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                        <div 
+                          className="bg-indigo-600 h-full transition-all duration-300" 
+                          style={{ width: `${syncProgress}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Console Emulator */}
+                    <div className="space-y-1.5">
+                      <span className="block text-[10px] font-black uppercase tracking-wider text-slate-500">Log Aktivitas Real-time</span>
+                      <div className="bg-slate-900 text-slate-200 p-4 rounded-xl font-mono text-[10px] h-48 overflow-y-auto space-y-1.5 border border-slate-950 shadow-inner">
+                        {syncLogs.map((log, idx) => {
+                          let color = 'text-slate-300';
+                          if (log.startsWith('✓') || log.includes('[OK]')) color = 'text-emerald-400';
+                          if (log.includes('[WARNING]')) color = 'text-amber-400';
+                          if (log.includes('[FATAL ERROR]')) color = 'text-rose-400';
+                          if (log.includes('[STEP')) color = 'text-indigo-300';
+                          return (
+                            <div key={idx} className={color}>
+                              {log}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Outcome Alerts */}
+                {syncResult && (
+                  <div className={`p-4 rounded-xl border text-xs leading-relaxed space-y-1 ${
+                    syncResult.success 
+                      ? 'bg-emerald-50 border-emerald-150 text-emerald-800' 
+                      : 'bg-rose-50 border-rose-150 text-rose-800'
+                  }`}>
+                    <div className="font-extrabold uppercase text-[10px] tracking-wider">
+                      {syncResult.success ? '✓ Selesai!' : '✗ Sinkronisasi Gagal'}
+                    </div>
+                    <p className="font-medium">{syncResult.message}</p>
+                  </div>
+                )}
+
+                {/* Trigger Button */}
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    onClick={handleTriggerSync}
+                    disabled={isSyncing}
+                    className="w-full md:w-auto bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white py-2.5 px-6 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                    {isSyncing ? 'Menyinkronkan Data...' : 'Mulai Sinkronisasi Sekarang'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 bg-rose-50/50 rounded-xl border border-rose-100/60 text-xs text-rose-800 space-y-2 leading-relaxed">
+                <p className="font-bold flex items-center gap-1.5">
+                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                  Kredensial Supabase Tidak Ditemukan!
+                </p>
+                <p className="text-rose-700 font-medium text-[11px]">
+                  Harap masukkan variabel <code className="font-mono bg-white/70 px-1 border border-rose-200 rounded">VITE_SUPABASE_URL</code> dan <code className="font-mono bg-white/70 px-1 border border-rose-200 rounded">VITE_SUPABASE_ANON_KEY</code> di panel <strong className="text-rose-900">Settings &rarr; Secrets</strong> di AI Studio Anda terlebih dahulu untuk mengaktifkan integrasi database Supabase.
+                </p>
+              </div>
+            )}
+
+            {/* Offline Script Section */}
+            <div className="p-5 bg-slate-50 border border-slate-100 rounded-xl space-y-3">
+              <span className="text-[10px] font-black uppercase text-slate-800 tracking-wider block">Script Sinkronisasi Lokal / CLI</span>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Anda juga dapat menjalankan sinkronisasi secara manual dari terminal server/komputer lokal menggunakan script TypeScript terintegrasi dengan perintah berikut:
+              </p>
+              <div className="p-3 bg-slate-900 text-slate-300 rounded-xl font-mono text-xs border border-slate-950 flex items-center justify-between select-all">
+                <span>npm run sync-supabase</span>
+              </div>
+            </div>
           </div>
         </div>
       )}

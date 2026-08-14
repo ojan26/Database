@@ -26,16 +26,12 @@ service cloud.firestore {
       ];
     }
 
-    function getUserRole() {
-      return get(/databases/$(database)/documents/ll1login/$(request.auth.token.email)).data.role;
-    }
-
     // Admin authorization lookup
     function isAdmin() {
       return isBootstrapAdmin() || (
         isVerified() && 
         exists(/databases/$(database)/documents/ll1login/$(request.auth.token.email)) && 
-        getUserRole() in ['Superadmin', 'Admin']
+        get(/databases/$(database)/documents/ll1login/$(request.auth.token.email)).data.role in ['Superadmin', 'Admin']
       );
     }
 
