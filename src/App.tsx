@@ -866,12 +866,13 @@ export default function App() {
     if (!localStorage.getItem('edumaster_connection_method')) {
       localStorage.setItem('edumaster_connection_method', 'apps_script');
     }
-    // If empty or if still holding previous default, update to new default URL
+    // Explicitly update to new Apps Script URL
+    const TARGET_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec';
     const currentStoredUrl = localStorage.getItem('edumaster_apps_script_url');
-    if (!currentStoredUrl || currentStoredUrl.includes('AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J') || currentStoredUrl.includes('AKfycbwoAC2tfe5SZunF5jZAT5XNKhfi5TFC4hFblf-oV3Gb2lm6zc_Ij8O9RxQlGCKPXLv2') || currentStoredUrl.includes('AKfycbxOzjUJx4qe_0tnWQ8mcQ8qDrhcyajmitkkySBbrNT3crjOiJFVFSWM4OlGpUCjKBw3')) {
-      localStorage.setItem('edumaster_apps_script_url', 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec');
-      setLoginAppsScriptUrl('https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec');
-      setErrorAppsScriptUrl('https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec');
+    if (!currentStoredUrl || currentStoredUrl !== TARGET_APPS_SCRIPT_URL) {
+      localStorage.setItem('edumaster_apps_script_url', TARGET_APPS_SCRIPT_URL);
+      setLoginAppsScriptUrl(TARGET_APPS_SCRIPT_URL);
+      setErrorAppsScriptUrl(TARGET_APPS_SCRIPT_URL);
     }
 
     // Load allowed users from cache if available, don't query Firestore when unauthenticated
