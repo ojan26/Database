@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Siswa, Guru } from '../types';
+import { Siswa, Guru, Kehadiran } from '../types';
 import {
-  fetchKehadiranByNpsn,
-  Kehadiran,
-} from '../lib/firestore';
+  fetchKehadiran,
+  DEFAULT_SPREADSHEET_ID,
+} from '../lib/sheets';
 import {
   Search,
   FileSpreadsheet,
@@ -19,6 +19,11 @@ import {
   AlertCircle,
   Check,
   FileDown,
+  QrCode,
+  MapPin,
+  LogIn,
+  LogOut,
+  Building2,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
@@ -28,43 +33,47 @@ interface AbsensiRecapProps {
   siswaList: Siswa[];
   guruList: Guru[];
   userEmail: string;
+  accessToken?: string;
+  spreadsheetId?: string;
 }
 
-export default function AbsensiRecap({ siswaList, guruList, userEmail }: AbsensiRecapProps) {
+export default function AbsensiRecap({ siswaList, guruList, userEmail, accessToken, spreadsheetId }: AbsensiRecapProps) {
   const NPSN_TARGET = '20530923';
+  const effectiveSpreadsheetId = spreadsheetId || localStorage.getItem('edumaster_spreadsheet_id') || DEFAULT_SPREADSHEET_ID;
 
   // State for attendance records
   const [records, setRecords] = useState<Kehadiran[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // De-duplicate records by date and person identifier, keeping the newest record
+  // De-duplicate records by date, tipe, and person identifier
   const uniqueRecords = useMemo(() => {
     const seenKeys = new Set<string>();
     const uniqueList: Kehadiran[] = [];
 
     const cleanStr = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
 
-    // Sort by createdAt descending first so that the newest record is processed first and kept
+    // Sort by createdAt / waktuAbsen descending first so that the newest record is processed first
     const sorted = [...records].sort((a, b) => {
-      const aCreated = a.createdAt || '';
-      const bCreated = b.createdAt || '';
+      const aCreated = a.createdAt || a.waktuAbsen || '';
+      const bCreated = b.createdAt || b.waktuAbsen || '';
       return bCreated.localeCompare(aCreated);
     });
 
     for (const item of sorted) {
       const date = item.tanggal;
       const role = item.role || 'Siswa';
+      const tipe = item.tipe || 'MASUK';
       const nameKey = cleanStr(item.nama);
       const idKey = item.id || '';
       const studentNisnKey = (item as any).studentNisn || '';
       const uidKey = (item as any).uid || '';
-      const nisnKey = (item as any).nisn || '';
+      const nisnKey = item.nisn || '';
       const studentId = studentNisnKey || nisnKey || uidKey || '';
 
-      const keyByName = `${date}_${role}_name_${nameKey}`;
-      const keyById = idKey && !idKey.startsWith('auto-') ? `${date}_${role}_id_${idKey}` : '';
-      const keyByNisn = studentId ? `${date}_${role}_nisn_${studentId}` : '';
+      const keyByName = `${date}_${tipe}_${role}_name_${nameKey}`;
+      const keyById = idKey && !idKey.startsWith('auto-') ? `${date}_${tipe}_${role}_id_${idKey}` : '';
+      const keyByNisn = studentId ? `${date}_${tipe}_${role}_nisn_${studentId}` : '';
 
       let alreadySeen = false;
       if (seenKeys.has(keyByName)) alreadySeen = true;
@@ -94,7 +103,8 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
   const [recapMode, setRecapMode] = useState<'harian' | 'bulanan'>('harian');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('Semua');
-  const [filterKelas, setFilterKelas] = useState<string>('Semua');
+  const [filterTipe, setFilterTipe] = useState<string>('MASUK');
+  const [filterKelas, setFilterKelas] = useState<string>('1');
   const [filterDate, setFilterDate] = useState<string>(() => {
     const d = new Date();
     const yyyy = d.getFullYear();
@@ -115,13 +125,25 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     if (s === 'hadir' || s === 'tepat waktu' || s === 'terlambat') {
       return 'hadir';
     }
-    if (s === 'izin') {
+    if (s === 'izin' || s === 'ijin') {
       return 'izin';
     }
     if (s === 'sakit') {
       return 'sakit';
     }
     return 'alpa';
+  };
+
+  const matchesClassFilter = (itemKelas: string | undefined, selectedKelas: string) => {
+    if (!selectedKelas || selectedKelas === 'Semua') return true;
+    if (!itemKelas) return false;
+    const ik = itemKelas.trim().toLowerCase();
+    const sk = selectedKelas.trim().toLowerCase();
+    if (ik === sk) return true;
+    if (sk === '1' || sk === 'kelas 1') {
+      return ik === '1' || ik === 'kelas 1' || ik === '1-a' || ik === '1-b' || ik === '1 a' || ik === 'i' || ik.startsWith('1-') || ik.startsWith('1 ');
+    }
+    return ik.replace(/^kelas\s+/, '') === sk.replace(/^kelas\s+/, '');
   };
 
   const formatMonthIndo = (yearMonth: string) => {
@@ -135,37 +157,48 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     return `${monthName} ${year}`;
   };
 
-  // Generate list of unique classes for filtering
+  // Generate list of unique classes for filtering (ignoring 'Umum' / 'Kelas Umum')
   const classOptions = useMemo(() => {
     const classes = new Set<string>();
     siswaList.forEach(s => {
-      if (s.kelas) classes.add(s.kelas);
-    });
-    // Include any custom classes from attendance records (such as "Pendidik")
-    uniqueRecords.forEach(r => {
-      if (r.kelas) {
-        classes.add(r.kelas);
+      const cls = (s.kelas || '').trim();
+      if (cls && cls !== '-' && cls !== 'Belum Ditentukan' && !cls.toLowerCase().includes('umum')) {
+        classes.add(cls);
       }
     });
-    return Array.from(classes).sort();
+    // Include any custom classes from attendance records (excluding 'Umum' / 'Guru' / '-')
+    uniqueRecords.forEach(r => {
+      const cls = (r.kelas || '').trim();
+      if (cls && cls !== '-' && cls !== 'Belum Ditentukan' && cls.toLowerCase() !== 'guru' && !cls.toLowerCase().includes('umum')) {
+        classes.add(cls);
+      }
+    });
+
+    const arr = Array.from(classes).filter(c => !c.toLowerCase().includes('umum'));
+    if (arr.length === 0) {
+      return ['1', '2', '3', '4', '5', '6'];
+    }
+    return arr.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
   }, [siswaList, uniqueRecords]);
 
-  // Fetch data from Firestore
+  // Fetch data from Google Spreadsheet (Sheet "Kehadiran")
   const loadAttendanceData = async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await fetchKehadiranByNpsn(NPSN_TARGET);
-      // Sort by tanggal descending, then createdAt descending
+      const data = await fetchKehadiran(accessToken || '', effectiveSpreadsheetId);
+      // Sort by tanggal descending, then waktu descending
       data.sort((a, b) => {
-        const dateCompare = b.tanggal.localeCompare(a.tanggal);
+        const dateCompare = (b.tanggal || '').localeCompare(a.tanggal || '');
         if (dateCompare !== 0) return dateCompare;
-        return b.createdAt.localeCompare(a.createdAt);
+        const aTime = a.waktu || a.waktuAbsen || '';
+        const bTime = b.waktu || b.waktuAbsen || '';
+        return bTime.localeCompare(aTime);
       });
       setRecords(data);
     } catch (err: any) {
-      console.error('Error fetching attendance:', err);
-      setError('Gagal memuat data absensi dari Firestore. Menampilkan data lokal jika tersedia.');
+      console.error('Error fetching attendance from spreadsheet:', err);
+      setError('Gagal memuat data kehadiran dari Spreadsheet "Kehadiran". Menggunakan data cache lokal jika ada.');
     } finally {
       setIsLoading(false);
     }
@@ -173,7 +206,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
 
   useEffect(() => {
     loadAttendanceData();
-  }, []);
+  }, [accessToken, effectiveSpreadsheetId]);
 
   // Export Filtered Data to Excel
   const handleExportExcel = () => {
@@ -185,22 +218,24 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
 
       const dataToExport = filteredRecords.map((r, idx) => ({
         'No': idx + 1,
-        'NPSN': r.npsn,
-        'Tanggal': r.tanggal,
-        'Nama': r.nama,
-        'Kategori/Peran': r.role,
+        'ID Log': r.id || `LOG-${String(idx + 1).padStart(4, '0')}`,
+        'NISN (UID)': r.nisn || (r as any).studentNisn || (r as any).uid || '-',
+        'Nama Siswa': r.nama,
         'Kelas': r.kelas || '-',
-        'Status Kehadiran': r.status,
-        'Keterangan': r.keterangan || '-',
-        'Tanggal Sinkronisasi': r.createdAt
+        'Waktu Absen': r.waktuAbsen || `${r.tanggal} ${r.waktu || ''}`.trim(),
+        'Tipe (MASUK/PULANG)': r.tipe || 'MASUK',
+        'Status (Hadir/Ijin/Sakit/Alpa)': r.status,
+        'Nama Sesi / Lokasi QR': r.sesiLokasi || '-',
+        'NPSN Sekolah': r.npsn || NPSN_TARGET,
+        'Nama Sekolah': r.namaSekolah || '-'
       }));
 
       const worksheet = XLSX.utils.json_to_sheet(dataToExport);
       const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Rekap Absensi Harian');
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Kehadiran');
 
       const fileDateStr = filterDate || 'semua_tanggal';
-      XLSX.writeFile(workbook, `rekap_harian_npsn_${NPSN_TARGET}_${fileDateStr}.xlsx`);
+      XLSX.writeFile(workbook, `Kehadiran_NPSN_${NPSN_TARGET}_${fileDateStr}.xlsx`);
     } else {
       if (monthlyGroups.length === 0) {
         alert('Tidak ada data yang dapat diekspor.');
@@ -209,23 +244,24 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
 
       const dataToExport = monthlyGroups.map((g, idx) => ({
         'No': idx + 1,
-        'Nama': g.nama,
-        'Kategori/Peran': g.role,
+        'NISN / ID': g.id || '-',
+        'Nama Siswa / Guru': g.nama,
+        'Kategori': g.role,
         'Kelas': g.kelas,
         'Hadir (Hari)': g.hadirCount,
         'Izin (Hari)': g.izinCount,
         'Sakit (Hari)': g.sakitCount,
         'Alfa (Hari)': g.alpaCount,
-        'Total Hari Efektif': g.totalDays,
+        'Total Hari': g.totalDays,
         'Persentase Kehadiran': g.totalDays ? `${Math.round((g.hadirCount / g.totalDays) * 100)}%` : '0%'
       }));
 
       const worksheet = XLSX.utils.json_to_sheet(dataToExport);
       const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Rekap Absensi Bulanan');
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Rekap Bulanan');
 
       const fileMonthStr = filterMonth || 'semua_bulan';
-      XLSX.writeFile(workbook, `rekap_bulanan_npsn_${NPSN_TARGET}_${fileMonthStr}.xlsx`);
+      XLSX.writeFile(workbook, `Rekap_Bulanan_NPSN_${NPSN_TARGET}_${fileMonthStr}.xlsx`);
     }
   };
 
@@ -233,58 +269,34 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
   const handleExportPDF = () => {
     try {
       const doc = new jsPDF({
-        orientation: 'portrait',
+        orientation: recapMode === 'harian' ? 'landscape' : 'portrait',
         unit: 'mm',
         format: 'a4'
       });
 
       // Add report metadata and title
       doc.setFont('Helvetica', 'bold');
-      doc.setFontSize(16);
+      doc.setFontSize(14);
       doc.setTextColor(30, 41, 59); // slate-800
       
-      const title = recapMode === 'harian' ? 'LAPORAN REKAP ABSENSI HARIAN' : 'LAPORAN REKAP ABSENSI BULANAN';
-      doc.text(title, 14, 20);
+      const title = recapMode === 'harian' ? 'LAPORAN DATA KEHADIRAN (SPREADSHEET)' : 'LAPORAN REKAP ABSENSI BULANAN';
+      doc.text(title, 14, 18);
 
       doc.setFont('Helvetica', 'normal');
-      doc.setFontSize(10);
+      doc.setFontSize(9);
       doc.setTextColor(100, 116, 139); // slate-500
-      doc.text(`NPSN Sekolah: ${NPSN_TARGET}`, 14, 26);
+      doc.text(`NPSN Sekolah: ${NPSN_TARGET}`, 14, 24);
       
       const periodText = recapMode === 'harian' 
-        ? `Tanggal: ${filterDate || 'Semua Tanggal'}`
+        ? `Tanggal: ${filterDate || 'Semua Tanggal'} | Tipe: ${filterTipe}`
         : `Bulan: ${formatMonthIndo(filterMonth)}`;
-      doc.text(periodText, 14, 31);
-      doc.text(`Diunduh pada: ${new Date().toLocaleString('id-ID')}`, 14, 36);
+      doc.text(periodText, 14, 29);
+      doc.text(`Diunduh pada: ${new Date().toLocaleString('id-ID')}`, 14, 34);
 
       // Add a line separator
       doc.setDrawColor(226, 232, 240); // slate-200
       doc.setLineWidth(0.5);
-      doc.line(14, 40, 196, 40);
-
-      // Add stats box
-      doc.setFillColor(248, 250, 252); // slate-50
-      doc.rect(14, 44, 182, 18, 'F');
-      doc.setFont('Helvetica', 'bold');
-      doc.setFontSize(9);
-      doc.setTextColor(71, 85, 105); // slate-600
-
-      if (recapMode === 'harian') {
-        doc.text(`Total Baris: ${stats.total}`, 20, 51);
-        doc.text(`Hadir: ${stats.hadir}`, 55, 51);
-        doc.text(`Izin: ${stats.izin}`, 85, 51);
-        doc.text(`Sakit: ${stats.sakit}`, 115, 51);
-        doc.text(`Alpa: ${stats.alpa}`, 145, 51);
-        doc.text(`Persentase: ${stats.percentage}`, 170, 51);
-      } else {
-        doc.text(`Total Hari Kehadiran: ${monthlyStats.totalDays} hari-orang`, 20, 51);
-        doc.text(`Hadir: ${monthlyStats.totalHadir} hari`, 80, 51);
-        doc.text(`Izin: ${monthlyStats.totalIzin} hari`, 115, 51);
-        doc.text(`Sakit: ${monthlyStats.totalSakit} hari`, 145, 51);
-        doc.text(`Alpa: ${monthlyStats.totalAlpa} hari`, 175, 51);
-        doc.setFont('Helvetica', 'bold');
-        doc.text(`Persentase Kehadiran: ${monthlyStats.percentage}`, 20, 57);
-      }
+      doc.line(14, 38, recapMode === 'harian' ? 283 : 196, 38);
 
       // Add table
       if (recapMode === 'harian') {
@@ -293,37 +305,43 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
           return;
         }
 
-        const tableHeaders = [['No', 'Tanggal', 'Nama Lengkap', 'Kategori', 'Kelas', 'Status', 'Keterangan']];
+        const tableHeaders = [['No', 'ID Log', 'NISN', 'Nama Siswa', 'Kelas', 'Waktu Absen', 'Tipe', 'Status', 'Sesi / Lokasi QR', 'Sekolah']];
         const tableRows = filteredRecords.map((r, idx) => [
           idx + 1,
-          r.tanggal,
+          r.id || `LOG-${String(idx + 1).padStart(4, '0')}`,
+          r.nisn || (r as any).studentNisn || (r as any).uid || '-',
           r.nama,
-          r.role,
           r.kelas || '-',
+          r.waktuAbsen || `${r.tanggal} ${r.waktu || ''}`.trim(),
+          r.tipe || 'MASUK',
           r.status,
-          r.keterangan || '-'
+          r.sesiLokasi || '-',
+          r.namaSekolah || NPSN_TARGET
         ]);
 
         autoTable(doc, {
-          startY: 68,
+          startY: 42,
           head: tableHeaders,
           body: tableRows,
           theme: 'striped',
           headStyles: { fillColor: [79, 70, 229] }, // indigo-600
-          styles: { fontSize: 8, font: 'Helvetica' },
+          styles: { fontSize: 7.5, font: 'Helvetica' },
           columnStyles: {
-            0: { cellWidth: 10, halign: 'center' },
+            0: { cellWidth: 8, halign: 'center' },
             1: { cellWidth: 22 },
-            2: { cellWidth: 45 },
-            3: { cellWidth: 20 },
-            4: { cellWidth: 20 },
-            5: { cellWidth: 20, fontStyle: 'bold' },
-            6: { cellWidth: 45 }
+            2: { cellWidth: 24 },
+            3: { cellWidth: 45 },
+            4: { cellWidth: 18 },
+            5: { cellWidth: 32 },
+            6: { cellWidth: 18, halign: 'center' },
+            7: { cellWidth: 20, fontStyle: 'bold', halign: 'center' },
+            8: { cellWidth: 45 },
+            9: { cellWidth: 35 }
           }
         });
         
         const fileDateStr = filterDate || 'semua_tanggal';
-        doc.save(`rekap_harian_npsn_${NPSN_TARGET}_${fileDateStr}.pdf`);
+        doc.save(`kehadiran_npsn_${NPSN_TARGET}_${fileDateStr}.pdf`);
       } else {
         if (monthlyGroups.length === 0) {
           alert('Tidak ada data yang dapat diekspor.');
@@ -345,7 +363,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
         ]);
 
         autoTable(doc, {
-          startY: 68,
+          startY: 42,
           head: tableHeaders,
           body: tableRows,
           theme: 'striped',
@@ -370,7 +388,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
       }
     } catch (err) {
       console.error('Error generating PDF:', err);
-      alert('Gagal mengekspor PDF. Pastikan data valid.');
+      alert('Terjadi kesalahan saat membuat PDF.');
     }
   };
 
@@ -528,14 +546,23 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
   // Filter records based on active filters (For Harian view)
   const filteredRecords = useMemo(() => {
     return allRecordsWithAutoAlpa.filter(r => {
-      const matchesSearch = r.nama.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                            (r.kelas && r.kelas.toLowerCase().includes(searchTerm.toLowerCase()));
+      // Exclude any 'Umum' class records
+      if (r.kelas && r.kelas.toLowerCase().includes('umum')) return false;
+
+      const term = searchTerm.toLowerCase().trim();
+      const matchesSearch = !term || 
+                            (r.nama && r.nama.toLowerCase().includes(term)) || 
+                            (r.nisn && r.nisn.toLowerCase().includes(term)) ||
+                            (r.id && r.id.toLowerCase().includes(term)) ||
+                            (r.sesiLokasi && r.sesiLokasi.toLowerCase().includes(term)) ||
+                            (r.kelas && r.kelas.toLowerCase().includes(term));
       const matchesStatus = filterStatus === 'Semua' || getStatusCategory(r.status) === getStatusCategory(filterStatus);
-      const matchesKelas = filterKelas === 'Semua' || (r.kelas && r.kelas === filterKelas);
+      const matchesTipe = filterTipe === 'Semua' || ((r.tipe || 'MASUK').toUpperCase() === filterTipe.toUpperCase());
+      const matchesKelas = matchesClassFilter(r.kelas, filterKelas);
       const matchesDate = !filterDate || r.tanggal === filterDate;
-      return matchesSearch && matchesStatus && matchesKelas && matchesDate;
+      return matchesSearch && matchesStatus && matchesTipe && matchesKelas && matchesDate;
     });
-  }, [allRecordsWithAutoAlpa, searchTerm, filterStatus, filterKelas, filterDate]);
+  }, [allRecordsWithAutoAlpa, searchTerm, filterStatus, filterTipe, filterKelas, filterDate]);
 
   // Statistics calculation for Harian view
   const stats = useMemo(() => {
@@ -558,9 +585,11 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     
     // We filter all records with auto alpa by search, class and month
     const filteredForMonthly = allRecordsWithAutoAlpa.filter(r => {
+      if (r.kelas && r.kelas.toLowerCase().includes('umum')) return false;
+
       const matchesSearch = r.nama.toLowerCase().includes(searchTerm.toLowerCase()) || 
                             (r.kelas && r.kelas.toLowerCase().includes(searchTerm.toLowerCase()));
-      const matchesKelas = filterKelas === 'Semua' || (r.kelas && r.kelas === filterKelas);
+      const matchesKelas = matchesClassFilter(r.kelas, filterKelas);
       const matchesMonth = !targetMonth || r.tanggal.startsWith(targetMonth);
       return matchesSearch && matchesKelas && matchesMonth;
     });
@@ -885,13 +914,13 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
 
       {/* Filtering Section */}
       <div className="bg-white p-4 rounded-xl border border-slate-150 shadow-sm">
-        <div className={`grid grid-cols-1 ${recapMode === 'harian' ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-3`}>
+        <div className={`grid grid-cols-1 ${recapMode === 'harian' ? 'md:grid-cols-6' : 'md:grid-cols-4'} gap-3`}>
           {/* Search bar */}
           <div className={`relative ${recapMode === 'harian' ? 'md:col-span-2' : 'md:col-span-2'}`}>
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Cari berdasarkan nama atau kelas..."
+              placeholder="Cari nama, NISN, sesi/lokasi..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all font-medium text-slate-700"
@@ -906,11 +935,26 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
                 onChange={(e) => setFilterStatus(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-bold text-slate-600"
               >
-                <option value="Semua">Semua Kehadiran</option>
+                <option value="Semua">Semua Status</option>
                 <option value="Hadir">Hadir</option>
                 <option value="Sakit">Sakit</option>
-                <option value="Izin">Izin</option>
+                <option value="Izin">Ijin / Izin</option>
                 <option value="Alpa">Alpa</option>
+              </select>
+            </div>
+          )}
+
+          {/* Tipe Filter (Only show for daily recap) */}
+          {recapMode === 'harian' && (
+            <div className="relative">
+              <select
+                value={filterTipe}
+                onChange={(e) => setFilterTipe(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-bold text-slate-600"
+              >
+                <option value="Semua">Semua Tipe</option>
+                <option value="MASUK">MASUK</option>
+                <option value="PULANG">PULANG</option>
               </select>
             </div>
           )}
@@ -922,9 +966,14 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
               onChange={(e) => setFilterKelas(e.target.value)}
               className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-bold text-slate-600"
             >
-              <option value="Semua">Semua Kelas / Pendidik</option>
+              <option value="Semua">Semua Kelas</option>
+              {!classOptions.some(c => c === '1' || c.toLowerCase() === 'kelas 1' || c.startsWith('1')) && (
+                <option value="1">Kelas 1</option>
+              )}
               {classOptions.map(cls => (
-                <option key={cls} value={cls}>{cls}</option>
+                <option key={cls} value={cls}>
+                  {cls.toLowerCase().startsWith('kelas') ? cls : `Kelas ${cls}`}
+                </option>
               ))}
             </select>
           </div>
@@ -979,8 +1028,8 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
       <div className="bg-white rounded-xl border border-slate-150 shadow-sm overflow-hidden">
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-16 gap-3">
-            <RefreshCw className="w-8 h-8 text-indigo-500" />
-            <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Menyelaraskan dengan Firestore...</p>
+            <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin" />
+            <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Menyelaraskan dengan Sheet Kehadiran...</p>
           </div>
         ) : error ? (
           <div className="p-6 text-center">
@@ -1002,7 +1051,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
             </div>
             <h3 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">Tidak Ada Data</h3>
             <p className="text-xs text-slate-500 font-medium mt-1">
-              Tidak ada data absensi untuk NPSN {NPSN_TARGET} yang sesuai filter.
+              Tidak ada rekaman kehadiran di Sheet Kehadiran yang sesuai filter.
             </p>
           </div>
         ) : (
@@ -1011,20 +1060,22 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
                   <th className="py-3.5 px-4 w-12 text-center">No</th>
-                  {recapMode === 'harian' && <th className="py-3.5 px-4">Tanggal</th>}
-                  <th className="py-3.5 px-4">Nama Lengkap</th>
-                  <th className="py-3.5 px-4">Kategori / Peran</th>
-                  <th className="py-3.5 px-4">Kelas / Unit</th>
                   {recapMode === 'harian' ? (
                     <>
-                      <th className="py-3.5 px-4 text-center bg-emerald-50/30 text-emerald-700 border-x border-slate-100 w-20">Hadir</th>
-                      <th className="py-3.5 px-4 text-center bg-blue-50/30 text-blue-700 border-r border-slate-100 w-20">Izin</th>
-                      <th className="py-3.5 px-4 text-center bg-amber-50/30 text-amber-700 border-r border-slate-100 w-20">Sakit</th>
-                      <th className="py-3.5 px-4 text-center bg-rose-50/30 text-rose-700 border-r border-slate-100 w-20">Alfa</th>
-                      <th className="py-3.5 px-4">Keterangan</th>
+                      <th className="py-3.5 px-4">Waktu Absen</th>
+                      <th className="py-3.5 px-4">NISN (UID)</th>
+                      <th className="py-3.5 px-4">Nama Siswa / Pendidik</th>
+                      <th className="py-3.5 px-4">Kelas</th>
+                      <th className="py-3.5 px-4 text-center">Tipe</th>
+                      <th className="py-3.5 px-4 text-center">Status</th>
+                      <th className="py-3.5 px-4">Sesi / Lokasi QR</th>
+                      <th className="py-3.5 px-4">Sekolah</th>
                     </>
                   ) : (
                     <>
+                      <th className="py-3.5 px-4">Nama Lengkap</th>
+                      <th className="py-3.5 px-4">Kategori / Peran</th>
+                      <th className="py-3.5 px-4">Kelas / Unit</th>
                       <th className="py-3.5 px-4 text-center bg-emerald-50/30 text-emerald-700 border-x border-slate-100 w-24">Hadir (Hari)</th>
                       <th className="py-3.5 px-4 text-center bg-blue-50/30 text-blue-700 border-r border-slate-100 w-24">Izin (Hari)</th>
                       <th className="py-3.5 px-4 text-center bg-amber-50/30 text-amber-700 border-r border-slate-100 w-24">Sakit (Hari)</th>
@@ -1038,63 +1089,87 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
                 {recapMode === 'harian' ? (
                   filteredRecords.map((record, index) => {
                     const cat = getStatusCategory(record.status);
+                    const isMasuk = (record.tipe || 'MASUK').toUpperCase() === 'MASUK';
 
                     return (
-                      <tr key={`${record.id}-${record.tanggal}-${record.role}-${index}`} className={`hover:bg-slate-50/50 transition-all ${(record as any).isAuto ? 'bg-rose-50/5' : ''}`}>
+                      <tr key={`${record.id || index}-${record.tanggal}-${record.tipe || 'M'}-${index}`} className={`hover:bg-slate-50/50 transition-all ${(record as any).isAuto ? 'bg-rose-50/5' : ''}`}>
                         <td className="py-3.5 px-4 text-center text-slate-400 font-bold">{index + 1}</td>
+                        
+                        {/* Waktu Absen */}
                         <td className="py-3.5 px-4 font-bold text-slate-700 whitespace-nowrap">
                           <span className="flex items-center gap-1.5 text-slate-600">
-                            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                            {record.tanggal}
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                            {record.waktuAbsen || `${record.tanggal} ${record.waktu || ''}`.trim()}
                           </span>
                         </td>
+
+                        {/* NISN (UID) */}
+                        <td className="py-3.5 px-4 font-mono text-xs text-slate-500 font-medium">
+                          {record.nisn || (record as any).studentNisn || (record as any).uid || '-'}
+                        </td>
+
+                        {/* Nama Siswa */}
                         <td className="py-3.5 px-4 font-extrabold text-slate-800">
-                          {record.nama}
-                          {(record as any).isAuto && (
-                            <span className="ml-2 text-[9px] font-bold text-rose-400 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100">Auto Alpa</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="flex items-center gap-1 text-xs font-bold text-slate-600">
-                            {record.role === 'Siswa' ? (
-                              <GraduationCap className="w-3.5 h-3.5 text-indigo-500" />
-                            ) : (
-                              <Users className="w-3.5 h-3.5 text-amber-500" />
+                          <div className="flex items-center gap-2">
+                            <span>{record.nama}</span>
+                            {(record as any).isAuto && (
+                              <span className="text-[9px] font-bold text-rose-400 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-100">Auto Alpa</span>
                             )}
-                            {record.role}
-                          </span>
+                          </div>
                         </td>
+
+                        {/* Kelas */}
                         <td className="py-3.5 px-4 font-bold text-slate-600">
                           {record.kelas || '-'}
                         </td>
-                        
-                        {/* Status Checkmarks */}
-                        <td className="py-3.5 px-4 text-center bg-emerald-50/5 border-x border-slate-50/50">
-                          {cat === 'hadir' ? (
-                            <div className="flex flex-col items-center justify-center">
-                              <Check className="w-4 h-4 text-emerald-600 stroke-[3] mx-auto" />
-                              {record.status !== 'Hadir' && (
-                                <span className="text-[8px] font-bold text-emerald-500 uppercase tracking-tight">{record.status}</span>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-slate-200">-</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 text-center bg-blue-50/5 border-r border-slate-50/50">
-                          {cat === 'izin' ? <Check className="w-4 h-4 text-blue-600 stroke-[3] mx-auto" /> : <span className="text-slate-200">-</span>}
-                        </td>
-                        <td className="py-3.5 px-4 text-center bg-amber-50/5 border-r border-slate-50/50">
-                          {cat === 'sakit' ? <Check className="w-4 h-4 text-amber-500 stroke-[3] mx-auto" /> : <span className="text-slate-200">-</span>}
-                        </td>
-                        <td className="py-3.5 px-4 text-center bg-rose-50/5 border-r border-slate-50/50">
-                          {cat === 'alpa' ? <Check className="w-4 h-4 text-rose-600 stroke-[3] mx-auto" /> : <span className="text-slate-200">-</span>}
+
+                        {/* Tipe (MASUK/PULANG) */}
+                        <td className="py-3.5 px-4 text-center">
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
+                            isMasuk 
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                              : 'bg-blue-50 text-blue-700 border-blue-200'
+                          }`}>
+                            {isMasuk ? <LogIn className="w-3 h-3" /> : <LogOut className="w-3 h-3" />}
+                            {record.tipe || 'MASUK'}
+                          </span>
                         </td>
 
-                        <td className="py-3.5 px-4 text-slate-500 font-medium max-w-xs truncate" title={record.keterangan}>
-                          <span className={(record as any).isAuto ? 'text-slate-400 italic text-[10px]' : ''}>
-                            {record.keterangan || '-'}
+                        {/* Status (Hadir/Ijin/Sakit/Alpa) */}
+                        <td className="py-3.5 px-4 text-center">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                            cat === 'hadir'
+                              ? 'bg-emerald-100/70 text-emerald-800'
+                              : cat === 'izin'
+                              ? 'bg-blue-100/70 text-blue-800'
+                              : cat === 'sakit'
+                              ? 'bg-amber-100/70 text-amber-800'
+                              : 'bg-rose-100/70 text-rose-800'
+                          }`}>
+                            {record.status || 'Hadir'}
                           </span>
+                        </td>
+
+                        {/* Sesi / Lokasi QR */}
+                        <td className="py-3.5 px-4 text-slate-600">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 bg-slate-50 px-2 py-0.5 rounded border border-slate-200/60">
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate max-w-[150px]" title={record.sesiLokasi || '-'}>
+                              {record.sesiLokasi || '-'}
+                            </span>
+                          </span>
+                        </td>
+
+                        {/* Sekolah / NPSN */}
+                        <td className="py-3.5 px-4 text-slate-500 font-medium text-xs">
+                          <div className="flex flex-col">
+                            <span className="text-[11px] font-bold text-slate-700 truncate max-w-[140px]" title={record.namaSekolah || '-'}>
+                              {record.namaSekolah || '-'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono">
+                              {record.npsn || NPSN_TARGET}
+                            </span>
+                          </div>
                         </td>
                       </tr>
                     );

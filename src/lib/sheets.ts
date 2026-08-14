@@ -1,7 +1,7 @@
-import { Siswa, Guru, SuratMasuk, SuratKeluar, AuditLog } from '../types';
+import { Siswa, Guru, SuratMasuk, SuratKeluar, AuditLog, Kehadiran } from '../types';
 
 // Default Spreadsheet ID provided by the user
-export const DEFAULT_SPREADSHEET_ID = '1KLIBbnXEhfeXoT0ztp06SY_rMWjumZZjJc7kvjt_chw';
+export const DEFAULT_SPREADSHEET_ID = '1MjNR4lAJf02-jfsoT51OPT-XegchiCruwZyYODdpPP0';
 
 export interface SpreadsheetMetadata {
   title: string;
@@ -34,7 +34,7 @@ export async function testAppsScriptConnection(url: string): Promise<{ success: 
         'Content-Type': 'text/plain;charset=utf-8',
       },
       body: JSON.stringify({
-        action: 'getMetadata',
+        action: 'ping',
         spreadsheetId: localStorage.getItem('edumaster_spreadsheet_id') || DEFAULT_SPREADSHEET_ID
       }),
     });
@@ -44,8 +44,8 @@ export async function testAppsScriptConnection(url: string): Promise<{ success: 
     }
 
     const result = await response.json();
-    if (result.success) {
-      return { success: true, title: result.data?.title || 'Google Sheets Terhubung' };
+    if (result.success !== false) {
+      return { success: true, title: result.spreadsheetTitle || result.data?.title || result.title || 'Google Sheets Terhubung' };
     } else {
       return { success: false, error: result.error || 'Gagal terhubung dengan database.' };
     }
@@ -62,7 +62,7 @@ export async function testAppsScriptConnection(url: string): Promise<{ success: 
  * Helper to call Google Apps Script Web App
  */
 async function callAppsScript(action: string, payload: any = {}): Promise<any> {
-  const url = localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec';
+  const url = localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec';
   if (!url) {
     throw new Error('URL Google Apps Script belum dikonfigurasi di Pengaturan.');
   }
@@ -103,11 +103,15 @@ async function callAppsScript(action: string, payload: any = {}): Promise<any> {
     throw new Error('Gagal memproses respon JSON dari Apps Script. Pastikan URL yang dimasukkan benar-benar URL Web App (berakhiran /exec), bukan URL Editor Apps Script atau tautan Google Sheets.');
   }
 
-  if (!result.success) {
+  if (result.success === false) {
     throw new Error(result.error || 'Terjadi kesalahan tidak diketahui di Google Apps Script.');
   }
 
-  return result.data;
+  if (result.data !== undefined) {
+    return result.data;
+  }
+
+  return result;
 }
 
 /**
@@ -115,59 +119,152 @@ async function callAppsScript(action: string, payload: any = {}): Promise<any> {
  */
 export async function getSpreadsheetMetadata(
   accessToken: string,
-  spreadsheetId: string
+  spreadsheetId: string = DEFAULT_SPREADSHEET_ID
 ): Promise<SpreadsheetMetadata> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   if (connectionMethod === 'apps_script') {
-    return callAppsScript('getMetadata');
+    try {
+      const res = await callAppsScript('getSpreadsheetMetadata');
+      if (res && (res.sheets || res.data?.sheets)) {
+        const rawSheets = res.sheets || res.data?.sheets || [];
+        return {
+          title: res.title || res.data?.title || 'Spreadsheet Database',
+          sheets: rawSheets.map((s: any) => ({
+            id: s.id ?? s.sheetId ?? 0,
+            title: s.title || s.name || ''
+          }))
+        };
+      }
+    } catch (e: any) {
+      console.warn('getSpreadsheetMetadata fallback to getMetadata:', e);
+      try {
+        const fallbackRes = await callAppsScript('getMetadata');
+        if (fallbackRes && (fallbackRes.sheets || fallbackRes.data?.sheets)) {
+          const rawSheets = fallbackRes.sheets || fallbackRes.data?.sheets || [];
+          return {
+            title: fallbackRes.title || fallbackRes.data?.title || 'Spreadsheet Database',
+            sheets: rawSheets.map((s: any) => ({
+              id: s.id ?? s.sheetId ?? 0,
+              title: s.title || s.name || ''
+            }))
+          };
+        }
+      } catch (err2) {
+        console.error('Apps Script metadata fetch fallback failed:', err2);
+      }
+    }
+
+    // Default safe metadata structure to prevent crashing
+    return {
+      title: 'Spreadsheet Database',
+      sheets: [
+        { id: 0, title: 'DATA SISWA' },
+        { id: 1, title: 'GURU' },
+        { id: 2, title: 'SURAT_MASUK' },
+        { id: 3, title: 'SURAT_KELUAR' },
+        { id: 4, title: 'AUDIT_LOG' },
+        { id: 5, title: 'Kehadiran' }
+      ]
+    };
   }
 
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=properties.title,sheets.properties.sheetId,sheets.properties.title`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gagal mengambil metadata Spreadsheet: ${response.statusText} (${errText})`);
+  // If using Sheets API without valid accessToken, return safe fallback instead of throwing 401
+  if (!accessToken) {
+    return {
+      title: 'Spreadsheet Database',
+      sheets: [
+        { id: 0, title: 'DATA SISWA' },
+        { id: 1, title: 'GURU' },
+        { id: 2, title: 'SURAT_MASUK' },
+        { id: 3, title: 'SURAT_KELUAR' },
+        { id: 4, title: 'AUDIT_LOG' },
+        { id: 5, title: 'Kehadiran' }
+      ]
+    };
   }
 
-  const data = await response.json();
-  return {
-    title: data.properties.title,
-    sheets: data.sheets.map((s: any) => ({
-      id: s.properties.sheetId,
-      title: s.properties.title,
-    })),
-  };
+  try {
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=properties.title,sheets.properties.sheetId,sheets.properties.title`;
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      console.warn(`Gagal mengambil metadata Spreadsheet: ${response.statusText} (${errText})`);
+      return {
+        title: 'Spreadsheet Database',
+        sheets: [
+          { id: 0, title: 'DATA SISWA' },
+          { id: 1, title: 'GURU' },
+          { id: 2, title: 'SURAT_MASUK' },
+          { id: 3, title: 'SURAT_KELUAR' },
+          { id: 4, title: 'AUDIT_LOG' },
+          { id: 5, title: 'Kehadiran' }
+        ]
+      };
+    }
+
+    const data = await response.json();
+    return {
+      title: data.properties?.title || 'Spreadsheet Database',
+      sheets: (data.sheets || []).map((s: any) => ({
+        id: s.properties?.sheetId ?? 0,
+        title: s.properties?.title || '',
+      })),
+    };
+  } catch (apiErr) {
+    console.warn('API error when getting metadata, falling back to safe metadata:', apiErr);
+    return {
+      title: 'Spreadsheet Database',
+      sheets: [
+        { id: 0, title: 'DATA SISWA' },
+        { id: 1, title: 'GURU' },
+        { id: 2, title: 'SURAT_MASUK' },
+        { id: 3, title: 'SURAT_KELUAR' },
+        { id: 4, title: 'AUDIT_LOG' },
+        { id: 5, title: 'Kehadiran' }
+      ]
+    };
+  }
 }
 
 /**
- * Ensure both "SISWA", "GURU", "SURAT_MASUK", and "SURAT_KELUAR" sheets exist. If they don't, create them.
+ * Ensure both "DATA SISWA", "GURU", "SURAT_MASUK", and "SURAT_KELUAR" sheets exist. If they don't, create them.
  */
 export async function ensureRequiredSheets(
   accessToken: string,
   spreadsheetId: string,
-  metadata: SpreadsheetMetadata
+  metadata?: SpreadsheetMetadata
 ): Promise<SpreadsheetMetadata> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
-  let currentMeta = metadata;
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
 
   if (connectionMethod === 'apps_script') {
     try {
-      currentMeta = await callAppsScript('ensureRequiredSheets');
+      await callAppsScript('ensureRequiredSheets');
     } catch (err) {
       console.warn('Gagal memanggil ensureRequiredSheets via Apps Script:', err);
     }
+    return getSpreadsheetMetadata(accessToken, spreadsheetId);
   }
 
-  const hasSiswa = currentMeta.sheets.some((s) => s.title === 'SISWA');
-  const hasGuru = currentMeta.sheets.some((s) => s.title === 'GURU');
-  const hasSuratMasuk = currentMeta.sheets.some((s) => s.title === 'SURAT_MASUK');
-  const hasSuratKeluar = currentMeta.sheets.some((s) => s.title === 'SURAT_KELUAR');
-  const hasAuditLog = currentMeta.sheets.some((s) => s.title === 'AUDIT_LOG');
+  let currentMeta = metadata || await getSpreadsheetMetadata(accessToken, spreadsheetId);
+  const sheetsList = Array.isArray(currentMeta?.sheets) ? currentMeta.sheets : [];
 
-  if (hasSiswa && hasGuru && hasSuratMasuk && hasSuratKeluar && hasAuditLog) {
+  const hasSiswa = sheetsList.some(
+    (s) => s.title && (s.title.toUpperCase() === 'DATA SISWA' || s.title.toUpperCase() === 'DATA_SISWA' || s.title.toUpperCase() === 'SISWA')
+  );
+  const hasGuru = sheetsList.some((s) => s.title && s.title.toUpperCase() === 'GURU');
+  const hasSuratMasuk = sheetsList.some((s) => s.title && s.title.toUpperCase() === 'SURAT_MASUK');
+  const hasSuratKeluar = sheetsList.some((s) => s.title && s.title.toUpperCase() === 'SURAT_KELUAR');
+  const hasAuditLog = sheetsList.some((s) => s.title && s.title.toUpperCase() === 'AUDIT_LOG');
+  const hasKehadiran = sheetsList.some((s) => s.title && s.title.toUpperCase() === 'KEHADIRAN');
+
+  if (hasSiswa && hasGuru && hasSuratMasuk && hasSuratKeluar && hasAuditLog && hasKehadiran) {
+    return currentMeta;
+  }
+
+  if (!accessToken) {
     return currentMeta;
   }
 
@@ -175,7 +272,7 @@ export async function ensureRequiredSheets(
   if (!hasSiswa) {
     requests.push({
       addSheet: {
-        properties: { title: 'SISWA' },
+        properties: { title: 'DATA SISWA' },
       },
     });
   }
@@ -207,27 +304,39 @@ export async function ensureRequiredSheets(
       },
     });
   }
+  if (!hasKehadiran) {
+    requests.push({
+      addSheet: {
+        properties: { title: 'Kehadiran' },
+      },
+    });
+  }
 
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ requests }),
-  });
+  try {
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ requests }),
+    });
 
-  if (!response.ok) {
-    const errText = await response.text();
-    console.warn(`Gagal membuat lembar data (sheets) baru via API fallback: ${errText}`);
-  } else {
-    // Initialize headers for any newly created sheets
-    if (!hasSiswa) await initializeSheetHeaders(accessToken, spreadsheetId, 'SISWA');
-    if (!hasGuru) await initializeSheetHeaders(accessToken, spreadsheetId, 'GURU');
-    if (!hasSuratMasuk) await initializeSheetHeaders(accessToken, spreadsheetId, 'SURAT_MASUK');
-    if (!hasSuratKeluar) await initializeSheetHeaders(accessToken, spreadsheetId, 'SURAT_KELUAR');
-    if (!hasAuditLog) await initializeSheetHeaders(accessToken, spreadsheetId, 'AUDIT_LOG');
+    if (!response.ok) {
+      const errText = await response.text();
+      console.warn(`Gagal membuat lembar data (sheets) baru via API fallback: ${errText}`);
+    } else {
+      // Initialize headers for any newly created sheets
+      if (!hasSiswa) await initializeSheetHeaders(accessToken, spreadsheetId, 'DATA SISWA');
+      if (!hasGuru) await initializeSheetHeaders(accessToken, spreadsheetId, 'GURU');
+      if (!hasSuratMasuk) await initializeSheetHeaders(accessToken, spreadsheetId, 'SURAT_MASUK');
+      if (!hasSuratKeluar) await initializeSheetHeaders(accessToken, spreadsheetId, 'SURAT_KELUAR');
+      if (!hasAuditLog) await initializeSheetHeaders(accessToken, spreadsheetId, 'AUDIT_LOG');
+      if (!hasKehadiran) await initializeSheetHeaders(accessToken, spreadsheetId, 'Kehadiran');
+    }
+  } catch (batchErr) {
+    console.warn('Batch update sheet creation error:', batchErr);
   }
 
   // Refresh and return new metadata
@@ -240,7 +349,7 @@ export async function ensureRequiredSheets(
 export async function initializeSheetHeaders(
   accessToken: string,
   spreadsheetId: string,
-  sheetName: 'SISWA' | 'GURU' | 'SURAT_MASUK' | 'SURAT_KELUAR' | 'AUDIT_LOG'
+  sheetName: 'DATA SISWA' | 'SISWA' | 'GURU' | 'SURAT_MASUK' | 'SURAT_KELUAR' | 'AUDIT_LOG' | 'Kehadiran' | 'KEHADIRAN' | string
 ): Promise<void> {
   const siswaHeaders = [
     'NISN',
@@ -296,18 +405,35 @@ export async function initializeSheetHeaders(
     'Detail',
   ];
 
+  const kehadiranHeaders = [
+    'ID Log',
+    'NISN (UID)',
+    'Nama Siswa',
+    'Kelas',
+    'Waktu Absen',
+    'Tipe (MASUK/PULANG)',
+    'Status (Hadir/Ijin/Sakit/Alpa)',
+    'Nama Sesi / Lokasi QR',
+    'NPSN Sekolah',
+    'Nama Sekolah',
+  ];
+
   let headers = siswaHeaders;
-  if (sheetName === 'GURU') {
+  const upperSheet = sheetName.toUpperCase();
+  if (upperSheet === 'GURU') {
     headers = guruHeaders;
-  } else if (sheetName === 'SURAT_MASUK') {
+  } else if (upperSheet === 'SURAT_MASUK') {
     headers = suratMasukHeaders;
-  } else if (sheetName === 'SURAT_KELUAR') {
+  } else if (upperSheet === 'SURAT_KELUAR') {
     headers = suratKeluarHeaders;
-  } else if (sheetName === 'AUDIT_LOG') {
+  } else if (upperSheet === 'AUDIT_LOG') {
     headers = auditLogHeaders;
+  } else if (upperSheet === 'KEHADIRAN') {
+    headers = kehadiranHeaders;
   }
 
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${sheetName}!A1:Z1?valueInputOption=USER_ENTERED`;
+  const safeRange = sheetName.includes(' ') ? `'${sheetName}'!A1:Z1` : `${sheetName}!A1:Z1`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(safeRange)}?valueInputOption=USER_ENTERED`;
   await fetch(url, {
     method: 'PUT',
     headers: {
@@ -319,26 +445,80 @@ export async function initializeSheetHeaders(
 }
 
 /**
+ * Helper to determine the student sheet title (prefers 'DATA SISWA', falls back to 'SISWA', 'DATA_SISWA', etc.)
+ */
+export async function getSiswaSheetTitle(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<string> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  if (connectionMethod === 'apps_script') {
+    try {
+      const meta = await callAppsScript('ensureRequiredSheets');
+      if (meta && meta.sheets) {
+        const found = meta.sheets.find(
+          (s: any) => s.title.toUpperCase() === 'DATA SISWA' || s.title.toUpperCase() === 'DATA_SISWA'
+        );
+        if (found) return found.title;
+        const foundSiswa = meta.sheets.find((s: any) => s.title.toUpperCase() === 'SISWA');
+        if (foundSiswa) return foundSiswa.title;
+      }
+    } catch (e) {
+      // ignore
+    }
+  } else {
+    try {
+      const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
+      const res = await fetch(metaUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (res.ok) {
+        const meta = await res.json();
+        const sheets = meta.sheets || [];
+        const found = sheets.find(
+          (s: any) =>
+            s.properties?.title?.toUpperCase() === 'DATA SISWA' ||
+            s.properties?.title?.toUpperCase() === 'DATA_SISWA'
+        );
+        if (found) return found.properties.title;
+        const foundSiswa = sheets.find(
+          (s: any) => s.properties?.title?.toUpperCase() === 'SISWA'
+        );
+        if (foundSiswa) return foundSiswa.properties.title;
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+  return 'DATA SISWA';
+}
+
+/**
  * Fetch all students (Siswa) from the spreadsheet and map columns dynamically.
  */
 export async function fetchSiswa(
   accessToken: string,
   spreadsheetId: string
 ): Promise<Siswa[]> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
 
   let rows: string[][] | undefined;
   let rawHeaders: string[] = [];
 
+  // Determine the effective student sheet title (prefers 'DATA SISWA', falls back to 'SISWA')
+  const sheetTitle = await getSiswaSheetTitle(accessToken, spreadsheetId);
+  const sheetRangePrefix = sheetTitle.includes(' ') ? `'${sheetTitle}'!` : `${sheetTitle}!`;
+
   // 1. Fetch full headers first (A1:BN1)
   try {
+    const headerRange = `${sheetRangePrefix}A1:BN1`;
     if (connectionMethod === 'apps_script') {
-      const headerData = await callAppsScript('fetchRange', { range: 'SISWA!A1:BN1' });
+      const headerData = await callAppsScript('fetchRange', { range: headerRange });
       if (headerData && headerData.values && headerData.values[0]) {
         rawHeaders = headerData.values[0];
       }
     } else {
-      const headerUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/SISWA!A1:BN1`;
+      const headerUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(headerRange)}`;
       const headerResponse = await fetch(headerUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
@@ -350,7 +530,7 @@ export async function fetchSiswa(
       }
     }
   } catch (err) {
-    console.warn('Gagal memuat header penuh SISWA!A1:BN1:', err);
+    console.warn(`Gagal memuat header penuh ${sheetRangePrefix}A1:BN1:`, err);
   }
 
   // Helper function to convert numeric column index to Google Sheets A-Z column letter
@@ -371,9 +551,9 @@ export async function fetchSiswa(
   const waliLetter = targetIdxWali > 8 ? getColLetter(targetIdxWali) : null;
   const kelasLetter = targetIdxKelas > 8 ? getColLetter(targetIdxKelas) : null;
 
-  const rangesToFetch = ['SISWA!A1:I1000'];
-  if (waliLetter) rangesToFetch.push(`SISWA!${waliLetter}1:${waliLetter}1000`);
-  if (kelasLetter) rangesToFetch.push(`SISWA!${kelasLetter}1:${kelasLetter}1000`);
+  const rangesToFetch = [`${sheetRangePrefix}A1:I1000`];
+  if (waliLetter) rangesToFetch.push(`${sheetRangePrefix}${waliLetter}1:${waliLetter}1000`);
+  if (kelasLetter) rangesToFetch.push(`${sheetRangePrefix}${kelasLetter}1:${kelasLetter}1000`);
 
   let rowsA_I: string[][] = [];
   let rowsY: string[][] = [];
@@ -386,16 +566,16 @@ export async function fetchSiswa(
       const results = await Promise.all(fetchPromises);
       rowsA_I = results[0]?.values || [];
       if (waliLetter) {
-        const idx = rangesToFetch.indexOf(`SISWA!${waliLetter}1:${waliLetter}1000`);
+        const idx = rangesToFetch.indexOf(`${sheetRangePrefix}${waliLetter}1:${waliLetter}1000`);
         rowsY = results[idx]?.values || [];
       }
       if (kelasLetter) {
-        const idx = rangesToFetch.indexOf(`SISWA!${kelasLetter}1:${kelasLetter}1000`);
+        const idx = rangesToFetch.indexOf(`${sheetRangePrefix}${kelasLetter}1:${kelasLetter}1000`);
         rowsAQ = results[idx]?.values || [];
       }
     } catch (err) {
-      console.warn('Gagal memuat range kolom teroptimasi via Apps Script, mencba fallback A1:AQ1000...', err);
-      const data = await callAppsScript('fetchRange', { range: 'SISWA!A1:AQ1000' });
+      console.warn(`Gagal memuat range kolom teroptimasi via Apps Script, mencoba fallback A1:AQ1000...`, err);
+      const data = await callAppsScript('fetchRange', { range: `${sheetRangePrefix}A1:AQ1000` });
       rowsA_I = data.values || [];
     }
   } else {
@@ -411,19 +591,19 @@ export async function fetchSiswa(
         const valueRanges = data.valueRanges || [];
         rowsA_I = valueRanges[0]?.values || [];
         if (waliLetter) {
-          const idx = rangesToFetch.indexOf(`SISWA!${waliLetter}1:${waliLetter}1000`);
+          const idx = rangesToFetch.indexOf(`${sheetRangePrefix}${waliLetter}1:${waliLetter}1000`);
           rowsY = valueRanges[idx]?.values || [];
         }
         if (kelasLetter) {
-          const idx = rangesToFetch.indexOf(`SISWA!${kelasLetter}1:${kelasLetter}1000`);
+          const idx = rangesToFetch.indexOf(`${sheetRangePrefix}${kelasLetter}1:${kelasLetter}1000`);
           rowsAQ = valueRanges[idx]?.values || [];
         }
       } else {
         throw new Error(`BatchGet failed: ${response.statusText}`);
       }
     } catch (err) {
-      console.warn('Gagal memuat range kolom teroptimasi via batchGet, mencoba fallback range A1:AQ1000...', err);
-      const range = 'SISWA!A1:AQ1000';
+      console.warn(`Gagal memuat range kolom teroptimasi via batchGet, mencoba fallback range A1:AQ1000...`, err);
+      const range = `${sheetRangePrefix}A1:AQ1000`;
       const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -481,7 +661,7 @@ export async function fetchSiswa(
   if (!rows || rows.length === 0) {
     if (connectionMethod === 'apps_script') return [];
     // Empty sheet, initialize with headers
-    await initializeSheetHeaders(accessToken, spreadsheetId, 'SISWA');
+    await initializeSheetHeaders(accessToken, spreadsheetId, sheetTitle);
     return [];
   }
 
@@ -544,10 +724,13 @@ export async function fetchSiswa(
 export async function fetchSiswaDetail(
   accessToken: string,
   spreadsheetId: string,
-  rowNumber: number
+  rowNumber: number,
+  sheetName?: string
 ): Promise<string[]> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
-  const range = `SISWA!A${rowNumber}:BN${rowNumber}`;
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  const effectiveSheet = sheetName || (await getSiswaSheetTitle(accessToken, spreadsheetId));
+  const sheetRangePrefix = effectiveSheet.includes(' ') ? `'${effectiveSheet}'!` : `${effectiveSheet}!`;
+  const range = `${sheetRangePrefix}A${rowNumber}:BN${rowNumber}`;
   
   if (connectionMethod === 'apps_script') {
     const data = await callAppsScript('fetchRange', { range });
@@ -616,7 +799,7 @@ export async function fetchGuru(
   accessToken: string,
   spreadsheetId: string
 ): Promise<Guru[]> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
 
   let rows: string[][] | undefined;
 
@@ -783,16 +966,19 @@ export async function addSiswa(
   spreadsheetId: string,
   student: Siswa
 ): Promise<void> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  const sheetName = await getSiswaSheetTitle(accessToken, spreadsheetId);
+
   if (connectionMethod === 'apps_script') {
     await callAppsScript('appendRow', {
-      sheetName: 'SISWA',
+      sheetName: sheetName,
       values: [buildSiswaRow(student)]
     });
     return;
   }
 
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/SISWA!A1:append?valueInputOption=USER_ENTERED`;
+  const safeRange = sheetName.includes(' ') ? `'${sheetName}'!A1` : `${sheetName}!A1`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(safeRange)}:append?valueInputOption=USER_ENTERED`;
   const response = await fetch(url, {
     method: 'POST',
     headers: {
@@ -822,22 +1008,23 @@ export async function updateSiswa(
     throw new Error('Gagal memperbarui siswa: nomor baris (rowNumber) tidak ditemukan');
   }
 
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  const sheetName = await getSiswaSheetTitle(accessToken, spreadsheetId);
+  const rowData = buildSiswaRow(student);
+  const colLetter = getColumnLetter(rowData.length - 1);
+  const safeRange = sheetName.includes(' ')
+    ? `'${sheetName}'!A${student.rowNumber}:${colLetter}${student.rowNumber}`
+    : `${sheetName}!A${student.rowNumber}:${colLetter}${student.rowNumber}`;
+
   if (connectionMethod === 'apps_script') {
-    const rowData = buildSiswaRow(student);
-    const colLetter = getColumnLetter(rowData.length - 1);
-    const range = `SISWA!A${student.rowNumber}:${colLetter}${student.rowNumber}`;
     await callAppsScript('updateRange', {
-      range,
+      range: safeRange,
       values: [rowData]
     });
     return;
   }
 
-  const rowData = buildSiswaRow(student);
-  const colLetter = getColumnLetter(rowData.length - 1);
-  const range = `SISWA!A${student.rowNumber}:${colLetter}${student.rowNumber}`;
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(safeRange)}?valueInputOption=USER_ENTERED`;
   const response = await fetch(url, {
     method: 'PUT',
     headers: {
@@ -863,7 +1050,7 @@ export async function addGuru(
   spreadsheetId: string,
   teacher: Guru
 ): Promise<void> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   if (connectionMethod === 'apps_script') {
     await callAppsScript('appendRow', {
       sheetName: 'GURU',
@@ -902,7 +1089,7 @@ export async function updateGuru(
     throw new Error('Gagal memperbarui guru: nomor baris (rowNumber) tidak ditemukan');
   }
 
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   if (connectionMethod === 'apps_script') {
     const rowData = buildGuruRow(teacher);
     const colLetter = getColumnLetter(rowData.length - 1);
@@ -944,10 +1131,10 @@ export async function deleteRow(
   sheetId: number,
   rowNumber: number
 ): Promise<void> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   if (connectionMethod === 'apps_script') {
     // Resolve sheetName based on sheetId
-    let sheetName = 'SISWA';
+    let sheetName = 'DATA SISWA';
     if (sheetId === 1 || sheetId === 1045230983) { // Fallbacks or matches
       sheetName = 'GURU';
     }
@@ -1000,7 +1187,7 @@ export async function fetchSuratMasuk(
   accessToken: string,
   spreadsheetId: string
 ): Promise<SuratMasuk[]> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
 
   let rows: string[][] | undefined;
 
@@ -1062,7 +1249,7 @@ export async function fetchSuratKeluar(
   accessToken: string,
   spreadsheetId: string
 ): Promise<SuratKeluar[]> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
 
   let rows: string[][] | undefined;
 
@@ -1169,7 +1356,7 @@ export async function addSuratMasuk(
   spreadsheetId: string,
   surat: SuratMasuk
 ): Promise<void> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   if (connectionMethod === 'apps_script') {
     await callAppsScript('appendRow', {
       sheetName: 'SURAT_MASUK',
@@ -1208,7 +1395,7 @@ export async function updateSuratMasuk(
     throw new Error('Gagal memperbarui surat masuk: nomor baris tidak ditemukan');
   }
 
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   if (connectionMethod === 'apps_script') {
     const rowData = buildSuratMasukRow(surat);
     const colLetter = getColumnLetter(rowData.length - 1);
@@ -1249,7 +1436,7 @@ export async function addSuratKeluar(
   spreadsheetId: string,
   surat: SuratKeluar
 ): Promise<void> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   if (connectionMethod === 'apps_script') {
     await callAppsScript('appendRow', {
       sheetName: 'SURAT_KELUAR',
@@ -1288,7 +1475,7 @@ export async function updateSuratKeluar(
     throw new Error('Gagal memperbarui surat keluar: nomor baris tidak ditemukan');
   }
 
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   if (connectionMethod === 'apps_script') {
     const rowData = buildSuratKeluarRow(surat);
     const colLetter = getColumnLetter(rowData.length - 1);
@@ -1329,7 +1516,7 @@ export async function addAuditLog(
   spreadsheetId: string,
   log: Omit<AuditLog, 'rowNumber'>
 ): Promise<void> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   const rowData = [
     log.timestamp,
     log.userEmail,
@@ -1432,7 +1619,7 @@ export async function fetchAuditLogs(
   accessToken: string,
   spreadsheetId: string
 ): Promise<AuditLog[]> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   let rows: string[][] | undefined;
 
   try {
@@ -1558,7 +1745,7 @@ export async function clearAuditLogs(
   accessToken: string,
   spreadsheetId: string
 ): Promise<void> {
-  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
 
   try {
     if (connectionMethod === 'apps_script') {
@@ -1602,6 +1789,518 @@ export async function clearAuditLogs(
   } catch (err) {
     console.error('Error clearing audit logs:', err);
     throw err;
+  }
+}
+
+/**
+ * Helper to normalize date string to YYYY-MM-DD
+ */
+function normalizeDateString(dateStr: string): string {
+  if (!dateStr) {
+    return new Date().toISOString().split('T')[0];
+  }
+  const clean = dateStr.trim();
+  
+  // YYYY-MM-DD
+  if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(clean)) {
+    const [y, m, d] = clean.split('-');
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  
+  // DD/MM/YYYY or DD-MM-YYYY
+  const dmyMatch = clean.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmyMatch) {
+    const [, d, m, y] = dmyMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  
+  // YYYY/MM/DD
+  const ymdMatch = clean.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (ymdMatch) {
+    const [, y, m, d] = ymdMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+
+  // Fallback try Date.parse
+  const parsed = new Date(clean);
+  if (!isNaN(parsed.getTime())) {
+    const yyyy = parsed.getFullYear();
+    const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+    const dd = String(parsed.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  return clean;
+}
+
+/**
+ * Parse Waktu Absen timestamp (string, number, Date, or Unix epoch in milliseconds) into { tanggal: YYYY-MM-DD, waktu: HH:mm:ss, formatted, timestampMs }
+ */
+export function parseWaktuAbsen(waktuInput: any): { 
+  tanggal: string; 
+  waktu: string; 
+  formatted: string;
+  timestampMs?: number;
+} {
+  if (waktuInput === null || waktuInput === undefined || waktuInput === '') {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const hh = String(now.getHours()).padStart(2, '0');
+    const min = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    return { 
+      tanggal: `${yyyy}-${mm}-${dd}`, 
+      waktu: `${hh}:${min}:${ss}`, 
+      formatted: `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`,
+      timestampMs: now.getTime()
+    };
+  }
+
+  // 1. If already a Date object
+  if (waktuInput instanceof Date) {
+    if (!isNaN(waktuInput.getTime())) {
+      const yyyy = waktuInput.getFullYear();
+      const mm = String(waktuInput.getMonth() + 1).padStart(2, '0');
+      const dd = String(waktuInput.getDate()).padStart(2, '0');
+      const hh = String(waktuInput.getHours()).padStart(2, '0');
+      const min = String(waktuInput.getMinutes()).padStart(2, '0');
+      const ss = String(waktuInput.getSeconds()).padStart(2, '0');
+      return {
+        tanggal: `${yyyy}-${mm}-${dd}`,
+        waktu: `${hh}:${min}:${ss}`,
+        formatted: `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`,
+        timestampMs: waktuInput.getTime()
+      };
+    }
+  }
+
+  const str = String(waktuInput).trim();
+
+  // 2. Numeric / Exponential String: Unix Epoch Milliseconds / Seconds / Sheets Serial Date
+  if (/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(str)) {
+    const num = Number(str);
+    if (!isNaN(num)) {
+      let dateObj: Date | null = null;
+      if (num > 100000000000) {
+        // Unix Epoch in Milliseconds (e.g. 1723594800000)
+        dateObj = new Date(num);
+      } else if (num > 1000000000) {
+        // Unix Epoch in Seconds (e.g. 1723594800)
+        dateObj = new Date(num * 1000);
+      } else if (num > 20000 && num < 100000) {
+        // Sheets serial day number (days since 1899-12-30)
+        dateObj = new Date(Math.round((num - 25569) * 86400 * 1000));
+      }
+
+      if (dateObj && !isNaN(dateObj.getTime())) {
+        const yyyy = dateObj.getFullYear();
+        const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const dd = String(dateObj.getDate()).padStart(2, '0');
+        const hh = String(dateObj.getHours()).padStart(2, '0');
+        const min = String(dateObj.getMinutes()).padStart(2, '0');
+        const ss = String(dateObj.getSeconds()).padStart(2, '0');
+        return {
+          tanggal: `${yyyy}-${mm}-${dd}`,
+          waktu: `${hh}:${min}:${ss}`,
+          formatted: `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`,
+          timestampMs: dateObj.getTime()
+        };
+      }
+    }
+  }
+
+  // 3. ISO string with T (e.g., 2026-08-14T07:15:30.000Z or 2026-08-14T07:15:30)
+  if (str.includes('T')) {
+    const parsedDate = new Date(str);
+    if (!isNaN(parsedDate.getTime())) {
+      const yyyy = parsedDate.getFullYear();
+      const mm = String(parsedDate.getMonth() + 1).padStart(2, '0');
+      const dd = String(parsedDate.getDate()).padStart(2, '0');
+      const hh = String(parsedDate.getHours()).padStart(2, '0');
+      const min = String(parsedDate.getMinutes()).padStart(2, '0');
+      const ss = String(parsedDate.getSeconds()).padStart(2, '0');
+      return {
+        tanggal: `${yyyy}-${mm}-${dd}`,
+        waktu: `${hh}:${min}:${ss}`,
+        formatted: `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`,
+        timestampMs: parsedDate.getTime()
+      };
+    }
+    const parts = str.split('T');
+    const datePart = normalizeDateString(parts[0]);
+    const timePart = parts[1].split('.')[0].replace('Z', '');
+    const dateParsed = new Date(`${datePart}T${timePart}`);
+    return {
+      tanggal: datePart,
+      waktu: timePart,
+      formatted: `${datePart} ${timePart}`.trim(),
+      timestampMs: !isNaN(dateParsed.getTime()) ? dateParsed.getTime() : undefined
+    };
+  }
+
+  // 4. Standard Date & Time with space: "2026-08-14 07:15:30" or "14/08/2026 07:15:30"
+  const spaceParts = str.split(/\s+/);
+  if (spaceParts.length >= 2) {
+    const datePartRaw = spaceParts[0];
+    const timePartRaw = spaceParts.slice(1).join(' ');
+    const tanggal = normalizeDateString(datePartRaw);
+    const timeClean = timePartRaw.replace(/[^0-9:]/g, '');
+    const formatted = `${tanggal} ${timeClean || timePartRaw}`.trim();
+    const dateParsed = new Date(`${tanggal}T${timeClean || '00:00:00'}`);
+    return {
+      tanggal,
+      waktu: timeClean || timePartRaw,
+      formatted,
+      timestampMs: !isNaN(dateParsed.getTime()) ? dateParsed.getTime() : undefined
+    };
+  }
+
+  // 5. Try parsing using Date constructor directly
+  const parsedFallback = new Date(str);
+  if (!isNaN(parsedFallback.getTime())) {
+    const yyyy = parsedFallback.getFullYear();
+    const mm = String(parsedFallback.getMonth() + 1).padStart(2, '0');
+    const dd = String(parsedFallback.getDate()).padStart(2, '0');
+    const hh = String(parsedFallback.getHours()).padStart(2, '0');
+    const min = String(parsedFallback.getMinutes()).padStart(2, '0');
+    const ss = String(parsedFallback.getSeconds()).padStart(2, '0');
+    return {
+      tanggal: `${yyyy}-${mm}-${dd}`,
+      waktu: `${hh}:${min}:${ss}`,
+      formatted: `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`,
+      timestampMs: parsedFallback.getTime()
+    };
+  }
+
+  // 6. Only date string
+  const normalized = normalizeDateString(str);
+  const dateParsed = new Date(normalized);
+  return {
+    tanggal: normalized,
+    waktu: '',
+    formatted: normalized,
+    timestampMs: !isNaN(dateParsed.getTime()) ? dateParsed.getTime() : undefined
+  };
+}
+
+/**
+ * Fetch all attendance records (Kehadiran) from the "Kehadiran" sheet in Google Spreadsheet.
+ * Columns:
+ * 1. ID Log
+ * 2. NISN (UID)
+ * 3. Nama Siswa
+ * 4. Kelas
+ * 5. Waktu Absen (Epoch Unix timestamp dalam milidetik)
+ * 6. Tipe (MASUK/PULANG)
+ * 7. Status (Hadir/Ijin/Sakit/Alpa)
+ * 8. Nama Sesi / Lokasi QR
+ * 9. NPSN Sekolah
+ * 10. Nama Sekolah
+ */
+export async function fetchKehadiran(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<Kehadiran[]> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  let rows: string[][] | undefined;
+
+  const targetSheetNames = ['Kehadiran', 'KEHADIRAN', 'kehadiran'];
+
+  if (connectionMethod === 'apps_script') {
+    let success = false;
+    for (const sName of targetSheetNames) {
+      try {
+        const data = await callAppsScript('fetchRange', { range: `${sName}!A1:AZ5000` });
+        if (data && data.values && data.values.length > 0) {
+          rows = data.values;
+          success = true;
+          break;
+        }
+      } catch (e) {
+        // Try next sheet name variant
+      }
+    }
+  } else {
+    for (const sName of targetSheetNames) {
+      try {
+        const range = `${sName}!A1:AZ5000`;
+        const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
+        const response = await fetch(url, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          if (data && data.values && data.values.length > 0) {
+            rows = data.values as string[][];
+            break;
+          }
+        }
+      } catch (err) {
+        console.warn(`Gagal fetch sheet ${sName}:`, err);
+      }
+    }
+  }
+
+  // If no sheet data found, try initializing or loading cached
+  if (!rows || rows.length === 0) {
+    if (accessToken) {
+      try {
+        await initializeSheetHeaders(accessToken, spreadsheetId, 'Kehadiran');
+      } catch (e) {}
+    }
+    const cached = localStorage.getItem(`edumaster_kehadiran_sheet_${spreadsheetId}`);
+    if (cached) {
+      try {
+        return JSON.parse(cached);
+      } catch (e) {}
+    }
+    return [];
+  }
+
+  const rawHeaders = rows[0] || [];
+  const normalizedHeaders = rawHeaders.map(h => normalizeHeader(h || ''));
+
+  // Fuzzy header lookup
+  const findColIndex = (predicates: string[], defaultIdx: number): number => {
+    for (let i = 0; i < normalizedHeaders.length; i++) {
+      const h = normalizedHeaders[i];
+      if (predicates.some(p => h.includes(p) || p.includes(h))) {
+        return i;
+      }
+    }
+    return defaultIdx;
+  };
+
+  const idLogIdx = findColIndex(['idlog', 'id_log', 'logid', 'id'], 0);
+  const nisnIdx = findColIndex(['nisnuid', 'nisn(uid)', 'nisn', 'uid', 'nomorinduk', 'nis'], 1);
+  const namaIdx = findColIndex(['namasiswa', 'namamurid', 'nama', 'namalengkap'], 2);
+  const kelasIdx = findColIndex(['kelas', 'class', 'rombel'], 3);
+  const waktuAbsenIdx = findColIndex(['waktuabsen', 'waktu', 'timestamp', 'tanggalabsen', 'waktupresensi', 'tanggal', 'epoch'], 4);
+  const tipeIdx = findColIndex(['tipemasukpulang', 'tipe(masuk/pulang)', 'tipe', 'masuk/pulang', 'type'], 5);
+  const statusIdx = findColIndex(['statushadirijinsakitalpa', 'status(hadir/ijin/sakit/alpa)', 'status', 'statushadir', 'kehadiran'], 6);
+  const sesiLokasiIdx = findColIndex(['namasesilokasiqr', 'namasesi/lokasiqr', 'namasesi', 'lokasiqr', 'lokasi', 'sesi'], 7);
+  const npsnIdx = findColIndex(['npsnsekolah', 'npsn', 'npsn_sekolah'], 8);
+  const namaSekolahIdx = findColIndex(['namasekolah', 'nama_sekolah', 'sekolah', 'instansi'], 9);
+
+  const records: Kehadiran[] = [];
+
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.length === 0 || row.every(cell => !cell || !cell.trim())) continue;
+
+    const getValue = (idx: number, fallback = ''): string => {
+      if (idx >= 0 && idx < row.length && row[idx] !== undefined && row[idx] !== null) {
+        return String(row[idx]).trim();
+      }
+      return fallback;
+    };
+
+    const idLog = getValue(idLogIdx, `LOG-${i}`);
+    const nisn = getValue(nisnIdx, '');
+    const namaSiswa = getValue(namaIdx, 'Siswa Tanpa Nama');
+    const kelas = getValue(kelasIdx, '-');
+    const waktuAbsenRaw = getValue(waktuAbsenIdx, '');
+    const tipe = getValue(tipeIdx, 'MASUK');
+    const statusRaw = getValue(statusIdx, 'Hadir');
+    const sesiLokasi = getValue(sesiLokasiIdx, '-');
+    const npsn = getValue(npsnIdx, '20530923');
+    const namaSekolah = getValue(namaSekolahIdx, '-');
+
+    const { tanggal, waktu, formatted, timestampMs } = parseWaktuAbsen(waktuAbsenRaw);
+
+    // Normalize status format
+    let statusFormatted = statusRaw;
+    const lowerStatus = statusRaw.toLowerCase();
+    if (lowerStatus.includes('hadir') || lowerStatus.includes('tepat') || lowerStatus.includes('terlambat')) {
+      statusFormatted = statusRaw.toLowerCase().includes('terlambat') ? 'Terlambat' : 'Hadir';
+    } else if (lowerStatus.includes('ijin') || lowerStatus.includes('izin')) {
+      statusFormatted = 'Izin';
+    } else if (lowerStatus.includes('sakit')) {
+      statusFormatted = 'Sakit';
+    } else if (lowerStatus.includes('alpa') || lowerStatus.includes('alfa') || lowerStatus.includes('absen')) {
+      statusFormatted = 'Alpa';
+    }
+
+    records.push({
+      id: idLog || `LOG-${timestampMs || i}`,
+      nisn: nisn || idLog,
+      nama: namaSiswa,
+      kelas: kelas || '-',
+      waktuAbsen: formatted || `${tanggal} ${waktu}`.trim(),
+      timestampMs: timestampMs,
+      tanggal: tanggal,
+      waktu: waktu,
+      tipe: tipe || 'MASUK',
+      status: statusFormatted,
+      sesiLokasi: sesiLokasi,
+      npsn: npsn,
+      namaSekolah: namaSekolah,
+      role: 'Siswa',
+      keterangan: `${tipe ? `Tipe: ${tipe}` : ''}${sesiLokasi && sesiLokasi !== '-' ? ` | Lokasi: ${sesiLokasi}` : ''}`.trim(),
+      createdAt: formatted || `${tanggal} ${waktu}`,
+      rowNumber: i + 1,
+      rawRow: row,
+      studentNisn: nisn,
+      uid: nisn,
+    });
+  }
+
+  // Cache to localStorage
+  try {
+    localStorage.setItem(`edumaster_kehadiran_sheet_${spreadsheetId}`, JSON.stringify(records));
+  } catch (e) {}
+
+  return records;
+}
+
+/**
+ * Build correct array row for Kehadiran sheet with Unix Epoch in Milliseconds for timestamp.
+ */
+function buildKehadiranRow(record: Kehadiran): any[] {
+  let row: any[] = [];
+  if (record.rawRow && record.rawRow.length > 0) {
+    row = [...record.rawRow];
+  } else {
+    row = Array(12).fill('');
+  }
+
+  // Determine epoch timestamp in milliseconds
+  let epochMs: number = Date.now();
+  if (record.timestampMs && typeof record.timestampMs === 'number' && record.timestampMs > 0) {
+    epochMs = record.timestampMs;
+  } else if (record.waktuAbsen) {
+    const parsed = parseWaktuAbsen(record.waktuAbsen);
+    if (parsed.timestampMs) {
+      epochMs = parsed.timestampMs;
+    }
+  } else if (record.tanggal) {
+    const combined = `${record.tanggal} ${record.waktu || '00:00:00'}`;
+    const p2 = new Date(combined).getTime();
+    if (!isNaN(p2)) epochMs = p2;
+  }
+
+  row[0] = record.id || `LOG-${epochMs}`;
+  row[1] = record.nisn || (record as any).studentNisn || (record as any).uid || '';
+  row[2] = record.nama;
+  row[3] = record.kelas || '-';
+  row[4] = epochMs; // Waktu Absen in epoch unix milliseconds
+  row[5] = record.tipe || 'MASUK';
+  row[6] = record.status || 'Hadir';
+  row[7] = record.sesiLokasi || '-';
+  row[8] = record.npsn || '20530923';
+  row[9] = record.namaSekolah || '-';
+  return row;
+}
+
+/**
+ * Add a new attendance entry to the Kehadiran sheet.
+ */
+export async function addKehadiran(
+  accessToken: string,
+  spreadsheetId: string,
+  record: Kehadiran
+): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('appendRow', {
+      sheetName: 'Kehadiran',
+      values: [buildKehadiranRow(record)]
+    });
+    return;
+  }
+
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Kehadiran!A1:append?valueInputOption=USER_ENTERED`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      values: [buildKehadiranRow(record)],
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Gagal menambahkan data kehadiran ke Google Sheet: ${text}`);
+  }
+}
+
+/**
+ * Update an existing attendance record in Kehadiran sheet.
+ */
+export async function updateKehadiran(
+  accessToken: string,
+  spreadsheetId: string,
+  record: Kehadiran
+): Promise<void> {
+  if (!record.rowNumber) {
+    throw new Error('Gagal memperbarui data kehadiran: nomor baris tidak ditemukan');
+  }
+
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  const rowData = buildKehadiranRow(record);
+  const colLetter = getColumnLetter(rowData.length - 1);
+  const range = `Kehadiran!A${record.rowNumber}:${colLetter}${record.rowNumber}`;
+
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('updateRange', {
+      range,
+      values: [rowData]
+    });
+    return;
+  }
+
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`;
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      values: [rowData],
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Gagal memperbarui data kehadiran di Google Sheet: ${text}`);
+  }
+}
+
+/**
+ * Delete an attendance record from Kehadiran sheet.
+ */
+export async function deleteKehadiran(
+  accessToken: string,
+  spreadsheetId: string,
+  rowNumber: number
+): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('deleteRow', {
+      sheetName: 'Kehadiran',
+      rowIndex: rowNumber,
+    });
+    return;
+  }
+
+  // Clear the row
+  const range = `Kehadiran!A${rowNumber}:J${rowNumber}`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}:clear`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Gagal menghapus data kehadiran: ${text}`);
   }
 }
 

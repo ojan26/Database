@@ -186,13 +186,26 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
     
     if (docSnap.exists()) {
       const data = docSnap.data();
-      // Update lastLogin timestamp
-      await setDoc(docRef, { lastLogin: new Date().toISOString() }, { merge: true });
+      const userRole: AppUserRole = (data.role as AppUserRole) || (superadmins.includes(emailLower) ? 'Superadmin' : (allowedAdmins.includes(emailLower) ? 'Admin' : 'Guru'));
+      
+      // Attempt updating lastLogin timestamp
+      try {
+        await setDoc(docRef, { 
+          id: docId,
+          email: data.email || email,
+          name: data.name || displayName,
+          role: userRole,
+          lastLogin: new Date().toISOString() 
+        }, { merge: true });
+      } catch (writeErr) {
+        console.warn('Could not update lastLogin on Firestore:', writeErr);
+      }
+
       return {
         id: docId,
         email: data.email || email,
         name: data.name || displayName,
-        role: (data.role as AppUserRole) || 'Guru',
+        role: userRole,
         createdAt: data.createdAt || new Date().toISOString(),
         allowedMenus: data.allowedMenus || undefined
       };
@@ -213,14 +226,18 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
           createdAt: new Date().toISOString()
         };
         
-        await setDoc(docRef, {
-          id: docId,
-          email: email,
-          name: displayName,
-          role: role,
-          createdAt: newUser.createdAt,
-          lastLogin: new Date().toISOString()
-        });
+        try {
+          await setDoc(docRef, {
+            id: docId,
+            email: email,
+            name: displayName,
+            role: role,
+            createdAt: newUser.createdAt,
+            lastLogin: new Date().toISOString()
+          });
+        } catch (createErr) {
+          console.warn('Could not create user document on Firestore:', createErr);
+        }
         
         return newUser;
       } else {
@@ -231,13 +248,18 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
     if (error instanceof Error && error.message === 'NOT_IN_ALLOWED_LIST') {
       throw error;
     }
-    handleFirestoreError(error, OperationType.WRITE, path);
-    // Return a dummy fallback in case of write failures to keep the app working offline or partially
+    console.warn('syncUserOnLogin encountered an issue with Firestore, using fallback profile:', error);
+    let fallbackRole: AppUserRole = 'Guru';
+    if (superadmins.includes(emailLower)) {
+      fallbackRole = 'Superadmin';
+    } else if (allowedAdmins.includes(emailLower)) {
+      fallbackRole = 'Admin';
+    }
     return {
       id: docId,
       email,
       name: displayName,
-      role: 'Guru',
+      role: fallbackRole,
       createdAt: new Date().toISOString()
     };
   }

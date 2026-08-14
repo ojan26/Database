@@ -36,7 +36,7 @@ export const initAuth = (
   onAuthFailure?: () => void
 ) => {
   return onAuthStateChanged(auth, async (user: User | null) => {
-    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
+    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
     if (user) {
       if (cachedAccessToken) {
         if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);

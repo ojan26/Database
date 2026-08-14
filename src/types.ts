@@ -131,3 +131,27 @@ export interface TargetTabungan {
   status: 'aktif' | 'tercapai';
 }
 
+export interface Kehadiran {
+  id: string; // ID Log
+  nisn: string; // NISN (UID)
+  nama: string; // Nama Siswa
+  kelas: string; // Kelas
+  waktuAbsen: string; // Waktu Absen (human-readable / full timestamp)
+  timestampMs?: number; // Epoch unix timestamp in milliseconds
+  tanggal: string; // YYYY-MM-DD
+  waktu?: string; // Jam/Waktu (HH:mm:ss)
+  tipe: 'MASUK' | 'PULANG' | string; // Tipe (MASUK/PULANG)
+  status: 'Hadir' | 'Ijin' | 'Izin' | 'Sakit' | 'Alpa' | string; // Status (Hadir/Ijin/Sakit/Alpa)
+  sesiLokasi?: string; // Nama Sesi / Lokasi QR
+  npsn?: string; // NPSN Sekolah
+  namaSekolah?: string; // Nama Sekolah
+  role?: string; // 'Siswa' | 'Guru'
+  keterangan?: string;
+  createdAt?: string;
+  rowNumber?: number;
+  rawRow?: string[];
+  isAuto?: boolean;
+  studentNisn?: string;
+  uid?: string;
+}
+

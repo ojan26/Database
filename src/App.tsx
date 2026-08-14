@@ -101,7 +101,7 @@ export default function App() {
     (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
   );
   const [loginAppsScriptUrl, setLoginAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec'
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec'
   );
 
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -123,7 +123,7 @@ export default function App() {
   // Error recovery states
   const [showErrorSettings, setShowErrorSettings] = useState(false);
   const [errorAppsScriptUrl, setErrorAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec'
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec'
   );
 
   // Connection testing states
@@ -866,8 +866,12 @@ export default function App() {
     if (!localStorage.getItem('edumaster_connection_method')) {
       localStorage.setItem('edumaster_connection_method', 'apps_script');
     }
-    if (!localStorage.getItem('edumaster_apps_script_url')) {
-      localStorage.setItem('edumaster_apps_script_url', 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec');
+    // If empty or if still holding previous default, update to new default URL
+    const currentStoredUrl = localStorage.getItem('edumaster_apps_script_url');
+    if (!currentStoredUrl || currentStoredUrl.includes('AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J') || currentStoredUrl.includes('AKfycbwoAC2tfe5SZunF5jZAT5XNKhfi5TFC4hFblf-oV3Gb2lm6zc_Ij8O9RxQlGCKPXLv2') || currentStoredUrl.includes('AKfycbxOzjUJx4qe_0tnWQ8mcQ8qDrhcyajmitkkySBbrNT3crjOiJFVFSWM4OlGpUCjKBw3')) {
+      localStorage.setItem('edumaster_apps_script_url', 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec');
+      setLoginAppsScriptUrl('https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec');
+      setErrorAppsScriptUrl('https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec');
     }
 
     // Load allowed users from cache if available, don't query Firestore when unauthenticated
@@ -1128,7 +1132,12 @@ export default function App() {
     if (!token || !sheetMetadata) return;
     if (!student.rowNumber) return;
 
-    const siswaSheet = sheetMetadata.sheets.find((s: any) => s.title === 'SISWA');
+    const siswaSheet = sheetMetadata.sheets.find(
+      (s: any) =>
+        s.title.toUpperCase() === 'DATA SISWA' ||
+        s.title.toUpperCase() === 'DATA_SISWA' ||
+        s.title.toUpperCase() === 'SISWA'
+    );
     if (!siswaSheet) return;
 
     setIsDataLoading(true);
@@ -1726,8 +1735,8 @@ export default function App() {
   const handleLogin = async () => {
     try {
       setLoginError(null);
-      const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'sheets_api';
-      const withScopes = connectionMethod !== 'apps_script';
+      const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+      const withScopes = connectionMethod === 'sheets_api';
       const result = await googleSignIn(withScopes);
       if (result && result.user && result.user.email) {
         setIsAuthChecking(true);
@@ -2821,7 +2830,7 @@ export default function App() {
                       <button
                         onClick={() => {
                           setShowErrorSettings(!showErrorSettings);
-                          setErrorAppsScriptUrl(localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec');
+                          setErrorAppsScriptUrl(localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec');
                         }}
                         className="py-2 px-3.5 bg-white border border-rose-200 hover:bg-rose-100 text-rose-800 rounded-xl font-bold text-xs transition-all cursor-pointer"
                       >
@@ -2860,7 +2869,7 @@ export default function App() {
                           </p>
                           <button
                             onClick={async () => {
-                              const defaultUrl = 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec';
+                              const defaultUrl = 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec';
                               localStorage.setItem('edumaster_connection_method', 'apps_script');
                               localStorage.setItem('edumaster_apps_script_url', defaultUrl);
                               setErrorAppsScriptUrl(defaultUrl);
@@ -3074,6 +3083,8 @@ export default function App() {
                     siswaList={siswa}
                     guruList={guru}
                     userEmail={user?.email || ''}
+                    accessToken={token}
+                    spreadsheetId={spreadsheetId}
                   />
                 </motion.div>
               )}

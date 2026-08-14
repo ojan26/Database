@@ -113,7 +113,7 @@ export default function SettingsPanel({
     (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
   );
   const [appsScriptUrl, setAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec'
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec'
   );
   const [tempAppsScriptUrl, setTempAppsScriptUrl] = useState(appsScriptUrl);
   const [copiedScript, setCopiedScript] = useState(false);
@@ -408,11 +408,18 @@ function doPost(e) {
     
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     
-    if (action === "getMetadata") {
+    if (action === "ping") {
+      response.data = {
+        title: ss.getName(),
+        message: "Koneksi berhasil!"
+      };
+      response.success = true;
+    }
+    else if (action === "getMetadata" || action === "getSpreadsheetMetadata") {
       response.data = {
         title: ss.getName(),
         sheets: ss.getSheets().map(function(s) {
-          return { id: s.getSheetId(), title: s.getName() };
+          return { id: s.getSheetId(), sheetId: s.getSheetId(), title: s.getName() };
         })
       };
       response.success = true;
@@ -443,11 +450,13 @@ function doPost(e) {
       var sheet = ss.getSheetByName(sheetName);
       if (!sheet) {
         var headers = {
+          "DATA SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
           "SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
           "GURU": ["NIP", "Nama", "Jenis Kelamin", "Mata Pelajaran", "Kelas Ajar", "Telepon", "Status"],
           "SURAT_MASUK": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Diterima", "Pengirim", "Perihal", "Disposisi", "Status", "Link Arsip"],
           "SURAT_KELUAR": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Dikirim", "Penerima", "Perihal", "Pembuat", "Status", "Link Arsip"],
-          "AUDIT_LOG": ["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"]
+          "AUDIT_LOG": ["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"],
+          "Kehadiran": ["ID Log", "NISN (UID)", "Nama Siswa", "Kelas", "Waktu Absen", "Tipe (MASUK/PULANG)", "Status (Hadir/Ijin/Sakit/Alpa)", "Nama Sesi / Lokasi QR", "NPSN Sekolah", "Nama Sekolah"]
         };
         if (headers[sheetName]) {
           sheet = ss.insertSheet(sheetName);
@@ -489,16 +498,21 @@ function doPost(e) {
     }
     
     else if (action === "ensureRequiredSheets") {
-      var required = ["SISWA", "GURU", "SURAT_MASUK", "SURAT_KELUAR", "AUDIT_LOG"];
+      var required = ["DATA SISWA", "GURU", "SURAT_MASUK", "SURAT_KELUAR", "AUDIT_LOG", "Kehadiran"];
       var headers = {
+        "DATA SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
         "SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
         "GURU": ["NIP", "Nama", "Jenis Kelamin", "Mata Pelajaran", "Kelas Ajar", "Telepon", "Status"],
         "SURAT_MASUK": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Diterima", "Pengirim", "Perihal", "Disposisi", "Status", "Link Arsip"],
         "SURAT_KELUAR": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Dikirim", "Penerima", "Perihal", "Pembuat", "Status", "Link Arsip"],
-        "AUDIT_LOG": ["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"]
+        "AUDIT_LOG": ["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"],
+        "Kehadiran": ["ID Log", "NISN (UID)", "Nama Siswa", "Kelas", "Waktu Absen", "Tipe (MASUK/PULANG)", "Status (Hadir/Ijin/Sakit/Alpa)", "Nama Sesi / Lokasi QR", "NPSN Sekolah", "Nama Sekolah"]
       };
       
       required.forEach(function(name) {
+        if (name === "DATA SISWA" && (ss.getSheetByName("DATA SISWA") || ss.getSheetByName("SISWA"))) {
+          return;
+        }
         var sheet = ss.getSheetByName(name);
         if (!sheet) {
           sheet = ss.insertSheet(name);
