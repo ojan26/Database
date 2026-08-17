@@ -1,13 +1,18 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Siswa, Guru, Kehadiran } from '../types';
+import { Siswa, Guru, Kehadiran, HariLibur } from '../types';
 import {
   fetchKehadiran,
   DEFAULT_SPREADSHEET_ID,
 } from '../lib/sheets';
 import {
+  fetchHariLiburFromSupabase,
+  getLocalHariLibur
+} from '../lib/supabase';
+import {
   Search,
   FileSpreadsheet,
   Calendar,
+  CalendarDays,
   Filter,
   CheckCircle,
   Clock,
@@ -24,6 +29,7 @@ import {
   LogIn,
   LogOut,
   Building2,
+  Sparkles,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
@@ -43,8 +49,20 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
 
   // State for attendance records
   const [records, setRecords] = useState<Kehadiran[]>([]);
+  const [hariLiburList, setHariLiburList] = useState<HariLibur[]>(() => getLocalHariLibur());
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Map for fast holiday lookup by date (YYYY-MM-DD)
+  const holidayDatesMap = useMemo(() => {
+    const map = new Map<string, HariLibur>();
+    hariLiburList.forEach(h => {
+      if (h.tanggal) {
+        map.set(h.tanggal, h);
+      }
+    });
+    return map;
+  }, [hariLiburList]);
 
   // De-duplicate records by date, tipe, and person identifier
   const uniqueRecords = useMemo(() => {
@@ -181,11 +199,18 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
     return arr.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
   }, [siswaList, uniqueRecords]);
 
-  // Fetch data from Google Spreadsheet (Sheet "Kehadiran")
+  // Fetch data from Google Spreadsheet (Sheet "Kehadiran") & Hari Libur from Supabase
   const loadAttendanceData = async () => {
     setIsLoading(true);
     setError(null);
     try {
+      // Load holidays from Supabase in parallel
+      fetchHariLiburFromSupabase()
+        .then(h => {
+          if (Array.isArray(h)) setHariLiburList(h);
+        })
+        .catch(e => console.warn('Hari libur background fetch warning:', e));
+
       const data = await fetchKehadiran(accessToken || '', effectiveSpreadsheetId);
       // Sort by tanggal descending, then waktu descending
       data.sort((a, b) => {
@@ -460,6 +485,18 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
 
     // For each unique date, check every student in the master student list
     uniqueDates.forEach(date => {
+      // 1. Cek apakah tanggal ini terdaftar sebagai Hari Libur di Supabase / Lokal
+      const isHoliday = holidayDatesMap.has(date);
+      
+      // 2. Cek apakah hari Minggu
+      const dateObj = new Date(date);
+      const isSunday = !isNaN(dateObj.getTime()) && dateObj.getDay() === 0;
+
+      // JIKA HARI LIBUR ATAU HARI MINGGU, JANGAN BUAT STATUS ALPA OTOMATIS!
+      if (isHoliday || isSunday) {
+        return; // Lewati sintesis alpa otomatis pada hari libur / akhir pekan
+      }
+
       siswaList.forEach(student => {
         const hasRecord = existingStudentNisnsByDate.has(`${date}_${student.nisn}`) || 
                           existingStudentNamesByDate.has(`${date}_${cleanStr(student.nama)}`);
@@ -1023,6 +1060,35 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
           </div>
         </div>
       </div>
+
+      {/* Holiday Notification Banner */}
+      {recapMode === 'harian' && filterDate && holidayDatesMap.has(filterDate) && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center justify-between gap-4 shadow-xs animate-fade-in text-rose-950">
+          <div className="flex items-center gap-3.5">
+            <div className="p-2.5 bg-rose-100/80 rounded-xl text-rose-700 shrink-0 border border-rose-200/80">
+              <CalendarDays className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-black text-sm text-rose-950">
+                  🎉 HARI LIBUR: {holidayDatesMap.get(filterDate)?.nama}
+                </span>
+                <span className="font-mono text-[10px] font-extrabold bg-rose-200/60 text-rose-800 px-2 py-0.5 rounded-md border border-rose-300/60">
+                  ID: {holidayDatesMap.get(filterDate)?.id}
+                </span>
+              </div>
+              <p className="text-xs text-rose-800 font-medium mt-1">
+                Tanggal ini resmi terdaftar sebagai hari libur di Supabase (NPSN: {holidayDatesMap.get(filterDate)?.npsn || NPSN_TARGET}).
+                Sistem X-Degan QR <strong>tidak menghasilkan status Alpa otomatis</strong> untuk siswa.
+                {holidayDatesMap.get(filterDate)?.keterangan ? ` (Keterangan: ${holidayDatesMap.get(filterDate)?.keterangan})` : ''}
+              </p>
+            </div>
+          </div>
+          <span className="hidden sm:inline-flex px-3 py-1 bg-rose-600 text-white font-bold text-[10px] rounded-lg tracking-wider uppercase shadow-xs shrink-0">
+            Libur Resmi
+          </span>
+        </div>
+      )}
 
       {/* Main Table */}
       <div className="bg-white rounded-xl border border-slate-150 shadow-sm overflow-hidden">

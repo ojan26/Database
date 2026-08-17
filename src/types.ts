@@ -155,3 +155,12 @@ export interface Kehadiran {
   uid?: string;
 }
 
+export interface HariLibur {
+  id: string; // FORMAT: ZAN_XXXX (4 digit angka unik, misal: ZAN_1024)
+  nama: string; // Nama Hari Libur
+  tanggal: string; // YYYY-MM-DD
+  npsn: string; // Default: 20530923
+  keterangan: string; // Keterangan tambahan
+  createdAt?: string;
+}
+

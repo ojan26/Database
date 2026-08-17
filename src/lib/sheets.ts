@@ -50,7 +50,7 @@ export async function testAppsScriptConnection(url: string): Promise<{ success: 
       return { success: false, error: result.error || 'Gagal terhubung dengan database.' };
     }
   } catch (err: any) {
-    console.error('Test connection error:', err);
+    console.warn('[AppsScript] Test connection notice:', err?.message || err);
     return {
       success: false,
       error: 'Failed to fetch. Hal ini biasanya karena "Who has access" belum diset ke "Anyone", atau Anda belum menyetujui izin otorisasi saat mendeploy Apps Script.'
@@ -81,7 +81,7 @@ async function callAppsScript(action: string, payload: any = {}): Promise<any> {
       }),
     });
   } catch (err: any) {
-    console.error('Fetch error details:', err);
+    console.warn('[AppsScript] Fetch warning:', err?.message || err);
     throw new Error(
       'Gagal menghubungkan ke Google Apps Script (Failed to fetch).\n' +
       'Hal ini biasanya terjadi karena beberapa kemungkinan berikut:\n' +

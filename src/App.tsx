@@ -55,6 +55,13 @@ import SettingsPanel from './components/SettingsPanel';
 import NotificationCenter from './components/NotificationCenter';
 import TabunganSiswa from './components/TabunganSiswa';
 import AbsensiRecap from './components/AbsensiRecap';
+import OfflineStatusBanner from './components/OfflineStatusBanner';
+import {
+  loadInitialOfflineState,
+  persistAllDataLocally,
+  enqueueOfflineAction,
+  saveOfflineStore,
+} from './lib/offlineDb';
 import {
   Database,
   GraduationCap,
@@ -886,6 +893,23 @@ export default function App() {
     }
   }, []);
 
+  // 1.5. Load initial persistent offline data immediately on app launch (Offline-First)
+  useEffect(() => {
+    const initOfflineStorage = async () => {
+      try {
+        const offline = await loadInitialOfflineState();
+        if (offline.siswa && offline.siswa.length > 0) setSiswa(offline.siswa);
+        if (offline.guru && offline.guru.length > 0) setGuru(offline.guru);
+        if (offline.suratMasuk && offline.suratMasuk.length > 0) setSuratMasuk(offline.suratMasuk);
+        if (offline.suratKeluar && offline.suratKeluar.length > 0) setSuratKeluar(offline.suratKeluar);
+        if (offline.auditLogs && offline.auditLogs.length > 0) setAuditLogs(offline.auditLogs);
+      } catch (err) {
+        console.warn('[Offline-First] Error loading initial offline state:', err);
+      }
+    };
+    initOfflineStorage();
+  }, []);
+
   // 2. Fetch and sync data when token or spreadsheetId changes or when demo mode changes
   useEffect(() => {
     if (isDemoMode || (token && spreadsheetId)) {
@@ -893,7 +917,7 @@ export default function App() {
     }
   }, [token, spreadsheetId, isDemoMode]);
 
-  // Load all master data from Google Sheets
+  // Load all master data from Google Sheets (with Offline Persistence)
   const loadAllData = async () => {
     if (!token) return;
     setIsDataLoading(true);
@@ -941,12 +965,34 @@ export default function App() {
       setSuratMasuk(finalSuratMasuk);
       setSuratKeluar(finalSuratKeluar);
       setAuditLogs(auditLogList);
+
+      // Save to Offline Persistent Storage (IndexedDB + localStorage)
+      persistAllDataLocally({
+        siswa: siswaList,
+        guru: guruList,
+        suratMasuk: finalSuratMasuk,
+        suratKeluar: finalSuratKeluar,
+        auditLogs: auditLogList,
+        users: users,
+      }).catch((e) => console.warn('Background offline cache save:', e));
+
       setSyncMessage('Data berhasil disinkronkan!');
       setTimeout(() => setSyncMessage(null), 3000);
     } catch (err: any) {
-      console.error(err);
-      setErrorMessage(`Gagal sinkronisasi Google Sheet: ${err.message || err}`);
-      setSpreadsheetTitle('Koneksi Gagal');
+      console.warn('[Offline Fallback] Network sync failed, loading from local offline cache:', err);
+      try {
+        const offline = await loadInitialOfflineState();
+        if (offline.siswa && offline.siswa.length > 0) setSiswa(offline.siswa);
+        if (offline.guru && offline.guru.length > 0) setGuru(offline.guru);
+        if (offline.suratMasuk && offline.suratMasuk.length > 0) setSuratMasuk(offline.suratMasuk);
+        if (offline.suratKeluar && offline.suratKeluar.length > 0) setSuratKeluar(offline.suratKeluar);
+        if (offline.auditLogs && offline.auditLogs.length > 0) setAuditLogs(offline.auditLogs);
+      } catch (offlineErr) {
+        console.error(offlineErr);
+      }
+      setSyncMessage('Mode Offline: Memuat database tersimpan di perangkat.');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setSpreadsheetTitle('Database Lokal (Offline)');
     } finally {
       setIsDataLoading(false);
     }
@@ -991,43 +1037,39 @@ export default function App() {
     }
   };
 
-  // 4. CRUD operations for Siswa (Students)
+  // 4. CRUD operations for Siswa (Students) - Offline-First
   const handleAddSiswa = async (student: Siswa) => {
     if (currentUserRole === 'Guru') {
       alert('Akun Guru hanya diizinkan untuk melihat/membaca data siswa!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const studentWithRow = { ...student, rowNumber: siswa.length + 2 };
-        const updated = [...siswa, studentWithRow];
-        setSiswa(updated);
-        localStorage.setItem('edumaster_demo_siswa', JSON.stringify(updated));
+    
+    setIsDataLoading(true);
+    const studentWithRow = { ...student, rowNumber: student.rowNumber || siswa.length + 2 };
+    const updatedSiswa = [...siswa, studentWithRow];
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'TAMBAH',
-          category: 'SISWA',
-          detail: `[Demo] Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Siswa berhasil ditambahkan (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal menambahkan siswa (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !token) {
+      // Offline fallback: Save locally and queue for sync
+      setSiswa(updatedSiswa);
+      await saveOfflineStore('siswa', updatedSiswa, 'nisn');
+      await enqueueOfflineAction({ type: 'siswa', action: 'create', payload: student });
+      
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem (Offline)',
+        action: 'TAMBAH',
+        category: 'SISWA',
+        detail: `[Offline] Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Siswa disimpan di perangkat (Offline). Akan otomatis disinkronkan saat terhubung!');
+      setTimeout(() => setSyncMessage(null), 4000);
+      setIsDataLoading(false);
       return;
     }
 
-    if (!token) return;
-    setIsDataLoading(true);
     try {
       await addSiswa(token, spreadsheetId, student);
       await addAuditLog(token, spreadsheetId, {
@@ -1037,9 +1079,14 @@ export default function App() {
         category: 'SISWA',
         detail: `Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
       });
-      await loadAllData(); // Refresh list to get accurate row numbers
+      await loadAllData();
     } catch (err: any) {
-      alert(`Gagal menambahkan siswa: ${err.message}`);
+      console.warn('[Offline Fallback] Add Siswa online failed, saving offline:', err);
+      setSiswa(updatedSiswa);
+      await saveOfflineStore('siswa', updatedSiswa, 'nisn');
+      await enqueueOfflineAction({ type: 'siswa', action: 'create', payload: student });
+      setSyncMessage('Koneksi terganggu. Siswa disimpan lokal & masuk antrian sinkronisasi.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
@@ -1050,36 +1097,30 @@ export default function App() {
       alert('Akun Guru hanya diizinkan untuk melihat/membaca data siswa!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const updated = siswa.map(s => s.nisn === student.nisn ? { ...student, rowNumber: s.rowNumber } : s);
-        setSiswa(updated);
-        localStorage.setItem('edumaster_demo_siswa', JSON.stringify(updated));
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'UBAH',
-          category: 'SISWA',
-          detail: `[Demo] Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
+    const updatedSiswa = siswa.map(s => s.nisn === student.nisn ? { ...student, rowNumber: s.rowNumber } : s);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Siswa berhasil diperbarui (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal memperbarui siswa (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !token) {
+      setSiswa(updatedSiswa);
+      await saveOfflineStore('siswa', updatedSiswa, 'nisn');
+      await enqueueOfflineAction({ type: 'siswa', action: 'update', payload: student });
+      
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem (Offline)',
+        action: 'UBAH',
+        category: 'SISWA',
+        detail: `[Offline] Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Perubahan siswa disimpan di perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    if (!token) return;
-    setIsDataLoading(true);
     try {
       await updateSiswa(token, spreadsheetId, student);
       await addAuditLog(token, spreadsheetId, {
@@ -1091,7 +1132,12 @@ export default function App() {
       });
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal memperbarui siswa: ${err.message}`);
+      console.warn('[Offline Fallback] Update Siswa online failed, saving offline:', err);
+      setSiswa(updatedSiswa);
+      await saveOfflineStore('siswa', updatedSiswa, 'nisn');
+      await enqueueOfflineAction({ type: 'siswa', action: 'update', payload: student });
+      setSyncMessage('Perubahan disimpan lokal dan akan disinkronkan saat terhubung kembali.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
@@ -1102,48 +1148,41 @@ export default function App() {
       alert('Akun Guru hanya diizinkan untuk melihat/membaca data siswa!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const updated = siswa.filter(s => s.nisn !== student.nisn);
-        setSiswa(updated);
-        localStorage.setItem('edumaster_demo_siswa', JSON.stringify(updated));
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'HAPUS',
-          category: 'SISWA',
-          detail: `[Demo] Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
+    const updatedSiswa = siswa.filter(s => s.nisn !== student.nisn);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Siswa berhasil dihapus (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal menghapus siswa (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !token || !sheetMetadata) {
+      setSiswa(updatedSiswa);
+      await saveOfflineStore('siswa', updatedSiswa, 'nisn');
+      await enqueueOfflineAction({ type: 'siswa', action: 'delete', payload: { ...student, sheetName: 'DATA SISWA' } });
+      
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem (Offline)',
+        action: 'HAPUS',
+        category: 'SISWA',
+        detail: `[Offline] Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Siswa dihapus dari penyimpanan perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    if (!token || !sheetMetadata) return;
-    if (!student.rowNumber) return;
-
-    const siswaSheet = sheetMetadata.sheets.find(
+    const siswaSheet = sheetMetadata?.sheets?.find(
       (s: any) =>
         s.title.toUpperCase() === 'DATA SISWA' ||
         s.title.toUpperCase() === 'DATA_SISWA' ||
         s.title.toUpperCase() === 'SISWA'
     );
-    if (!siswaSheet) return;
 
-    setIsDataLoading(true);
     try {
-      await deleteRow(token, spreadsheetId, siswaSheet.id, student.rowNumber);
+      if (siswaSheet && student.rowNumber) {
+        await deleteRow(token, spreadsheetId, siswaSheet.id, student.rowNumber);
+      }
       await addAuditLog(token, spreadsheetId, {
         timestamp: new Date().toISOString(),
         userEmail: user?.email || 'Sistem',
@@ -1153,49 +1192,48 @@ export default function App() {
       });
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal menghapus siswa: ${err.message}`);
+      console.warn('[Offline Fallback] Delete Siswa online failed, saving offline:', err);
+      setSiswa(updatedSiswa);
+      await saveOfflineStore('siswa', updatedSiswa, 'nisn');
+      await enqueueOfflineAction({ type: 'siswa', action: 'delete', payload: { ...student, sheetName: 'DATA SISWA' } });
+      setSyncMessage('Penghapusan disimpan secara lokal & akan disinkronkan saat terhubung.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
   };
 
-  // 5. CRUD operations for Guru (Teachers)
+  // 5. CRUD operations for Guru (Teachers) - Offline-First
   const handleAddGuru = async (teacher: Guru) => {
     if (currentUserRole === 'Guru') {
       alert('Akun Guru hanya diizinkan untuk melihat/membaca data guru!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const teacherWithRow = { ...teacher, rowNumber: guru.length + 2 };
-        const updated = [...guru, teacherWithRow];
-        setGuru(updated);
-        localStorage.setItem('edumaster_demo_guru', JSON.stringify(updated));
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'TAMBAH',
-          category: 'GURU',
-          detail: `[Demo] Menambahkan guru baru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
+    const teacherWithRow = { ...teacher, rowNumber: teacher.rowNumber || guru.length + 2 };
+    const updatedGuru = [...guru, teacherWithRow];
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Guru berhasil ditambahkan (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal menambahkan guru (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !token) {
+      setGuru(updatedGuru);
+      await saveOfflineStore('guru', updatedGuru, 'nip');
+      await enqueueOfflineAction({ type: 'guru', action: 'create', payload: teacher });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem (Offline)',
+        action: 'TAMBAH',
+        category: 'GURU',
+        detail: `[Offline] Menambahkan guru baru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Guru disimpan di perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    if (!token) return;
-    setIsDataLoading(true);
     try {
       await addGuru(token, spreadsheetId, teacher);
       await addAuditLog(token, spreadsheetId, {
@@ -1207,7 +1245,12 @@ export default function App() {
       });
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal menambahkan guru: ${err.message}`);
+      console.warn('[Offline Fallback] Add Guru online failed, saving offline:', err);
+      setGuru(updatedGuru);
+      await saveOfflineStore('guru', updatedGuru, 'nip');
+      await enqueueOfflineAction({ type: 'guru', action: 'create', payload: teacher });
+      setSyncMessage('Guru disimpan lokal dan akan disinkronkan saat terhubung kembali.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
@@ -1218,36 +1261,30 @@ export default function App() {
       alert('Akun Guru hanya diizinkan untuk melihat/membaca data guru!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const updated = guru.map(g => g.nip === teacher.nip ? { ...teacher, rowNumber: g.rowNumber } : g);
-        setGuru(updated);
-        localStorage.setItem('edumaster_demo_guru', JSON.stringify(updated));
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'UBAH',
-          category: 'GURU',
-          detail: `[Demo] Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
+    const updatedGuru = guru.map(g => g.nip === teacher.nip ? { ...teacher, rowNumber: g.rowNumber } : g);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Guru berhasil diperbarui (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal memperbarui guru (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !token) {
+      setGuru(updatedGuru);
+      await saveOfflineStore('guru', updatedGuru, 'nip');
+      await enqueueOfflineAction({ type: 'guru', action: 'update', payload: teacher });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem (Offline)',
+        action: 'UBAH',
+        category: 'GURU',
+        detail: `[Offline] Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Perubahan data guru disimpan di perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    if (!token) return;
-    setIsDataLoading(true);
     try {
       await updateGuru(token, spreadsheetId, teacher);
       await addAuditLog(token, spreadsheetId, {
@@ -1259,7 +1296,12 @@ export default function App() {
       });
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal memperbarui guru: ${err.message}`);
+      console.warn('[Offline Fallback] Update Guru online failed, saving offline:', err);
+      setGuru(updatedGuru);
+      await saveOfflineStore('guru', updatedGuru, 'nip');
+      await enqueueOfflineAction({ type: 'guru', action: 'update', payload: teacher });
+      setSyncMessage('Perubahan disimpan lokal dan masuk antrian sinkronisasi.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
@@ -1270,43 +1312,36 @@ export default function App() {
       alert('Akun Guru hanya diizinkan untuk melihat/membaca data guru!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const updated = guru.filter(g => g.nip !== teacher.nip);
-        setGuru(updated);
-        localStorage.setItem('edumaster_demo_guru', JSON.stringify(updated));
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'HAPUS',
-          category: 'GURU',
-          detail: `[Demo] Menghapus guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
+    const updatedGuru = guru.filter(g => g.nip !== teacher.nip);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Guru berhasil dihapus (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal menghapus guru (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !token || !sheetMetadata) {
+      setGuru(updatedGuru);
+      await saveOfflineStore('guru', updatedGuru, 'nip');
+      await enqueueOfflineAction({ type: 'guru', action: 'delete', payload: { ...teacher, sheetName: 'GURU' } });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem (Offline)',
+        action: 'HAPUS',
+        category: 'GURU',
+        detail: `[Offline] Menghapus guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Data guru dihapus dari penyimpanan perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    if (!token || !sheetMetadata) return;
-    if (!teacher.rowNumber) return;
+    const guruSheet = sheetMetadata?.sheets?.find((s: any) => s.title === 'GURU');
 
-    const guruSheet = sheetMetadata.sheets.find((s: any) => s.title === 'GURU');
-    if (!guruSheet) return;
-
-    setIsDataLoading(true);
     try {
-      await deleteRow(token, spreadsheetId, guruSheet.id, teacher.rowNumber);
+      if (guruSheet && teacher.rowNumber) {
+        await deleteRow(token, spreadsheetId, guruSheet.id, teacher.rowNumber);
+      }
       await addAuditLog(token, spreadsheetId, {
         timestamp: new Date().toISOString(),
         userEmail: user?.email || 'Sistem',
@@ -1316,68 +1351,69 @@ export default function App() {
       });
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal menghapus guru: ${err.message}`);
+      console.warn('[Offline Fallback] Delete Guru online failed, saving offline:', err);
+      setGuru(updatedGuru);
+      await saveOfflineStore('guru', updatedGuru, 'nip');
+      await enqueueOfflineAction({ type: 'guru', action: 'delete', payload: { ...teacher, sheetName: 'GURU' } });
+      setSyncMessage('Penghapusan disimpan lokal dan akan disinkronkan saat online.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
   };
 
-  // 5.5. CRUD operations for Surat Masuk (Incoming Mail)
+  // 5.5. CRUD operations for Surat Masuk (Incoming Mail) - Offline-First
   const handleAddSuratMasuk = async (surat: SuratMasuk) => {
     const userEmail = user?.email || 'Sistem';
     const suratWithCreator = { ...surat, createdBy: userEmail };
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const suratWithRow = { ...suratWithCreator, rowNumber: suratMasuk.length + 2 };
-        const updated = [...suratMasuk, suratWithRow];
-        setSuratMasuk(updated);
-        localStorage.setItem('edumaster_demo_surat_masuk', JSON.stringify(updated));
+    const suratWithRow = { ...suratWithCreator, rowNumber: suratWithCreator.rowNumber || suratMasuk.length + 2 };
+    const updatedSuratMasuk = [...suratMasuk, suratWithRow];
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'TAMBAH',
-          category: 'SURAT_MASUK',
-          detail: `[Demo] Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
 
-        setSyncMessage('Surat Masuk berhasil ditambahkan (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal menambahkan surat masuk (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !isSupabaseConfigured()) {
+      setSuratMasuk(updatedSuratMasuk);
+      await saveOfflineStore('surat_masuk', updatedSuratMasuk, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_masuk', action: 'create', payload: suratWithCreator });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'TAMBAH',
+        category: 'SURAT_MASUK',
+        detail: `[Offline] Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Surat Masuk tersimpan di perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    setIsDataLoading(true);
     try {
-      if (isSupabaseConfigured()) {
-        await upsertSuratMasukToSupabase(suratWithCreator);
-        if (token) {
-          try {
-            await addAuditLog(token, spreadsheetId, {
-              timestamp: new Date().toISOString(),
-              userEmail: user?.email || 'Sistem',
-              action: 'TAMBAH',
-              category: 'SURAT_MASUK',
-              detail: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-            });
-          } catch (err) {
-            console.warn("Gagal mencatat audit log ke Google Sheets:", err);
-          }
+      await upsertSuratMasukToSupabase(suratWithCreator);
+      if (token) {
+        try {
+          await addAuditLog(token, spreadsheetId, {
+            timestamp: new Date().toISOString(),
+            userEmail: userEmail,
+            action: 'TAMBAH',
+            category: 'SURAT_MASUK',
+            detail: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+          });
+        } catch (err) {
+          console.warn("Gagal mencatat audit log ke Google Sheets:", err);
         }
-      } else {
-        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal menambahkan surat masuk: ${err.message}`);
+      console.warn('[Offline Fallback] Add Surat Masuk online failed, saving offline:', err);
+      setSuratMasuk(updatedSuratMasuk);
+      await saveOfflineStore('surat_masuk', updatedSuratMasuk, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_masuk', action: 'create', payload: suratWithCreator });
+      setSyncMessage('Surat Masuk disimpan di perangkat & masuk antrian sinkronisasi.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
@@ -1391,57 +1427,53 @@ export default function App() {
       alert('Anda hanya bisa memperbarui data surat yang Anda buat sendiri!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const updated = suratMasuk.map(s => s.noAgenda === surat.noAgenda ? { ...surat, rowNumber: s.rowNumber } : s);
-        setSuratMasuk(updated);
-        localStorage.setItem('edumaster_demo_surat_masuk', JSON.stringify(updated));
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'UBAH',
-          category: 'SURAT_MASUK',
-          detail: `[Demo] Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
+    const updatedSuratMasuk = suratMasuk.map(s => s.noAgenda === surat.noAgenda ? { ...surat, rowNumber: s.rowNumber } : s);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Surat Masuk berhasil diperbarui (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal memperbarui surat masuk (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !isSupabaseConfigured()) {
+      setSuratMasuk(updatedSuratMasuk);
+      await saveOfflineStore('surat_masuk', updatedSuratMasuk, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_masuk', action: 'update', payload: surat });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'UBAH',
+        category: 'SURAT_MASUK',
+        detail: `[Offline] Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Perubahan Surat Masuk disimpan di perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    setIsDataLoading(true);
     try {
-      if (isSupabaseConfigured()) {
-        await upsertSuratMasukToSupabase(surat);
-        if (token) {
-          try {
-            await addAuditLog(token, spreadsheetId, {
-              timestamp: new Date().toISOString(),
-              userEmail: user?.email || 'Sistem',
-              action: 'UBAH',
-              category: 'SURAT_MASUK',
-              detail: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-            });
-          } catch (err) {
-            console.warn("Gagal memperbarui audit log di Google Sheets:", err);
-          }
+      await upsertSuratMasukToSupabase(surat);
+      if (token) {
+        try {
+          await addAuditLog(token, spreadsheetId, {
+            timestamp: new Date().toISOString(),
+            userEmail: user?.email || 'Sistem',
+            action: 'UBAH',
+            category: 'SURAT_MASUK',
+            detail: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+          });
+        } catch (err) {
+          console.warn("Gagal memperbarui audit log di Google Sheets:", err);
         }
-      } else {
-        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal memperbarui surat masuk: ${err.message}`);
+      console.warn('[Offline Fallback] Update Surat Masuk online failed, saving offline:', err);
+      setSuratMasuk(updatedSuratMasuk);
+      await saveOfflineStore('surat_masuk', updatedSuratMasuk, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_masuk', action: 'update', payload: surat });
+      setSyncMessage('Perubahan disimpan lokal dan akan disinkronkan saat terhubung.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
@@ -1455,118 +1487,110 @@ export default function App() {
       alert('Anda hanya bisa menghapus data surat yang Anda buat sendiri!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const updated = suratMasuk.filter(s => s.noAgenda !== surat.noAgenda);
-        setSuratMasuk(updated);
-        localStorage.setItem('edumaster_demo_surat_masuk', JSON.stringify(updated));
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'HAPUS',
-          category: 'SURAT_MASUK',
-          detail: `[Demo] Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
+    const updatedSuratMasuk = suratMasuk.filter(s => s.noAgenda !== surat.noAgenda);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Surat Masuk berhasil dihapus (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal menghapus surat masuk (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !isSupabaseConfigured()) {
+      setSuratMasuk(updatedSuratMasuk);
+      await saveOfflineStore('surat_masuk', updatedSuratMasuk, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_masuk', action: 'delete', payload: surat });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'HAPUS',
+        category: 'SURAT_MASUK',
+        detail: `[Offline] Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Surat Masuk dihapus dari penyimpanan perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    setIsDataLoading(true);
     try {
-      if (isSupabaseConfigured()) {
-        await deleteSuratMasukFromSupabase(surat.noAgenda);
-        if (token) {
-          try {
-            await addAuditLog(token, spreadsheetId, {
-              timestamp: new Date().toISOString(),
-              userEmail: user?.email || 'Sistem',
-              action: 'HAPUS',
-              category: 'SURAT_MASUK',
-              detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-            });
-          } catch (err) {
-            console.warn("Gagal mencatat audit log di Google Sheets:", err);
-          }
+      await deleteSuratMasukFromSupabase(surat.noAgenda);
+      if (token) {
+        try {
+          await addAuditLog(token, spreadsheetId, {
+            timestamp: new Date().toISOString(),
+            userEmail: user?.email || 'Sistem',
+            action: 'HAPUS',
+            category: 'SURAT_MASUK',
+            detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+          });
+        } catch (err) {
+          console.warn("Gagal mencatat audit log di Google Sheets:", err);
         }
-      } else {
-        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal menghapus surat masuk: ${err.message}`);
+      console.warn('[Offline Fallback] Delete Surat Masuk online failed, saving offline:', err);
+      setSuratMasuk(updatedSuratMasuk);
+      await saveOfflineStore('surat_masuk', updatedSuratMasuk, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_masuk', action: 'delete', payload: surat });
+      setSyncMessage('Penghapusan disimpan lokal dan akan disinkronkan saat terhubung.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
   };
 
-  // 5.6. CRUD operations for Surat Keluar (Outgoing Mail)
+  // 5.6. CRUD operations for Surat Keluar (Outgoing Mail) - Offline-First
   const handleAddSuratKeluar = async (surat: SuratKeluar) => {
     const userEmail = user?.email || 'Sistem';
     const suratWithCreator = { ...surat, createdBy: userEmail };
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const suratWithRow = { ...suratWithCreator, rowNumber: suratKeluar.length + 2 };
-        const updated = [...suratKeluar, suratWithRow];
-        setSuratKeluar(updated);
-        localStorage.setItem('edumaster_demo_surat_keluar', JSON.stringify(updated));
+    const suratWithRow = { ...suratWithCreator, rowNumber: suratWithCreator.rowNumber || suratKeluar.length + 2 };
+    const updatedSuratKeluar = [...suratKeluar, suratWithRow];
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'TAMBAH',
-          category: 'SURAT_KELUAR',
-          detail: `[Demo] Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
 
-        setSyncMessage('Surat Keluar berhasil ditambahkan (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal menambahkan surat keluar (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !isSupabaseConfigured()) {
+      setSuratKeluar(updatedSuratKeluar);
+      await saveOfflineStore('surat_keluar', updatedSuratKeluar, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_keluar', action: 'create', payload: suratWithCreator });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'TAMBAH',
+        category: 'SURAT_KELUAR',
+        detail: `[Offline] Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Surat Keluar tersimpan di perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    setIsDataLoading(true);
     try {
-      if (isSupabaseConfigured()) {
-        await upsertSuratKeluarToSupabase(suratWithCreator);
-        if (token) {
-          try {
-            await addAuditLog(token, spreadsheetId, {
-              timestamp: new Date().toISOString(),
-              userEmail: user?.email || 'Sistem',
-              action: 'TAMBAH',
-              category: 'SURAT_KELUAR',
-              detail: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-            });
-          } catch (err) {
-            console.warn("Gagal mencatat audit log ke Google Sheets:", err);
-          }
+      await upsertSuratKeluarToSupabase(suratWithCreator);
+      if (token) {
+        try {
+          await addAuditLog(token, spreadsheetId, {
+            timestamp: new Date().toISOString(),
+            userEmail: user?.email || 'Sistem',
+            action: 'TAMBAH',
+            category: 'SURAT_KELUAR',
+            detail: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+          });
+        } catch (err) {
+          console.warn("Gagal mencatat audit log ke Google Sheets:", err);
         }
-      } else {
-        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal menambahkan surat keluar: ${err.message}`);
+      console.warn('[Offline Fallback] Add Surat Keluar online failed, saving offline:', err);
+      setSuratKeluar(updatedSuratKeluar);
+      await saveOfflineStore('surat_keluar', updatedSuratKeluar, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_keluar', action: 'create', payload: suratWithCreator });
+      setSyncMessage('Surat Keluar disimpan di perangkat & masuk antrian sinkronisasi.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
@@ -1580,57 +1604,53 @@ export default function App() {
       alert('Anda hanya bisa memperbarui data surat yang Anda buat sendiri!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const updated = suratKeluar.map(s => s.noAgenda === surat.noAgenda ? { ...surat, rowNumber: s.rowNumber } : s);
-        setSuratKeluar(updated);
-        localStorage.setItem('edumaster_demo_surat_keluar', JSON.stringify(updated));
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'UBAH',
-          category: 'SURAT_KELUAR',
-          detail: `[Demo] Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
+    const updatedSuratKeluar = suratKeluar.map(s => s.noAgenda === surat.noAgenda ? { ...surat, rowNumber: s.rowNumber } : s);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Surat Keluar berhasil diperbarui (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal memperbarui surat keluar (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !isSupabaseConfigured()) {
+      setSuratKeluar(updatedSuratKeluar);
+      await saveOfflineStore('surat_keluar', updatedSuratKeluar, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_keluar', action: 'update', payload: surat });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'UBAH',
+        category: 'SURAT_KELUAR',
+        detail: `[Offline] Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Perubahan Surat Keluar disimpan di perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    setIsDataLoading(true);
     try {
-      if (isSupabaseConfigured()) {
-        await upsertSuratKeluarToSupabase(surat);
-        if (token) {
-          try {
-            await addAuditLog(token, spreadsheetId, {
-              timestamp: new Date().toISOString(),
-              userEmail: user?.email || 'Sistem',
-              action: 'UBAH',
-              category: 'SURAT_KELUAR',
-              detail: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-            });
-          } catch (err) {
-            console.warn("Gagal memperbarui audit log di Google Sheets:", err);
-          }
+      await upsertSuratKeluarToSupabase(surat);
+      if (token) {
+        try {
+          await addAuditLog(token, spreadsheetId, {
+            timestamp: new Date().toISOString(),
+            userEmail: user?.email || 'Sistem',
+            action: 'UBAH',
+            category: 'SURAT_KELUAR',
+            detail: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+          });
+        } catch (err) {
+          console.warn("Gagal memperbarui audit log di Google Sheets:", err);
         }
-      } else {
-        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal memperbarui surat keluar: ${err.message}`);
+      console.warn('[Offline Fallback] Update Surat Keluar online failed, saving offline:', err);
+      setSuratKeluar(updatedSuratKeluar);
+      await saveOfflineStore('surat_keluar', updatedSuratKeluar, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_keluar', action: 'update', payload: surat });
+      setSyncMessage('Perubahan disimpan lokal dan akan disinkronkan saat terhubung.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
@@ -1644,57 +1664,53 @@ export default function App() {
       alert('Anda hanya bisa menghapus data surat yang Anda buat sendiri!');
       return;
     }
-    if (isDemoMode) {
-      setIsDataLoading(true);
-      try {
-        const updated = suratKeluar.filter(s => s.noAgenda !== surat.noAgenda);
-        setSuratKeluar(updated);
-        localStorage.setItem('edumaster_demo_surat_keluar', JSON.stringify(updated));
 
-        const newLog: AuditLog = {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'HAPUS',
-          category: 'SURAT_KELUAR',
-          detail: `[Demo] Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-        };
-        const updatedLogs = [newLog, ...auditLogs];
-        setAuditLogs(updatedLogs);
-        localStorage.setItem('edumaster_demo_audit_logs', JSON.stringify(updatedLogs));
+    setIsDataLoading(true);
+    const updatedSuratKeluar = suratKeluar.filter(s => s.noAgenda !== surat.noAgenda);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-        setSyncMessage('Surat Keluar berhasil dihapus (Demo)!');
-        setTimeout(() => setSyncMessage(null), 3000);
-      } catch (err: any) {
-        alert(`Gagal menghapus surat keluar (Demo): ${err.message}`);
-      } finally {
-        setIsDataLoading(false);
-      }
+    if (!isOnline || !isSupabaseConfigured()) {
+      setSuratKeluar(updatedSuratKeluar);
+      await saveOfflineStore('surat_keluar', updatedSuratKeluar, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_keluar', action: 'delete', payload: surat });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'HAPUS',
+        category: 'SURAT_KELUAR',
+        detail: `[Offline] Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Surat Keluar dihapus dari penyimpanan perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
       return;
     }
 
-    setIsDataLoading(true);
     try {
-      if (isSupabaseConfigured()) {
-        await deleteSuratKeluarFromSupabase(surat.noAgenda);
-        if (token) {
-          try {
-            await addAuditLog(token, spreadsheetId, {
-              timestamp: new Date().toISOString(),
-              userEmail: user?.email || 'Sistem',
-              action: 'HAPUS',
-              category: 'SURAT_KELUAR',
-              detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-            });
-          } catch (err) {
-            console.warn("Gagal mencatat audit log di Google Sheets:", err);
-          }
+      await deleteSuratKeluarFromSupabase(surat.noAgenda);
+      if (token) {
+        try {
+          await addAuditLog(token, spreadsheetId, {
+            timestamp: new Date().toISOString(),
+            userEmail: user?.email || 'Sistem',
+            action: 'HAPUS',
+            category: 'SURAT_KELUAR',
+            detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+          });
+        } catch (err) {
+          console.warn("Gagal mencatat audit log di Google Sheets:", err);
         }
-      } else {
-        throw new Error('Supabase belum dikonfigurasi! Menu Surat Masuk & Keluar hanya bisa diakses via Supabase.');
       }
       await loadAllData();
     } catch (err: any) {
-      alert(`Gagal menghapus surat keluar: ${err.message}`);
+      console.warn('[Offline Fallback] Delete Surat Keluar online failed, saving offline:', err);
+      setSuratKeluar(updatedSuratKeluar);
+      await saveOfflineStore('surat_keluar', updatedSuratKeluar, 'noAgenda');
+      await enqueueOfflineAction({ type: 'surat_keluar', action: 'delete', payload: surat });
+      setSyncMessage('Penghapusan disimpan lokal dan akan disinkronkan saat terhubung.');
+      setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
     }
@@ -2277,6 +2293,7 @@ export default function App() {
             Ahmad Fawzan Rohman © 2024
           </div>
         </div>
+        <OfflineStatusBanner />
       </div>
     );
   }
@@ -2284,7 +2301,6 @@ export default function App() {
   // MAIN APPLICATION LAYOUT
   return (
     <div className="min-h-screen bg-[#f8fafc] flex flex-col md:flex-row font-sans text-slate-900" id="app-container">
-      
       {/* A. MOBILE HEADER (Visible only on mobile/tablet) */}
       <header className="md:hidden h-16 bg-white border-b border-slate-200 text-slate-800 flex items-center justify-between px-4 sticky top-0 z-30 shadow-sm print:hidden">
         <div className="flex items-center gap-3">
@@ -2709,6 +2725,13 @@ export default function App() {
 
       {/* D. MAIN PANEL VIEWPORT CONTAINER */}
       <div className="flex-1 flex flex-col min-h-0 h-screen overflow-y-auto" id="main-viewport-container">
+        {/* Offline and Sync notification status banner */}
+        <OfflineStatusBanner 
+          token={token} 
+          spreadsheetId={spreadsheetId} 
+          onSyncRequested={loadAllData} 
+          onSyncComplete={loadAllData} 
+        />
         
         {/* Top Header Row (Desktop Layout) */}
         <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shrink-0 sticky top-0 z-20 print:hidden shadow-xs">

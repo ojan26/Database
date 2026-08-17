@@ -1,0 +1,27 @@
+{
+  "name": "Data Induk & Absensi Sekolah - EduMaster",
+  "short_name": "EduMaster",
+  "description": "Sistem Informasi Manajemen Data Induk Siswa, Guru, Absensi, Tabungan, dan Administrasi Surat Sekolah",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f172a",
+  "theme_color": "#0284c7",
+  "lang": "id",
+  "categories": ["education", "productivity", "management"],
+  "icons": [
+    {
+      "src": "/ICON.webp",
+      "sizes": "192x192",
+      "type": "image/webp",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/ICON.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

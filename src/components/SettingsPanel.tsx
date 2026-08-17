@@ -13,6 +13,7 @@ import {
   addAuditLog
 } from '../lib/sheets';
 import { getSupabaseClient } from '../lib/supabase';
+import HariLiburManager from './HariLiburManager';
 import {
   Settings,
   Shield,
@@ -41,6 +42,7 @@ import {
   LayoutGrid,
   List,
   Copy,
+  CalendarDays,
 } from 'lucide-react';
 
 interface SettingsPanelProps {
@@ -90,7 +92,7 @@ export default function SettingsPanel({
   onUpdateMenuPermissions,
 }: SettingsPanelProps) {
   // Navigation tabs within Settings
-  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'prefixes' | 'spreadsheet' | 'supabase_sync'>('users');
+  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'hari_libur' | 'prefixes' | 'spreadsheet' | 'supabase_sync'>('users');
 
   // Supabase Sync States
   const [isSyncing, setIsSyncing] = useState(false);
@@ -780,6 +782,17 @@ function doPost(e) {
           Hak Akses Menu Sidebar
         </button>
         <button
+          onClick={() => setActiveSubTab('hari_libur')}
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+            activeSubTab === 'hari_libur'
+              ? 'border-rose-600 text-rose-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <CalendarDays className="w-4 h-4" />
+          Pengaturan Hari Libur
+        </button>
+        <button
           onClick={() => setActiveSubTab('prefixes')}
           className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
             activeSubTab === 'prefixes'
@@ -813,6 +826,11 @@ function doPost(e) {
           Sinkronisasi Supabase
         </button>
       </div>
+
+      {/* SUB TAB: HARI LIBUR */}
+      {activeSubTab === 'hari_libur' && (
+        <HariLiburManager currentUserRole={currentUserRole} />
+      )}
 
       {/* SUB TAB: MENU PERMISSIONS */}
       {activeSubTab === 'menu_permissions' && (

@@ -1,5 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { TabunganAccount, TransaksiTabungan, TargetTabungan, SuratMasuk, SuratKeluar } from '../types';
+import { TabunganAccount, TransaksiTabungan, TargetTabungan, SuratMasuk, SuratKeluar, HariLibur } from '../types';
 
 let supabaseInstance: SupabaseClient | null = null;
 
@@ -497,6 +497,183 @@ export async function deleteSuratKeluarFromSupabase(noAgenda: string): Promise<v
       throw dbErr;
     }
     console.error('Error deleting surat_keluar:', error);
+    throw error;
+  }
+}
+
+// ==========================================
+// HARI LIBUR SUPABASE & LOCAL STORAGE ENGINE
+// ==========================================
+
+export const SQL_HARI_LIBUR_TABLE_EDITOR = `-- ========================================================
+-- SCRIPT TABLE EDITOR SUPABASE: TABEL HARI LIBUR
+-- Format ID: ZAN_XXXX (4 Digit Unik, Contoh: ZAN_1024)
+-- Default NPSN: 20530923
+-- ========================================================
+
+-- 1. Buat Tabel Hari Libur
+CREATE TABLE IF NOT EXISTS public.hari_libur (
+    id TEXT PRIMARY KEY, -- Format ZAN_XXXX (4 digit angka unik)
+    nama TEXT NOT NULL,
+    tanggal DATE NOT NULL,
+    npsn TEXT NOT NULL DEFAULT '20530923',
+    keterangan TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 2. Nonaktifkan Row Level Security (RLS) agar dapat diakses aplikasi
+ALTER TABLE public.hari_libur DISABLE ROW LEVEL SECURITY;
+
+-- 3. Buat Index untuk performa query cepat
+CREATE INDEX IF NOT EXISTS idx_hari_libur_tanggal ON public.hari_libur(tanggal);
+CREATE INDEX IF NOT EXISTS idx_hari_libur_npsn ON public.hari_libur(npsn);
+
+-- 4. Contoh Data Awal (Opsional)
+INSERT INTO public.hari_libur (id, nama, tanggal, npsn, keterangan)
+VALUES 
+    ('ZAN_1001', 'Tahun Baru Masehi', '2026-01-01', '20530923', 'Libur Nasional'),
+    ('ZAN_1002', 'Hari Raya Idul Fitri 1447 H', '2026-03-20', '20530923', 'Libur Hari Raya'),
+    ('ZAN_1003', 'Hari Kemerdekaan RI Ke-81', '2026-08-17', '20530923', 'Libur Nasional')
+ON CONFLICT (id) DO NOTHING;
+`;
+
+const LOCAL_HARI_LIBUR_KEY = 'edumaster_hari_libur_data';
+
+// Helper to generate 4-digit unique ID format: ZAN_XXXX
+export function generateZanId(existingList: HariLibur[] = []): string {
+  const existingIds = new Set(existingList.map(h => h.id));
+  let attempts = 0;
+  while (attempts < 1000) {
+    // Generate 4-digit random number between 1000 and 9999
+    const randomNum = Math.floor(1000 + Math.random() * 9000);
+    const candidateId = `ZAN_${randomNum}`;
+    if (!existingIds.has(candidateId)) {
+      return candidateId;
+    }
+    attempts++;
+  }
+  // Fallback sequential
+  return `ZAN_${String(existingList.length + 1).padStart(4, '0')}`;
+}
+
+// Local cache getter
+export function getLocalHariLibur(): HariLibur[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_HARI_LIBUR_KEY);
+    if (!raw) return [];
+    return JSON.parse(raw);
+  } catch (err) {
+    console.warn('Gagal membaca cache lokal hari libur:', err);
+    return [];
+  }
+}
+
+// Local cache setter
+export function saveLocalHariLibur(list: HariLibur[]): void {
+  try {
+    localStorage.setItem(LOCAL_HARI_LIBUR_KEY, JSON.stringify(list));
+  } catch (err) {
+    console.warn('Gagal menyimpan cache lokal hari libur:', err);
+  }
+}
+
+// Fetch all holidays from Supabase (with fallback to local storage)
+export async function fetchHariLiburFromSupabase(): Promise<HariLibur[]> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return getLocalHariLibur();
+  }
+
+  try {
+    const { data, error } = await client
+      .from('hari_libur')
+      .select('*')
+      .order('tanggal', { ascending: true });
+
+    if (error) {
+      if (error.code === '42P01' || error.message?.includes('relation') || error.message?.includes('does not exist')) {
+        console.warn('Tabel hari_libur belum ada di Supabase, beralih ke cache lokal.');
+        return getLocalHariLibur();
+      }
+      console.error('Error fetching hari_libur from Supabase:', error);
+      return getLocalHariLibur();
+    }
+
+    const holidays: HariLibur[] = (data || []).map(row => ({
+      id: row.id,
+      nama: row.nama,
+      tanggal: row.tanggal,
+      npsn: row.npsn || '20530923',
+      keterangan: row.keterangan || '',
+      createdAt: row.created_at || ''
+    }));
+
+    // Update local cache
+    saveLocalHariLibur(holidays);
+    return holidays;
+  } catch (err) {
+    console.error('Gagal mengambil hari libur dari Supabase:', err);
+    return getLocalHariLibur();
+  }
+}
+
+// Upsert single holiday to Supabase & Local Cache
+export async function upsertHariLiburToSupabase(holiday: HariLibur): Promise<void> {
+  // Always update local cache first
+  const currentList = getLocalHariLibur();
+  const existingIdx = currentList.findIndex(h => h.id === holiday.id);
+  if (existingIdx >= 0) {
+    currentList[existingIdx] = holiday;
+  } else {
+    currentList.push(holiday);
+  }
+  saveLocalHariLibur(currentList);
+
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  const { error } = await client
+    .from('hari_libur')
+    .upsert({
+      id: holiday.id,
+      nama: holiday.nama,
+      tanggal: holiday.tanggal,
+      npsn: holiday.npsn || '20530923',
+      keterangan: holiday.keterangan || '',
+      created_at: holiday.createdAt || new Date().toISOString()
+    });
+
+  if (error) {
+    if (error.code === '42P01' || error.message?.includes('relation') || error.message?.includes('does not exist')) {
+      const dbErr = new Error('Tabel hari_libur belum dibuat di Supabase! Harap jalankan script Table Editor SQL di panel Hari Libur.');
+      (dbErr as any).code = 'TABLE_NOT_FOUND';
+      throw dbErr;
+    }
+    console.error('Error upserting hari_libur to Supabase:', error);
+    throw error;
+  }
+}
+
+// Delete holiday from Supabase & Local Cache
+export async function deleteHariLiburFromSupabase(id: string): Promise<void> {
+  // Update local cache
+  const currentList = getLocalHariLibur().filter(h => h.id !== id);
+  saveLocalHariLibur(currentList);
+
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  const { error } = await client
+    .from('hari_libur')
+    .delete()
+    .eq('id', id);
+
+  if (error) {
+    if (error.code === '42P01' || error.message?.includes('relation') || error.message?.includes('does not exist')) {
+      console.warn('Tabel hari_libur tidak ditemukan di Supabase saat menghapus.');
+      return;
+    }
+    console.error('Error deleting hari_libur from Supabase:', error);
     throw error;
   }
 }
