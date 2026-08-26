@@ -56,6 +56,7 @@ import NotificationCenter from './components/NotificationCenter';
 import TabunganSiswa from './components/TabunganSiswa';
 import AbsensiRecap from './components/AbsensiRecap';
 import OfflineStatusBanner from './components/OfflineStatusBanner';
+import { subscribePwaUpdate, forceUpdatePwa } from './lib/pwaRegister';
 import {
   loadInitialOfflineState,
   persistAllDataLocally,
@@ -214,6 +215,14 @@ export default function App() {
   }, [user]);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [hasPwaUpdate, setHasPwaUpdate] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = subscribePwaUpdate(() => {
+      setHasPwaUpdate(true);
+    });
+    return () => unsubscribe();
+  }, []);
 
   // Prefixes for No. Agenda
   const [suratMasukPrefix, setSuratMasukPrefix] = useState<string>(() => {
@@ -893,7 +902,7 @@ export default function App() {
     }
   }, []);
 
-  // 1.5. Load initial persistent offline data immediately on app launch (Offline-First)
+  // 1.5. Load initial persistent offline data immediately on app launch (Offline-First, no auto network fetch)
   useEffect(() => {
     const initOfflineStorage = async () => {
       try {
@@ -903,6 +912,13 @@ export default function App() {
         if (offline.suratMasuk && offline.suratMasuk.length > 0) setSuratMasuk(offline.suratMasuk);
         if (offline.suratKeluar && offline.suratKeluar.length > 0) setSuratKeluar(offline.suratKeluar);
         if (offline.auditLogs && offline.auditLogs.length > 0) setAuditLogs(offline.auditLogs);
+        
+        const savedTitle = localStorage.getItem('edumaster_spreadsheet_title');
+        if (savedTitle) {
+          setSpreadsheetTitle(savedTitle);
+        } else {
+          setSpreadsheetTitle('Database Sekolah (Tersimpan)');
+        }
       } catch (err) {
         console.warn('[Offline-First] Error loading initial offline state:', err);
       }
@@ -910,14 +926,7 @@ export default function App() {
     initOfflineStorage();
   }, []);
 
-  // 2. Fetch and sync data when token or spreadsheetId changes or when demo mode changes
-  useEffect(() => {
-    if (isDemoMode || (token && spreadsheetId)) {
-      loadAllData();
-    }
-  }, [token, spreadsheetId, isDemoMode]);
-
-  // Load all master data from Google Sheets (with Offline Persistence)
+  // Load all master data from Google Sheets manually (with Offline Persistence)
   const loadAllData = async () => {
     if (!token) return;
     setIsDataLoading(true);
@@ -928,6 +937,7 @@ export default function App() {
       // Step A: Fetch & Validate Spreadsheet Metadata
       let meta = await getSpreadsheetMetadata(token, spreadsheetId);
       setSpreadsheetTitle(meta.title);
+      localStorage.setItem('edumaster_spreadsheet_title', meta.title);
 
       // Step B: Ensure the "SISWA", "GURU", "SURAT_MASUK", and "SURAT_KELUAR" sheets exist
       meta = await ensureRequiredSheets(token, spreadsheetId, meta);
@@ -2330,11 +2340,12 @@ export default function App() {
           <button
             onClick={loadAllData}
             disabled={isDataLoading}
-            className={`p-2 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200 transition-colors ${
-              isDataLoading ? 'opacity-50 cursor-not-allowed' : ''
+            className={`p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition-colors flex items-center gap-1.5 ${
+              isDataLoading ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer active:scale-95'
             }`}
+            title="Ambil Data Terbaru dari Spreadsheet (Sync Manual)"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className={`w-4 h-4 ${isDataLoading ? 'animate-spin text-blue-600' : ''}`} />
           </button>
         </div>
       </header>
@@ -2762,12 +2773,15 @@ export default function App() {
             <button
               onClick={loadAllData}
               disabled={isDataLoading}
-              className={`p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-blue-700 font-bold text-xs shadow-xs transition-all ${
                 isDataLoading ? 'cursor-not-allowed opacity-50' : 'cursor-pointer active:scale-95'
               }`}
-              title="Sinkronisasi Ulang Google Sheets"
+              title="Ambil / Sinkronkan data terbaru dari Google Spreadsheet"
             >
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? 'animate-spin text-blue-600' : ''}`} />
+              <span className="hidden sm:inline">
+                {isDataLoading ? 'Menyinkronkan...' : 'Sync Manual'}
+              </span>
             </button>
 
             {/* User Account avatar */}
@@ -2811,9 +2825,33 @@ export default function App() {
           </div>
         </header>
 
-        {/* Global Sync Status or Database Warning Banners */}
-        {(syncMessage || errorMessage || (user && user.email === 'pembaca.qr@lombanglaok1.sch.id')) && (
-          <div className="px-6 pt-4 print:hidden shrink-0">
+        {/* Global Sync Status, PWA Update, or Database Warning Banners */}
+        {(hasPwaUpdate || syncMessage || errorMessage || (user && user.email === 'pembaca.qr@lombanglaok1.sch.id')) && (
+          <div className="px-6 pt-4 print:hidden shrink-0 space-y-2">
+            {hasPwaUpdate && (
+              <div className="p-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-2xl text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md animate-fade-in">
+                <div className="flex items-center gap-2.5">
+                  <span className="p-1.5 bg-white/20 rounded-lg">
+                    <Sparkles className="w-4 h-4 text-white" />
+                  </span>
+                  <span>Versi pembaruan baru EduMaster telah siap di cache offline!</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => forceUpdatePwa()}
+                    className="px-3 py-1.5 bg-white text-indigo-700 hover:bg-indigo-50 rounded-xl text-xs font-black transition-all cursor-pointer shadow-xs"
+                  >
+                    Muat Ulang Sekarang
+                  </button>
+                  <button
+                    onClick={() => setHasPwaUpdate(false)}
+                    className="p-1 text-white/80 hover:text-white rounded-lg cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
             {syncMessage && (
               <div className="p-3 bg-emerald-50 text-emerald-800 border border-emerald-100 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs">
                 <Check className="w-4 h-4 text-emerald-600 shrink-0" />

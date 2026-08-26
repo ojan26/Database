@@ -1,4 +1,4 @@
-// PWA & Service Worker Registration Helper
+// PWA & Service Worker Registration Helper with Cache Management & Update Triggers
 
 export interface PwaInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -7,8 +7,11 @@ export interface PwaInstallPromptEvent extends Event {
 
 let deferredPrompt: PwaInstallPromptEvent | null = null;
 const installListeners = new Set<(canInstall: boolean) => void>();
+const updateListeners = new Set<() => void>();
 
-// Register Service Worker
+let swRegistration: ServiceWorkerRegistration | null = null;
+
+// Register Service Worker with Auto Update Detection & Cache Optimization
 export function registerServiceWorker(): void {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return;
@@ -18,15 +21,22 @@ export function registerServiceWorker(): void {
     navigator.serviceWorker
       .register('/sw.js')
       .then((registration) => {
-        console.log('[PWA] Service Worker registered with scope:', registration.scope);
+        swRegistration = registration;
+        console.log('[PWA] Service Worker registered successfully with scope:', registration.scope);
 
-        // Check for updates periodically
+        // Check for service worker updates periodically (every 1 hour)
+        setInterval(() => {
+          registration.update().catch((e) => console.warn('[PWA] SW Update check error:', e));
+        }, 60 * 60 * 1000);
+
+        // Listen for new worker installed
         registration.addEventListener('updatefound', () => {
           const newWorker = registration.installing;
           if (newWorker) {
             newWorker.addEventListener('statechange', () => {
               if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                console.log('[PWA] New content is available; please refresh.');
+                console.log('[PWA] New version of application is ready in cache.');
+                updateListeners.forEach((cb) => cb());
               }
             });
           }
@@ -50,6 +60,38 @@ export function registerServiceWorker(): void {
     deferredPrompt = null;
     installListeners.forEach((callback) => callback(false));
   });
+}
+
+// Subscribe to update notifications
+export function subscribePwaUpdate(callback: () => void): () => void {
+  updateListeners.add(callback);
+  return () => {
+    updateListeners.delete(callback);
+  };
+}
+
+// Force Update Application Cache
+export async function forceUpdatePwa(): Promise<void> {
+  if (swRegistration && swRegistration.waiting) {
+    swRegistration.waiting.postMessage({ action: 'skipWaiting' });
+  }
+  window.location.reload();
+}
+
+// Clear Service Worker Cache completely
+export async function clearPwaCache(): Promise<boolean> {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+      console.log('[PWA] All cache stores deleted successfully.');
+      return true;
+    }
+    return false;
+  } catch (err) {
+    console.error('[PWA] Error clearing caches:', err);
+    return false;
+  }
 }
 
 // Subscribe to install availability

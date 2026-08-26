@@ -9,6 +9,10 @@ import {
   getLocalHariLibur
 } from '../lib/supabase';
 import {
+  getOfflineStore,
+  saveOfflineStore
+} from '../lib/offlineDb';
+import {
   Search,
   FileSpreadsheet,
   Calendar,
@@ -199,7 +203,23 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
     return arr.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
   }, [siswaList, uniqueRecords]);
 
-  // Fetch data from Google Spreadsheet (Sheet "Kehadiran") & Hari Libur from Supabase
+  // Load cached attendance records on mount without making automatic network fetch
+  useEffect(() => {
+    getOfflineStore<Kehadiran>('kehadiran').then((cached) => {
+      if (cached && cached.length > 0) {
+        const sorted = [...cached].sort((a, b) => {
+          const dateCompare = (b.tanggal || '').localeCompare(a.tanggal || '');
+          if (dateCompare !== 0) return dateCompare;
+          const aTime = a.waktu || a.waktuAbsen || '';
+          const bTime = b.waktu || b.waktuAbsen || '';
+          return bTime.localeCompare(aTime);
+        });
+        setRecords(sorted);
+      }
+    }).catch(e => console.warn('Gagal membaca cache kehadiran:', e));
+  }, []);
+
+  // Fetch data manually from Google Spreadsheet (Sheet "Kehadiran") & Hari Libur from Supabase
   const loadAttendanceData = async () => {
     setIsLoading(true);
     setError(null);
@@ -221,6 +241,8 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
         return bTime.localeCompare(aTime);
       });
       setRecords(data);
+      // Persist to local offline storage
+      await saveOfflineStore('kehadiran', data, 'id');
     } catch (err: any) {
       console.error('Error fetching attendance from spreadsheet:', err);
       setError('Gagal memuat data kehadiran dari Spreadsheet "Kehadiran". Menggunakan data cache lokal jika ada.');
@@ -228,10 +250,6 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
       setIsLoading(false);
     }
   };
-
-  useEffect(() => {
-    loadAttendanceData();
-  }, [accessToken, effectiveSpreadsheetId]);
 
   // Export Filtered Data to Excel
   const handleExportExcel = () => {
@@ -765,11 +783,11 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
           <button
             onClick={loadAttendanceData}
             disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold border border-slate-200 transition-all cursor-pointer disabled:opacity-50"
-            title="Muat Ulang Data"
+            className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 rounded-lg text-xs font-bold border border-indigo-200 transition-all cursor-pointer disabled:opacity-50"
+            title="Ambil / Sinkronkan data kehadiran terbaru dari Google Spreadsheet"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Segarkan
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            {isLoading ? 'Menyinkronkan...' : 'Sync Manual Presensi'}
           </button>
           
           <button

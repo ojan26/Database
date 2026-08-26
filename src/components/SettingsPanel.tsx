@@ -14,6 +14,7 @@ import {
 } from '../lib/sheets';
 import { getSupabaseClient } from '../lib/supabase';
 import HariLiburManager from './HariLiburManager';
+import { clearPwaCache, forceUpdatePwa } from '../lib/pwaRegister';
 import {
   Settings,
   Shield,
@@ -43,6 +44,8 @@ import {
   List,
   Copy,
   CalendarDays,
+  Smartphone,
+  Cpu
 } from 'lucide-react';
 
 interface SettingsPanelProps {
@@ -92,7 +95,9 @@ export default function SettingsPanel({
   onUpdateMenuPermissions,
 }: SettingsPanelProps) {
   // Navigation tabs within Settings
-  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'hari_libur' | 'prefixes' | 'spreadsheet' | 'supabase_sync'>('users');
+  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'hari_libur' | 'prefixes' | 'spreadsheet' | 'supabase_sync' | 'pwa_cache'>('users');
+  const [isClearingCache, setIsClearingCache] = useState(false);
+  const [cacheClearSuccess, setCacheClearSuccess] = useState(false);
 
   // Supabase Sync States
   const [isSyncing, setIsSyncing] = useState(false);
@@ -824,6 +829,17 @@ function doPost(e) {
         >
           <RefreshCw className="w-4 h-4" />
           Sinkronisasi Supabase
+        </button>
+        <button
+          onClick={() => setActiveSubTab('pwa_cache')}
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+            activeSubTab === 'pwa_cache'
+              ? 'border-emerald-600 text-emerald-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Smartphone className="w-4 h-4" />
+          PWA &amp; Cache Service Worker
         </button>
       </div>
 
@@ -1652,6 +1668,112 @@ function doPost(e) {
               <div className="p-3 bg-slate-900 text-slate-300 rounded-xl font-mono text-xs border border-slate-950 flex items-center justify-between select-all">
                 <span>npm run sync-supabase</span>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB TAB: PWA & SERVICE WORKER CACHE */}
+      {activeSubTab === 'pwa_cache' && (
+        <div className="space-y-6 max-w-2xl animate-fade-in">
+          <div>
+            <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">Teknologi PWA &amp; Cache Service Worker</h4>
+            <p className="text-xs text-slate-400 mt-1">
+              Manajemen cache browser tingkat lanjut untuk performa kilat dan mode offline 100% tanpa jaringan.
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-xs space-y-6">
+            {/* Status Card */}
+            <div className="flex items-center gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                <Cpu className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <span className="text-[10px] text-slate-400 uppercase font-bold block leading-none">Status Service Worker</span>
+                <span className="font-extrabold text-xs text-slate-800 mt-1 block">
+                  {'serviceWorker' in navigator ? 'Service Worker Aktif & Multi-Tier Caching Dioptimalkan' : 'Browser Tidak Mendukung Service Worker'}
+                </span>
+              </div>
+            </div>
+
+            {/* Architecture Details */}
+            <div className="p-4 bg-blue-50/30 rounded-xl border border-blue-100 text-xs text-slate-600 leading-relaxed space-y-3">
+              <span className="font-extrabold text-blue-900 flex items-center gap-1.5">
+                <Info className="w-4 h-4 text-blue-600" />
+                Arsitektur Cache Service Worker EduMaster
+              </span>
+              <ul className="space-y-2 text-slate-600">
+                <li className="flex items-start gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 shrink-0"></span>
+                  <div>
+                    <strong className="text-slate-800">App Shell &amp; Navigasi (Network First &rarr; Cache Fallback):</strong> Dokumen aplikasi selalu dapat dimuat saat offline dengan navigasi instan.
+                  </div>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500 mt-1.5 shrink-0"></span>
+                  <div>
+                    <strong className="text-slate-800">Static Bundles &amp; Script (Cache First + Background Revalidation):</strong> File Javascript, CSS, dan WebAssembly dilayani seketika dari memori cache.
+                  </div>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0"></span>
+                  <div>
+                    <strong className="text-slate-800">Dynamic Asset Caching &amp; Auto Trim (FIFO):</strong> Ikon dan aset dinamis dibatasi kuotanya secara otomatis agar tidak membebani memori penyimpanan perangkat.
+                  </div>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mt-1.5 shrink-0"></span>
+                  <div>
+                    <strong className="text-slate-800">External Fonts &amp; CDN (Stale-While-Revalidate):</strong> Font antarmuka tetap tampil konsisten meskipun jaringan seluler lambat atau mati.
+                  </div>
+                </li>
+              </ul>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="pt-2 space-y-4">
+              <div className="flex flex-col sm:flex-row gap-3">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await forceUpdatePwa();
+                  }}
+                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Perbarui Cache &amp; Muat Ulang Versi Terbaru
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isClearingCache}
+                  onClick={async () => {
+                    setIsClearingCache(true);
+                    setCacheClearSuccess(false);
+                    try {
+                      const success = await clearPwaCache();
+                      if (success) {
+                        setCacheClearSuccess(true);
+                        setTimeout(() => setCacheClearSuccess(false), 4000);
+                      }
+                    } finally {
+                      setIsClearingCache(false);
+                    }
+                  }}
+                  className="flex-1 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 border border-slate-200 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <Trash2 className="w-4 h-4 text-slate-400 group-hover:text-rose-600" />
+                  {isClearingCache ? 'Membersihkan Cache...' : 'Bersihkan Cache Service Worker'}
+                </button>
+              </div>
+
+              {cacheClearSuccess && (
+                <div className="p-3 bg-emerald-50 border border-emerald-150 rounded-xl text-emerald-800 text-xs font-bold flex items-center gap-2 animate-fade-in">
+                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                  Seluruh ruang penyimpanan cache Service Worker telah berhasil dibersihkan!
+                </div>
+              )}
             </div>
           </div>
         </div>
