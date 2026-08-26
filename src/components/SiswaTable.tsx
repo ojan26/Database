@@ -19,6 +19,7 @@ import {
   Eye,
   Copy,
   Check,
+  ArrowRightLeft,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -38,6 +39,7 @@ interface SiswaTableProps {
   onAdd: (s: Siswa) => Promise<void>;
   onUpdate: (s: Siswa) => Promise<void>;
   onDelete: (s: Siswa) => Promise<void>;
+  onMutasiKeluar?: (s: Siswa) => void;
   isLoading: boolean;
   currentUserRole?: string;
   accessToken?: string | null;
@@ -49,6 +51,7 @@ export default function SiswaTable({
   onAdd,
   onUpdate,
   onDelete,
+  onMutasiKeluar,
   isLoading,
   currentUserRole,
   accessToken,
@@ -800,6 +803,15 @@ export default function SiswaTable({
                         </button>
                         {currentUserRole !== 'Guru' && (
                           <>
+                            {onMutasiKeluar && (
+                              <button
+                                onClick={() => onMutasiKeluar(s)}
+                                className="p-1.5 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors"
+                                title="Mutasikan / Pindah Sekolah"
+                              >
+                                <ArrowRightLeft className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               onClick={() => handleOpenEdit(s)}
                               className="p-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
@@ -1068,6 +1080,20 @@ export default function SiswaTable({
               </div>
               
               <div className="flex items-center gap-2 self-end sm:self-center">
+                {currentUserRole !== 'Guru' && onMutasiKeluar && (
+                  <button
+                    onClick={() => {
+                      setIsDetailsOpen(false);
+                      onMutasiKeluar(selectedDetailStudent);
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 transition-all shadow-sm"
+                    title="Proses mutasi keluar / pindah sekolah untuk siswa ini"
+                  >
+                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Mutasi Siswa</span>
+                  </button>
+                )}
+
                 {/* Copy to Clipboard Button */}
                 <button
                   onClick={handleCopyAllDetails}

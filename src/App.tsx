@@ -55,6 +55,7 @@ import SettingsPanel from './components/SettingsPanel';
 import NotificationCenter from './components/NotificationCenter';
 import TabunganSiswa from './components/TabunganSiswa';
 import AbsensiRecap from './components/AbsensiRecap';
+import MutasiSiswa from './components/MutasiSiswa';
 import OfflineStatusBanner from './components/OfflineStatusBanner';
 import { subscribePwaUpdate, forceUpdatePwa } from './lib/pwaRegister';
 import {
@@ -84,6 +85,7 @@ import {
   Server,
   Globe,
   ClipboardList,
+  ArrowLeftRight,
 } from 'lucide-react';
 
 export default function App() {
@@ -147,7 +149,7 @@ export default function App() {
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi'>('dashboard');
   const [initialAgenda, setInitialAgenda] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -527,6 +529,7 @@ export default function App() {
   // Auto-open modal triggers from Quick Actions
   const [autoOpenAddSuratMasuk, setAutoOpenAddSuratMasuk] = useState(false);
   const [autoOpenAddSuratKeluar, setAutoOpenAddSuratKeluar] = useState(false);
+  const [mutasiTargetStudent, setMutasiTargetStudent] = useState<Siswa | null>(null);
 
   // Sidebar Menu Permission State (mapped by individual email address strings)
   const [menuPermissions, setMenuPermissions] = useState<Record<string, string[]>>(() => {
@@ -549,7 +552,7 @@ export default function App() {
       const savePromises = users.map(async (u) => {
         // Calculate allowedMenus for this user
         const allowedMenusForUser: string[] = [];
-        const menuIds = ['dashboard', 'siswa', 'guru', 'tabungan', 'surat_masuk', 'surat_keluar'];
+        const menuIds = ['dashboard', 'siswa', 'guru', 'mutasi', 'tabungan', 'surat_masuk', 'surat_keluar'];
         
         menuIds.forEach(mId => {
           const allowedList = updated[mId];
@@ -2418,6 +2421,26 @@ export default function App() {
                   </span>
                 </button>
               )}
+
+              {isTabVisible('mutasi') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('mutasi');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'mutasi'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <ArrowLeftRight className="w-4 h-4 shrink-0" />
+                  Mutasi Masuk &amp; Keluar
+                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-indigo-50 text-indigo-600 rounded-full">
+                    PINDAH
+                  </span>
+                </button>
+              )}
               
               {isTabVisible('guru') && (
                 <button
@@ -2607,6 +2630,23 @@ export default function App() {
               Master Data Siswa
               <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
                 {siswa.length}
+              </span>
+            </button>
+          )}
+
+          {isTabVisible('mutasi') && (
+            <button
+              onClick={() => setActiveTab('mutasi')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'mutasi'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+              }`}
+            >
+              <ArrowLeftRight className="w-4.5 h-4.5 shrink-0" />
+              Mutasi Masuk &amp; Keluar
+              <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-indigo-50 text-indigo-600 rounded-full">
+                PINDAH
               </span>
             </button>
           )}
@@ -3042,10 +3082,45 @@ export default function App() {
                     onAdd={handleAddSiswa}
                     onUpdate={handleUpdateSiswa}
                     onDelete={handleDeleteSiswa}
+                    onMutasiKeluar={(student) => {
+                      setMutasiTargetStudent(student);
+                      setActiveTab('mutasi');
+                    }}
                     isLoading={isDataLoading}
                     currentUserRole={currentUserRole}
                     accessToken={token}
                     spreadsheetId={spreadsheetId}
+                  />
+                </motion.div>
+              )}
+
+              {activeTab === 'mutasi' && (
+                <motion.div
+                  key="mutasi"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.15, ease: 'easeInOut' }}
+                >
+                  <MutasiSiswa
+                    siswaList={siswa}
+                    onAddSiswaToMaster={handleAddSiswa}
+                    onRemoveSiswaFromMaster={handleDeleteSiswa}
+                    initialStudentForOut={mutasiTargetStudent}
+                    onClearInitialStudentForOut={() => setMutasiTargetStudent(null)}
+                    currentUserName={currentUserObj?.name || user?.displayName || user?.email || 'Petugas TU'}
+                    currentUserRole={currentUserRole}
+                    onAddAuditLog={(action, detail) => {
+                      if (token) {
+                        addAuditLog(token, spreadsheetId, {
+                          timestamp: new Date().toISOString(),
+                          userEmail: user?.email || 'Petugas',
+                          action: action as any,
+                          category: 'SISWA',
+                          detail,
+                        }).catch((e) => console.warn('Audit log mutasi error:', e));
+                      }
+                    }}
                   />
                 </motion.div>
               )}

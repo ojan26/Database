@@ -1,4 +1,4 @@
-import { Siswa, Guru, SuratMasuk, SuratKeluar, AuditLog, Kehadiran } from '../types';
+import { Siswa, Guru, SuratMasuk, SuratKeluar, AuditLog, Kehadiran, MutasiSiswa } from '../types';
 
 // Default Spreadsheet ID provided by the user
 export const DEFAULT_SPREADSHEET_ID = '1MjNR4lAJf02-jfsoT51OPT-XegchiCruwZyYODdpPP0';
@@ -259,8 +259,9 @@ export async function ensureRequiredSheets(
   const hasSuratKeluar = sheetsList.some((s) => s.title && s.title.toUpperCase() === 'SURAT_KELUAR');
   const hasAuditLog = sheetsList.some((s) => s.title && s.title.toUpperCase() === 'AUDIT_LOG');
   const hasKehadiran = sheetsList.some((s) => s.title && s.title.toUpperCase() === 'KEHADIRAN');
+  const hasMutasi = sheetsList.some((s) => s.title && (s.title.toUpperCase() === 'MUTASI_SISWA' || s.title.toUpperCase() === 'MUTASI'));
 
-  if (hasSiswa && hasGuru && hasSuratMasuk && hasSuratKeluar && hasAuditLog && hasKehadiran) {
+  if (hasSiswa && hasGuru && hasSuratMasuk && hasSuratKeluar && hasAuditLog && hasKehadiran && hasMutasi) {
     return currentMeta;
   }
 
@@ -311,6 +312,13 @@ export async function ensureRequiredSheets(
       },
     });
   }
+  if (!hasMutasi) {
+    requests.push({
+      addSheet: {
+        properties: { title: 'MUTASI_SISWA' },
+      },
+    });
+  }
 
   try {
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
@@ -334,6 +342,7 @@ export async function ensureRequiredSheets(
       if (!hasSuratKeluar) await initializeSheetHeaders(accessToken, spreadsheetId, 'SURAT_KELUAR');
       if (!hasAuditLog) await initializeSheetHeaders(accessToken, spreadsheetId, 'AUDIT_LOG');
       if (!hasKehadiran) await initializeSheetHeaders(accessToken, spreadsheetId, 'Kehadiran');
+      if (!hasMutasi) await initializeSheetHeaders(accessToken, spreadsheetId, 'MUTASI_SISWA');
     }
   } catch (batchErr) {
     console.warn('Batch update sheet creation error:', batchErr);
@@ -349,7 +358,7 @@ export async function ensureRequiredSheets(
 export async function initializeSheetHeaders(
   accessToken: string,
   spreadsheetId: string,
-  sheetName: 'DATA SISWA' | 'SISWA' | 'GURU' | 'SURAT_MASUK' | 'SURAT_KELUAR' | 'AUDIT_LOG' | 'Kehadiran' | 'KEHADIRAN' | string
+  sheetName: 'DATA SISWA' | 'SISWA' | 'GURU' | 'SURAT_MASUK' | 'SURAT_KELUAR' | 'AUDIT_LOG' | 'Kehadiran' | 'KEHADIRAN' | 'MUTASI_SISWA' | 'MUTASI' | string
 ): Promise<void> {
   const siswaHeaders = [
     'NISN',
@@ -418,6 +427,36 @@ export async function initializeSheetHeaders(
     'Nama Sekolah',
   ];
 
+  const mutasiHeaders = [
+    'ID Mutasi',
+    'Tipe Mutasi',
+    'Tanggal Mutasi',
+    'NISN',
+    'NIS',
+    'Nama Siswa',
+    'Jenis Kelamin',
+    'Kelas',
+    'Tempat Lahir',
+    'Tanggal Lahir',
+    'Nama Wali',
+    'Alamat',
+    'Sekolah Asal',
+    'NPSN Sekolah Asal',
+    'Kabupaten Asal',
+    'Provinsi Asal',
+    'Sekolah Tujuan',
+    'NPSN Sekolah Tujuan',
+    'Kabupaten Tujuan',
+    'Provinsi Tujuan',
+    'No. Surat',
+    'Alasan',
+    'Status',
+    'Keterangan',
+    'Petugas',
+    'Berkas Lampiran',
+    'Waktu Dibuat',
+  ];
+
   let headers = siswaHeaders;
   const upperSheet = sheetName.toUpperCase();
   if (upperSheet === 'GURU') {
@@ -430,6 +469,8 @@ export async function initializeSheetHeaders(
     headers = auditLogHeaders;
   } else if (upperSheet === 'KEHADIRAN') {
     headers = kehadiranHeaders;
+  } else if (upperSheet === 'MUTASI_SISWA' || upperSheet === 'MUTASI') {
+    headers = mutasiHeaders;
   }
 
   const safeRange = sheetName.includes(' ') ? `'${sheetName}'!A1:Z1` : `${sheetName}!A1:Z1`;
@@ -2303,5 +2344,323 @@ export async function deleteKehadiran(
     throw new Error(`Gagal menghapus data kehadiran: ${text}`);
   }
 }
+
+/**
+ * Build correct array row for Mutasi Siswa.
+ */
+function buildMutasiSiswaRow(mutasi: MutasiSiswa): any[] {
+  let row: any[] = [];
+  if (mutasi.rawRow && mutasi.rawRow.length > 0) {
+    row = [...mutasi.rawRow];
+  } else {
+    row = Array(27).fill('');
+  }
+
+  let lampiranStr = '';
+  if (Array.isArray(mutasi.berkasLampiran)) {
+    lampiranStr = mutasi.berkasLampiran.join(', ');
+  } else if (mutasi.berkasLampiran) {
+    lampiranStr = String(mutasi.berkasLampiran);
+  }
+
+  row[0] = mutasi.id || `MUT-${mutasi.tipe === 'MASUK' ? 'IN' : 'OUT'}-${Date.now().toString().slice(-6)}`;
+  row[1] = mutasi.tipe || 'MASUK';
+  row[2] = mutasi.tanggalMutasi || new Date().toISOString().split('T')[0];
+  row[3] = mutasi.nisn || '';
+  row[4] = mutasi.nis || '';
+  row[5] = mutasi.namaSiswa || '';
+  row[6] = mutasi.jenisKelamin || 'L';
+  row[7] = mutasi.kelas || '';
+  row[8] = mutasi.tempatLahir || '';
+  row[9] = mutasi.tanggalLahir || '';
+  row[10] = mutasi.namaWali || '';
+  row[11] = mutasi.alamat || '';
+  row[12] = mutasi.sekolahAsal || '';
+  row[13] = mutasi.npsnSekolahAsal || '';
+  row[14] = mutasi.kabupatenAsal || '';
+  row[15] = mutasi.provinsiAsal || '';
+  row[16] = mutasi.sekolahTujuan || '';
+  row[17] = mutasi.npsnSekolahTujuan || '';
+  row[18] = mutasi.kabupatenTujuan || '';
+  row[19] = mutasi.provinsiTujuan || '';
+  row[20] = mutasi.noSurat || '';
+  row[21] = mutasi.alasan || '';
+  row[22] = mutasi.status || 'Selesai';
+  row[23] = mutasi.keterangan || '';
+  row[24] = mutasi.petugas || '';
+  row[25] = lampiranStr;
+  row[26] = mutasi.createdAt || new Date().toISOString();
+
+  return row;
+}
+
+/**
+ * Fetch all Mutasi Siswa records from the spreadsheet.
+ */
+export async function fetchMutasiSiswa(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<MutasiSiswa[]> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+
+  let rows: string[][] | undefined;
+
+  if (connectionMethod === 'apps_script') {
+    try {
+      const data = await callAppsScript('fetchRange', { range: 'MUTASI_SISWA!A1:AA1000' });
+      rows = data?.values;
+    } catch (e) {
+      console.warn('Gagal memuat MUTASI_SISWA via Apps Script, mencoba fallback...', e);
+    }
+  } else {
+    try {
+      const range = 'MUTASI_SISWA!A1:AA1000';
+      const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}`;
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        rows = data.values as string[][] | undefined;
+      }
+    } catch (err) {
+      console.warn('Gagal memuat MUTASI_SISWA via Google Sheets API:', err);
+    }
+  }
+
+  if (!rows || rows.length === 0) {
+    if (connectionMethod === 'apps_script') return [];
+    try {
+      await initializeSheetHeaders(accessToken, spreadsheetId, 'MUTASI_SISWA');
+    } catch (e) {
+      // ignore
+    }
+    return [];
+  }
+
+  const rawHeaders = rows[0] || [];
+  const headers = rawHeaders.map(normalizeHeader);
+  const mutasiList: MutasiSiswa[] = [];
+
+  const idxId = headers.indexOf('idmutasi') !== -1 ? headers.indexOf('idmutasi') : (headers.indexOf('id') !== -1 ? headers.indexOf('id') : 0);
+  const idxTipe = headers.indexOf('tipemutasi') !== -1 ? headers.indexOf('tipemutasi') : (headers.indexOf('tipe') !== -1 ? headers.indexOf('tipe') : (headers.indexOf('jenismutasi') !== -1 ? headers.indexOf('jenismutasi') : 1));
+  const idxTanggal = headers.indexOf('tanggalmutasi') !== -1 ? headers.indexOf('tanggalmutasi') : (headers.indexOf('tanggal') !== -1 ? headers.indexOf('tanggal') : 2);
+  const idxNisn = headers.indexOf('nisn') !== -1 ? headers.indexOf('nisn') : 3;
+  const idxNis = headers.indexOf('nis') !== -1 ? headers.indexOf('nis') : 4;
+  const idxNama = headers.indexOf('namasiswa') !== -1 ? headers.indexOf('namasiswa') : (headers.indexOf('nama') !== -1 ? headers.indexOf('nama') : 5);
+  const idxJk = headers.indexOf('jeniskelamin') !== -1 ? headers.indexOf('jeniskelamin') : (headers.indexOf('jk') !== -1 ? headers.indexOf('jk') : (headers.indexOf('gender') !== -1 ? headers.indexOf('gender') : 6));
+  const idxKelas = headers.indexOf('kelas') !== -1 ? headers.indexOf('kelas') : (headers.indexOf('rombel') !== -1 ? headers.indexOf('rombel') : 7);
+  const idxTempat = headers.indexOf('tempatlahir') !== -1 ? headers.indexOf('tempatlahir') : 8;
+  const idxTanggalLahir = headers.indexOf('tanggallahir') !== -1 ? headers.indexOf('tanggallahir') : 9;
+  const idxWali = headers.indexOf('namawali') !== -1 ? headers.indexOf('namawali') : (headers.indexOf('wali') !== -1 ? headers.indexOf('wali') : (headers.indexOf('orangtua') !== -1 ? headers.indexOf('orangtua') : 10));
+  const idxAlamat = headers.indexOf('alamat') !== -1 ? headers.indexOf('alamat') : 11;
+  const idxSekolahAsal = headers.indexOf('sekolahasal') !== -1 ? headers.indexOf('sekolahasal') : (headers.indexOf('asalsekolah') !== -1 ? headers.indexOf('asalsekolah') : 12);
+  const idxNpsnAsal = headers.indexOf('npsnsekolahasal') !== -1 ? headers.indexOf('npsnsekolahasal') : (headers.indexOf('npsnasal') !== -1 ? headers.indexOf('npsnasal') : 13);
+  const idxKabAsal = headers.indexOf('kabupatenasal') !== -1 ? headers.indexOf('kabupatenasal') : (headers.indexOf('kabasall') !== -1 ? headers.indexOf('kabasall') : 14);
+  const idxProvAsal = headers.indexOf('provinsiasal') !== -1 ? headers.indexOf('provinsiasal') : 15;
+  const idxSekolahTujuan = headers.indexOf('sekolahtujuan') !== -1 ? headers.indexOf('sekolahtujuan') : (headers.indexOf('tujuansekolah') !== -1 ? headers.indexOf('tujuansekolah') : 16);
+  const idxNpsnTujuan = headers.indexOf('npsnsekolahtujuan') !== -1 ? headers.indexOf('npsnsekolahtujuan') : (headers.indexOf('npsntujuan') !== -1 ? headers.indexOf('npsntujuan') : 17);
+  const idxKabTujuan = headers.indexOf('kabupatentujuan') !== -1 ? headers.indexOf('kabupatentujuan') : 18;
+  const idxProvTujuan = headers.indexOf('provinsitujuan') !== -1 ? headers.indexOf('provinsitujuan') : 19;
+  const idxNoSurat = headers.indexOf('nosurat') !== -1 ? headers.indexOf('nosurat') : (headers.indexOf('nomorsurat') !== -1 ? headers.indexOf('nomorsurat') : 20);
+  const idxAlasan = headers.indexOf('alasan') !== -1 ? headers.indexOf('alasan') : 21;
+  const idxStatus = headers.indexOf('status') !== -1 ? headers.indexOf('status') : 22;
+  const idxKeterangan = headers.indexOf('keterangan') !== -1 ? headers.indexOf('keterangan') : 23;
+  const idxPetugas = headers.indexOf('petugas') !== -1 ? headers.indexOf('petugas') : 24;
+  const idxLampiran = headers.indexOf('berkaslampiran') !== -1 ? headers.indexOf('berkaslampiran') : (headers.indexOf('lampiran') !== -1 ? headers.indexOf('lampiran') : 25);
+  const idxCreatedAt = headers.indexOf('waktudibuat') !== -1 ? headers.indexOf('waktudibuat') : (headers.indexOf('createdat') !== -1 ? headers.indexOf('createdat') : 26);
+
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.length === 0) continue;
+
+    const getValue = (idx: number, fallback: string = '') => {
+      return idx >= 0 && idx < row.length && row[idx] ? String(row[idx]).trim() : fallback;
+    };
+
+    const namaSiswa = getValue(idxNama);
+    if (!namaSiswa && !getValue(idxNisn) && !getValue(idxId)) continue;
+
+    // Filter out old dummy sample data if someone imported or had dummy records
+    if (
+      namaSiswa === 'Muhammad Rizky Pratama' ||
+      namaSiswa === 'Aisyah Nur Salsabila' ||
+      getValue(idxId) === 'MUT-IN-20260715-001' ||
+      getValue(idxId) === 'MUT-OUT-20260810-002'
+    ) {
+      continue;
+    }
+
+    const rawTipe = getValue(idxTipe, 'MASUK').toUpperCase();
+    const tipe = rawTipe.includes('KELUAR') || rawTipe.includes('OUT') ? 'KELUAR' : 'MASUK';
+    const rawJk = getValue(idxJk, 'L').toUpperCase();
+    const jenisKelamin = rawJk.startsWith('P') ? 'P' : 'L';
+    const rawStatus = getValue(idxStatus, 'Selesai');
+    const status = (['Selesai', 'Proses', 'Diterima', 'Dibatalkan'].includes(rawStatus) ? rawStatus : 'Selesai') as any;
+
+    const lampiranVal = getValue(idxLampiran);
+    let berkasLampiran: string[] = [];
+    if (lampiranVal) {
+      if (lampiranVal.startsWith('[') && lampiranVal.endsWith(']')) {
+        try {
+          berkasLampiran = JSON.parse(lampiranVal);
+        } catch {
+          berkasLampiran = lampiranVal.split(',').map((s) => s.trim()).filter(Boolean);
+        }
+      } else {
+        berkasLampiran = lampiranVal.split(',').map((s) => s.trim()).filter(Boolean);
+      }
+    }
+
+    const id = getValue(idxId) || `MUT-${tipe === 'MASUK' ? 'IN' : 'OUT'}-${i}`;
+
+    mutasiList.push({
+      id,
+      tipe,
+      tanggalMutasi: getValue(idxTanggal, new Date().toISOString().split('T')[0]),
+      nisn: getValue(idxNisn),
+      nis: getValue(idxNis),
+      namaSiswa: namaSiswa || 'Siswa Mutasi',
+      jenisKelamin,
+      kelas: getValue(idxKelas, 'Kelas I'),
+      tempatLahir: getValue(idxTempat),
+      tanggalLahir: getValue(idxTanggalLahir),
+      namaWali: getValue(idxWali),
+      alamat: getValue(idxAlamat),
+      sekolahAsal: getValue(idxSekolahAsal),
+      npsnSekolahAsal: getValue(idxNpsnAsal),
+      kabupatenAsal: getValue(idxKabAsal),
+      provinsiAsal: getValue(idxProvAsal),
+      sekolahTujuan: getValue(idxSekolahTujuan),
+      npsnSekolahTujuan: getValue(idxNpsnTujuan),
+      kabupatenTujuan: getValue(idxKabTujuan),
+      provinsiTujuan: getValue(idxProvTujuan),
+      noSurat: getValue(idxNoSurat),
+      alasan: getValue(idxAlasan, 'Pindah Domisili / Ikut Orang Tua'),
+      status,
+      keterangan: getValue(idxKeterangan),
+      petugas: getValue(idxPetugas, 'Petugas TU'),
+      berkasLampiran,
+      createdAt: getValue(idxCreatedAt, new Date().toISOString()),
+      rowNumber: i + 1,
+      rawRow: row,
+    });
+  }
+
+  return mutasiList;
+}
+
+/**
+ * Add a new Mutasi Siswa record to Google Sheets.
+ */
+export async function addMutasiSiswa(
+  accessToken: string,
+  spreadsheetId: string,
+  mutasi: MutasiSiswa
+): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  const row = buildMutasiSiswaRow(mutasi);
+
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('appendRow', {
+      sheetName: 'MUTASI_SISWA',
+      values: [row]
+    });
+    return;
+  }
+
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/MUTASI_SISWA!A1:append?valueInputOption=USER_ENTERED`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      values: [row],
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Gagal menambahkan data mutasi siswa ke Google Sheet: ${text}`);
+  }
+}
+
+/**
+ * Update an existing Mutasi Siswa record in Google Sheets.
+ */
+export async function updateMutasiSiswa(
+  accessToken: string,
+  spreadsheetId: string,
+  mutasi: MutasiSiswa
+): Promise<void> {
+  if (!mutasi.rowNumber) {
+    throw new Error('Gagal memperbarui data mutasi: nomor baris tidak ditemukan');
+  }
+
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  const rowData = buildMutasiSiswaRow(mutasi);
+  const colLetter = getColumnLetter(rowData.length - 1);
+  const range = `MUTASI_SISWA!A${mutasi.rowNumber}:${colLetter}${mutasi.rowNumber}`;
+
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('updateRange', {
+      range,
+      values: [rowData]
+    });
+    return;
+  }
+
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`;
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      values: [rowData],
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Gagal memperbarui data mutasi di Google Sheet: ${text}`);
+  }
+}
+
+/**
+ * Delete a Mutasi Siswa record from Google Sheets.
+ */
+export async function deleteMutasiSiswa(
+  accessToken: string,
+  spreadsheetId: string,
+  rowNumber: number
+): Promise<void> {
+  const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+  if (connectionMethod === 'apps_script') {
+    await callAppsScript('deleteRow', {
+      sheetName: 'MUTASI_SISWA',
+      rowIndex: rowNumber,
+    });
+    return;
+  }
+
+  // Clear the row
+  const range = `MUTASI_SISWA!A${rowNumber}:AA${rowNumber}`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}:clear`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Gagal menghapus data mutasi: ${text}`);
+  }
+}
+
 
 

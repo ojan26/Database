@@ -1,12 +1,12 @@
 // Offline Persistence Layer using IndexedDB + localStorage Fallback
-import { Siswa, Guru, SuratMasuk, SuratKeluar, AuditLog, Kehadiran, AppUser } from '../types';
+import { Siswa, Guru, SuratMasuk, SuratKeluar, AuditLog, Kehadiran, AppUser, MutasiSiswa } from '../types';
 
 const DB_NAME = 'EduMaster_OfflineDB';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export interface SyncQueueItem {
   id: string;
-  type: 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar' | 'kehadiran' | 'audit_log';
+  type: 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar' | 'kehadiran' | 'audit_log' | 'mutasi_siswa';
   action: 'create' | 'update' | 'delete';
   payload: any;
   timestamp: string;
@@ -54,6 +54,7 @@ export async function getOfflineDb(): Promise<IDBDatabase | null> {
           { name: 'kehadiran', keyPath: 'id' },
           { name: 'audit_logs', keyPath: 'timestamp' },
           { name: 'app_users', keyPath: 'email' },
+          { name: 'mutasi_siswa', keyPath: 'id' },
           { name: 'sync_queue', keyPath: 'id' },
           { name: 'app_meta', keyPath: 'key' }
         ];
@@ -168,6 +169,7 @@ export async function persistAllDataLocally(data: {
   kehadiran?: Kehadiran[];
   auditLogs?: AuditLog[];
   users?: AppUser[];
+  mutasiSiswa?: MutasiSiswa[];
 }): Promise<void> {
   const promises: Promise<any>[] = [];
 
@@ -192,6 +194,9 @@ export async function persistAllDataLocally(data: {
   if (data.users && data.users.length >= 0) {
     promises.push(saveOfflineStore('app_users', data.users, 'email'));
   }
+  if (data.mutasiSiswa && data.mutasiSiswa.length >= 0) {
+    promises.push(saveOfflineStore('mutasi_siswa', data.mutasiSiswa, 'id'));
+  }
 
   localStorage.setItem('edumaster_last_offline_sync', new Date().toISOString());
   await Promise.all(promises);
@@ -206,9 +211,10 @@ export async function loadInitialOfflineState(): Promise<{
   kehadiran: Kehadiran[];
   auditLogs: AuditLog[];
   users: AppUser[];
+  mutasiSiswa: MutasiSiswa[];
   lastSync: string | null;
 }> {
-  const [siswa, guru, suratMasuk, suratKeluar, kehadiran, auditLogs, users] = await Promise.all([
+  const [siswa, guru, suratMasuk, suratKeluar, kehadiran, auditLogs, users, mutasiSiswa] = await Promise.all([
     getOfflineStore<Siswa>('siswa'),
     getOfflineStore<Guru>('guru'),
     getOfflineStore<SuratMasuk>('surat_masuk'),
@@ -216,6 +222,7 @@ export async function loadInitialOfflineState(): Promise<{
     getOfflineStore<Kehadiran>('kehadiran'),
     getOfflineStore<AuditLog>('audit_logs'),
     getOfflineStore<AppUser>('app_users'),
+    getOfflineStore<MutasiSiswa>('mutasi_siswa'),
   ]);
 
   const lastSync = localStorage.getItem('edumaster_last_offline_sync') || null;
@@ -228,6 +235,7 @@ export async function loadInitialOfflineState(): Promise<{
     kehadiran,
     auditLogs,
     users,
+    mutasiSiswa,
     lastSync,
   };
 }

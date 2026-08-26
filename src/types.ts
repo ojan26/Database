@@ -164,3 +164,46 @@ export interface HariLibur {
   createdAt?: string;
 }
 
+export type TipeMutasi = 'MASUK' | 'KELUAR';
+export type StatusMutasi = 'Selesai' | 'Proses' | 'Diterima' | 'Dibatalkan';
+
+export interface MutasiSiswa {
+  id: string; // Unique ID: MUT-IN-YYYYMMDD-XXXX atau MUT-OUT-YYYYMMDD-XXXX
+  tipe: TipeMutasi;
+  tanggalMutasi: string; // YYYY-MM-DD
+  nisn: string;
+  nis: string;
+  namaSiswa: string;
+  jenisKelamin: 'L' | 'P';
+  kelas: string;
+  tempatLahir?: string;
+  tanggalLahir?: string;
+  namaWali?: string;
+  alamat?: string;
+  
+  // Mutasi Masuk (Asal Sekolah)
+  sekolahAsal?: string;
+  npsnSekolahAsal?: string;
+  kabupatenAsal?: string;
+  provinsiAsal?: string;
+
+  // Mutasi Keluar (Tujuan Sekolah)
+  sekolahTujuan?: string;
+  npsnSekolahTujuan?: string;
+  kabupatenTujuan?: string;
+  provinsiTujuan?: string;
+
+  // Legalitas & Administrasi
+  noSurat: string; // Nomor Surat Keterangan Pindah / No Rekomendasi
+  alasan: string; // Ikut Orang Tua, Pindah Domisili, dsb.
+  status: StatusMutasi;
+  keterangan?: string;
+  petugas: string; // Nama staf / admin yang mencatat
+  berkasLampiran?: string[]; // Daftar berkas yang sudah dilengkapi
+  
+  createdAt: string;
+  updatedAt?: string;
+  rowNumber?: number; // Row index in Google Sheets (1-based)
+  rawRow?: string[];
+}
+
