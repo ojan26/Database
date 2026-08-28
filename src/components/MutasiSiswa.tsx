@@ -31,7 +31,7 @@ import {
   Database
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { saveOfflineStore, getOfflineStore } from '../lib/offlineDb';
+import { saveOfflineStore, getOfflineStore, getOfflineStoreSync } from '../lib/offlineDb';
 
 interface MutasiSiswaProps {
   siswaList: Siswa[];
@@ -70,8 +70,8 @@ export default function MutasiSiswa({
   accessToken,
   spreadsheetId
 }: MutasiSiswaProps) {
-  // State for mutation records
-  const [internalMutasiList, setInternalMutasiList] = useState<MutasiSiswaType[]>([]);
+  // State for mutation records (Synchronous Instant Offline First)
+  const [internalMutasiList, setInternalMutasiList] = useState<MutasiSiswaType[]>(() => getOfflineStoreSync<MutasiSiswaType>('mutasi_siswa'));
   const mutasiList = useMemo(() => {
     if (mutasiListProp !== undefined && mutasiListProp.length > 0) {
       return mutasiListProp;

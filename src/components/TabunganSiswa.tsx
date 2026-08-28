@@ -65,10 +65,28 @@ interface TabunganSiswaProps {
 export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: TabunganSiswaProps) {
   const [activeSubTab, setActiveSubTab] = useState<'ringkasan' | 'rekening' | 'transaksi' | 'impian' | 'saran'>('ringkasan');
   
-  // States for database
-  const [accounts, setAccounts] = useState<TabunganAccount[]>([]);
-  const [transactions, setTransactions] = useState<TransaksiTabungan[]>([]);
-  const [goals, setGoals] = useState<TargetTabungan[]>([]);
+  // States for database (Synchronous Instant Offline First)
+  const [accounts, setAccounts] = useState<TabunganAccount[]>(() => {
+    try {
+      const saved = localStorage.getItem('edumaster_tabungan_accounts');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {}
+    return [];
+  });
+  const [transactions, setTransactions] = useState<TransaksiTabungan[]>(() => {
+    try {
+      const saved = localStorage.getItem('edumaster_tabungan_txs');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {}
+    return [];
+  });
+  const [goals, setGoals] = useState<TargetTabungan[]>(() => {
+    try {
+      const saved = localStorage.getItem('edumaster_tabungan_goals');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {}
+    return [];
+  });
   
   // Filter states
   const [searchTerm, setSearchTerm] = useState('');

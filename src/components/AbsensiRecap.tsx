@@ -10,6 +10,7 @@ import {
 } from '../lib/supabase';
 import {
   getOfflineStore,
+  getOfflineStoreSync,
   saveOfflineStore
 } from '../lib/offlineDb';
 import {
@@ -51,8 +52,20 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
   const NPSN_TARGET = '20530923';
   const effectiveSpreadsheetId = spreadsheetId || localStorage.getItem('edumaster_spreadsheet_id') || DEFAULT_SPREADSHEET_ID;
 
-  // State for attendance records
-  const [records, setRecords] = useState<Kehadiran[]>([]);
+  // State for attendance records (Synchronous Instant Offline First)
+  const [records, setRecords] = useState<Kehadiran[]>(() => {
+    const cached = getOfflineStoreSync<Kehadiran>('kehadiran');
+    if (cached && cached.length > 0) {
+      return [...cached].sort((a, b) => {
+        const dateCompare = (b.tanggal || '').localeCompare(a.tanggal || '');
+        if (dateCompare !== 0) return dateCompare;
+        const aTime = a.waktu || a.waktuAbsen || '';
+        const bTime = b.waktu || b.waktuAbsen || '';
+        return bTime.localeCompare(aTime);
+      });
+    }
+    return [];
+  });
   const [hariLiburList, setHariLiburList] = useState<HariLibur[]>(() => getLocalHariLibur());
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -70,6 +70,7 @@ import {
   persistAllDataLocally,
   enqueueOfflineAction,
   saveOfflineStore,
+  getOfflineStoreSync,
 } from './lib/offlineDb';
 import {
   Database,
@@ -147,13 +148,13 @@ export default function App() {
   const [isTestingConn, setIsTestingConn] = useState(false);
   const [testConnResult, setTestConnResult] = useState<{ success: boolean; message: string } | null>(null);
 
-  // Core Master Data
-  const [siswa, setSiswa] = useState<Siswa[]>([]);
-  const [guru, setGuru] = useState<Guru[]>([]);
-  const [suratMasuk, setSuratMasuk] = useState<SuratMasuk[]>([]);
-  const [suratKeluar, setSuratKeluar] = useState<SuratKeluar[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [mutasi, setMutasi] = useState<MutasiSiswaType[]>([]);
+  // Core Master Data (Synchronous Instant Offline First)
+  const [siswa, setSiswa] = useState<Siswa[]>(() => getOfflineStoreSync<Siswa>('siswa'));
+  const [guru, setGuru] = useState<Guru[]>(() => getOfflineStoreSync<Guru>('guru'));
+  const [suratMasuk, setSuratMasuk] = useState<SuratMasuk[]>(() => getOfflineStoreSync<SuratMasuk>('surat_masuk'));
+  const [suratKeluar, setSuratKeluar] = useState<SuratKeluar[]>(() => getOfflineStoreSync<SuratKeluar>('surat_keluar'));
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => getOfflineStoreSync<AuditLog>('audit_logs'));
+  const [mutasi, setMutasi] = useState<MutasiSiswaType[]>(() => getOfflineStoreSync<MutasiSiswaType>('mutasi_siswa'));
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);

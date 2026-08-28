@@ -57,14 +57,40 @@ export default function Dashboard({
   }, [guru]);
 
   const lastAgendaMasuk = useMemo(() => {
-    if (!suratMasuk || suratMasuk.length === 0) return 'Belum Ada';
+    if (!suratMasuk || suratMasuk.length === 0) {
+      try {
+        const cached = localStorage.getItem('edumaster_last_agenda_masuk');
+        if (cached) return cached;
+      } catch (e) {}
+      return 'Belum Ada';
+    }
+
+    // 1. Find highest numeric sequence agenda (e.g. LL1M-003)
+    let maxNum = -1;
+    let maxAgenda = '';
+    for (const s of suratMasuk) {
+      if (s && s.noAgenda && s.noAgenda.trim()) {
+        const clean = s.noAgenda.trim();
+        const match = clean.match(/(\d+)\s*$/);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (num > maxNum) {
+            maxNum = num;
+            maxAgenda = clean;
+          }
+        }
+      }
+    }
+    if (maxAgenda) return maxAgenda;
+
+    // 2. Fallback to rowNumber sort or last element in array
     const sorted = [...suratMasuk].sort((a, b) => {
       if (a.rowNumber && b.rowNumber) return b.rowNumber - a.rowNumber;
       return 0;
     });
     for (const s of sorted) {
       if (s.noAgenda && s.noAgenda.trim()) {
-        return s.noAgenda;
+        return s.noAgenda.trim();
       }
     }
     const lastItem = suratMasuk[suratMasuk.length - 1];
@@ -72,14 +98,40 @@ export default function Dashboard({
   }, [suratMasuk]);
 
   const lastAgendaKeluar = useMemo(() => {
-    if (!suratKeluar || suratKeluar.length === 0) return 'Belum Ada';
+    if (!suratKeluar || suratKeluar.length === 0) {
+      try {
+        const cached = localStorage.getItem('edumaster_last_agenda_keluar');
+        if (cached) return cached;
+      } catch (e) {}
+      return 'Belum Ada';
+    }
+
+    // 1. Find highest numeric sequence agenda (e.g. LL1K-081)
+    let maxNum = -1;
+    let maxAgenda = '';
+    for (const s of suratKeluar) {
+      if (s && s.noAgenda && s.noAgenda.trim()) {
+        const clean = s.noAgenda.trim();
+        const match = clean.match(/(\d+)\s*$/);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (num > maxNum) {
+            maxNum = num;
+            maxAgenda = clean;
+          }
+        }
+      }
+    }
+    if (maxAgenda) return maxAgenda;
+
+    // 2. Fallback to rowNumber sort or last element in array
     const sorted = [...suratKeluar].sort((a, b) => {
       if (a.rowNumber && b.rowNumber) return b.rowNumber - a.rowNumber;
       return 0;
     });
     for (const s of sorted) {
       if (s.noAgenda && s.noAgenda.trim()) {
-        return s.noAgenda;
+        return s.noAgenda.trim();
       }
     }
     const lastItem = suratKeluar[suratKeluar.length - 1];

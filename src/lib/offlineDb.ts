@@ -125,7 +125,7 @@ export async function saveOfflineStore<T>(storeName: string, items: T[], keyFiel
   }
 }
 
-// Generic Store Getter for IndexedDB + localStorage
+// Generic Store Getter for IndexedDB + localStorage (Async)
 export async function getOfflineStore<T>(storeName: string): Promise<T[]> {
   const db = await getOfflineDb();
   if (db) {
@@ -148,15 +148,22 @@ export async function getOfflineStore<T>(storeName: string): Promise<T[]> {
   }
 
   // Fallback to localStorage
+  return getOfflineStoreSync<T>(storeName);
+}
+
+// Synchronous Instant Store Getter (Reads immediately from localStorage for zero-latency initial UI rendering)
+export function getOfflineStoreSync<T>(storeName: string): T[] {
   try {
     const cached = localStorage.getItem(`edumaster_offline_${storeName}`);
     if (cached) {
-      return JSON.parse(cached) as T[];
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as T[];
+      }
     }
   } catch (e) {
-    console.warn(`[OfflineDB] Error reading from localStorage (${storeName}):`, e);
+    console.warn(`[OfflineDB] Error reading sync from localStorage (${storeName}):`, e);
   }
-
   return [];
 }
 
