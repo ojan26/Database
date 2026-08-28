@@ -105,6 +105,10 @@ export function getSupabaseClient(): SupabaseClient | null {
  * ALTER TABLE public.tabungan_goals DISABLE ROW LEVEL SECURITY;
  * ALTER TABLE public.surat_masuk DISABLE ROW LEVEL SECURITY;
  * ALTER TABLE public.surat_keluar DISABLE ROW LEVEL SECURITY;
+ * 
+ * -- Aktifkan Realtime Replication untuk sinkronisasi otomatis antar perangkat
+ * ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_masuk;
+ * ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_keluar;
  */
 
 // Fetch all accounts from Supabase
@@ -498,6 +502,124 @@ export async function deleteSuratKeluarFromSupabase(noAgenda: string): Promise<v
     }
     console.error('Error deleting surat_keluar:', error);
     throw error;
+  }
+}
+
+// Subscribe to real-time changes on surat_masuk
+export function subscribeSuratMasukRealtime(
+  onInsert: (item: SuratMasuk) => void,
+  onUpdate: (item: SuratMasuk) => void,
+  onDelete: (noAgenda: string) => void
+) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const channel = client
+      .channel('realtime:surat_masuk')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'surat_masuk' },
+        (payload: any) => {
+          if (payload.eventType === 'INSERT' && payload.new) {
+            const row = payload.new;
+            onInsert({
+              noAgenda: row.no_agenda,
+              noSurat: row.no_surat || '',
+              tanggalSurat: row.tanggal_surat || '',
+              tanggalDiterima: row.tanggal_diterima || '',
+              pengirim: row.pengirim || '',
+              perihal: row.perihal || '',
+              disposisi: row.disposisi || '',
+              status: row.status || '',
+              arsipLink: row.arsip_link || ''
+            });
+          } else if (payload.eventType === 'UPDATE' && payload.new) {
+            const row = payload.new;
+            onUpdate({
+              noAgenda: row.no_agenda,
+              noSurat: row.no_surat || '',
+              tanggalSurat: row.tanggal_surat || '',
+              tanggalDiterima: row.tanggal_diterima || '',
+              pengirim: row.pengirim || '',
+              perihal: row.perihal || '',
+              disposisi: row.disposisi || '',
+              status: row.status || '',
+              arsipLink: row.arsip_link || ''
+            });
+          } else if (payload.eventType === 'DELETE' && payload.old) {
+            const noAgenda = payload.old.no_agenda;
+            if (noAgenda) {
+              onDelete(noAgenda);
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return channel;
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener surat_masuk:', err);
+    return null;
+  }
+}
+
+// Subscribe to real-time changes on surat_keluar
+export function subscribeSuratKeluarRealtime(
+  onInsert: (item: SuratKeluar) => void,
+  onUpdate: (item: SuratKeluar) => void,
+  onDelete: (noAgenda: string) => void
+) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const channel = client
+      .channel('realtime:surat_keluar')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'surat_keluar' },
+        (payload: any) => {
+          if (payload.eventType === 'INSERT' && payload.new) {
+            const row = payload.new;
+            onInsert({
+              noAgenda: row.no_agenda,
+              noSurat: row.no_surat || '',
+              tanggalSurat: row.tanggal_surat || '',
+              tanggalDikirim: row.tanggal_dikirim || '',
+              penerima: row.penerima || '',
+              perihal: row.perihal || '',
+              pembuat: row.pembuat || '',
+              status: row.status || '',
+              arsipLink: row.arsip_link || ''
+            });
+          } else if (payload.eventType === 'UPDATE' && payload.new) {
+            const row = payload.new;
+            onUpdate({
+              noAgenda: row.no_agenda,
+              noSurat: row.no_surat || '',
+              tanggalSurat: row.tanggal_surat || '',
+              tanggalDikirim: row.tanggal_dikirim || '',
+              penerima: row.penerima || '',
+              perihal: row.perihal || '',
+              pembuat: row.pembuat || '',
+              status: row.status || '',
+              arsipLink: row.arsip_link || ''
+            });
+          } else if (payload.eventType === 'DELETE' && payload.old) {
+            const noAgenda = payload.old.no_agenda;
+            if (noAgenda) {
+              onDelete(noAgenda);
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return channel;
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener surat_keluar:', err);
+    return null;
   }
 }
 

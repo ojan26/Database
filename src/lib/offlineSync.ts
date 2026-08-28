@@ -14,7 +14,10 @@ import {
   addAuditLog,
   addKehadiran,
   updateKehadiran,
-  deleteKehadiran
+  deleteKehadiran,
+  addMutasiSiswa,
+  updateMutasiSiswa,
+  deleteMutasiSiswa
 } from './sheets';
 import {
   isSupabaseConfigured,
@@ -181,6 +184,18 @@ async function processSingleItem(item: SyncQueueItem, token: string, spreadsheet
     case 'audit_log':
       if (action === 'create') {
         await addAuditLog(token, spreadsheetId, payload);
+      }
+      break;
+
+    case 'mutasi_siswa':
+      if (action === 'create') {
+        await addMutasiSiswa(token, spreadsheetId, payload);
+      } else if (action === 'update') {
+        await updateMutasiSiswa(token, spreadsheetId, payload);
+      } else if (action === 'delete') {
+        if (payload.rowNumber) {
+          await deleteMutasiSiswa(token, spreadsheetId, payload.rowNumber);
+        }
       }
       break;
 

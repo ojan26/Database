@@ -2352,7 +2352,11 @@ ALTER TABLE public.tabungan_accounts DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tabungan_transactions DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tabungan_goals DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.surat_masuk DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.surat_keluar DISABLE ROW LEVEL SECURITY;`}</pre>
+ALTER TABLE public.surat_keluar DISABLE ROW LEVEL SECURITY;
+
+-- Aktifkan Realtime Replication untuk sinkronisasi otomatis antar pengguna/perangkat
+ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_masuk;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_keluar;`}</pre>
               </div>
             </div>
 

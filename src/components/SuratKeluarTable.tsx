@@ -22,6 +22,8 @@ import {
   Link as LinkIcon,
   PenTool,
   FileUp,
+  RefreshCw,
+  Zap,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -31,6 +33,8 @@ interface SuratKeluarTableProps {
   onUpdate: (s: SuratKeluar) => Promise<void>;
   onDelete: (s: SuratKeluar) => Promise<void>;
   isLoading: boolean;
+  onRefresh?: () => Promise<void>;
+  isRealtimeActive?: boolean;
   initialOpenAdd?: boolean;
   onResetOpenAdd?: () => void;
   agendaPrefix?: string;
@@ -48,6 +52,8 @@ export default function SuratKeluarTable({
   onUpdate,
   onDelete,
   isLoading,
+  onRefresh,
+  isRealtimeActive = true,
   initialOpenAdd,
   onResetOpenAdd,
   agendaPrefix,
@@ -61,6 +67,7 @@ export default function SuratKeluarTable({
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('Semua');
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const isGuest = currentUserEmail === 'pembaca.qr@lombanglaok1.sch.id';
 
@@ -488,18 +495,47 @@ Link Arsip: ${s.arsipLink}`;
       {/* 1. TOP HEADER ACTION ROW */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h3 className="text-lg font-black tracking-tight text-slate-900 uppercase flex items-center gap-2">
-            <span className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
-              <Send className="w-5 h-5" />
-            </span>
-            Agenda Surat Keluar
-          </h3>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h3 className="text-lg font-black tracking-tight text-slate-900 uppercase flex items-center gap-2">
+              <span className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
+                <Send className="w-5 h-5" />
+              </span>
+              Agenda Surat Keluar
+            </h3>
+            {isRealtimeActive && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span>Realtime Sync</span>
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 mt-1">
-            Daftar persuratan dinas keluar, pengarsipan surat keputusan (SK), surat tugas, dan surat undangan eksternal.
+            Daftar persuratan dinas keluar, pengarsipan surat keputusan (SK), surat tugas, dan surat undangan eksternal secara real-time.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onRefresh && (
+            <button
+              onClick={async () => {
+                setIsRefreshing(true);
+                try {
+                  await onRefresh();
+                } catch (e) {
+                  console.warn(e);
+                } finally {
+                  setIsRefreshing(false);
+                }
+              }}
+              disabled={isLoading || isRefreshing}
+              className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 py-2.5 px-3.5 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50 active:scale-95"
+              title="Perbarui / Sinkronkan Data Surat"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-indigo-600 ${isLoading || isRefreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{isRefreshing ? 'Sinkron...' : 'Sinkron'}</span>
+            </button>
+          )}
+
           <button
             onClick={exportToExcel}
             className="flex items-center gap-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 py-2.5 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95"

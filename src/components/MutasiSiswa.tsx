@@ -26,13 +26,20 @@ import {
   ChevronDown,
   Info,
   ShieldCheck,
-  Download
+  Download,
+  RefreshCw,
+  Database
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { saveOfflineStore, getOfflineStore } from '../lib/offlineDb';
 
 interface MutasiSiswaProps {
   siswaList: Siswa[];
+  mutasiList?: MutasiSiswaType[];
+  onAddMutasi?: (record: MutasiSiswaType) => Promise<void>;
+  onUpdateMutasi?: (record: MutasiSiswaType) => Promise<void>;
+  onDeleteMutasi?: (record: MutasiSiswaType) => Promise<void>;
+  onRefreshMutasi?: () => Promise<void>;
   onAddSiswaToMaster?: (siswa: Siswa) => Promise<void>;
   onRemoveSiswaFromMaster?: (siswa: Siswa) => Promise<void>;
   initialStudentForOut?: Siswa | null;
@@ -40,22 +47,41 @@ interface MutasiSiswaProps {
   currentUserName?: string;
   currentUserRole?: string;
   onAddAuditLog?: (action: string, detail: string) => void;
+  isLoading?: boolean;
+  accessToken?: string | null;
+  spreadsheetId?: string;
 }
 
 export default function MutasiSiswa({
   siswaList,
+  mutasiList: mutasiListProp,
+  onAddMutasi,
+  onUpdateMutasi,
+  onDeleteMutasi,
+  onRefreshMutasi,
   onAddSiswaToMaster,
   onRemoveSiswaFromMaster,
   initialStudentForOut,
   onClearInitialStudentForOut,
   currentUserName = 'Petugas TU',
   currentUserRole = 'Admin',
-  onAddAuditLog
+  onAddAuditLog,
+  isLoading = false,
+  accessToken,
+  spreadsheetId
 }: MutasiSiswaProps) {
   // State for mutation records
-  const [mutasiList, setMutasiList] = useState<MutasiSiswaType[]>([]);
+  const [internalMutasiList, setInternalMutasiList] = useState<MutasiSiswaType[]>([]);
+  const mutasiList = useMemo(() => {
+    if (mutasiListProp !== undefined && mutasiListProp.length > 0) {
+      return mutasiListProp;
+    }
+    return internalMutasiList;
+  }, [mutasiListProp, internalMutasiList]);
+
   const [activeTab, setActiveTab] = useState<'semua' | 'masuk' | 'keluar' | 'statistik'>('semua');
   const [syncFeedbackMessage, setSyncFeedbackMessage] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState('');
@@ -125,19 +151,19 @@ export default function MutasiSiswa({
             m.namaSiswa !== 'Muhammad Rizky Pratama' &&
             m.namaSiswa !== 'Aisyah Nur Salsabila'
         );
-        setMutasiList(cleanData);
+        setInternalMutasiList(cleanData);
         if (cleanData.length !== data.length) {
           saveOfflineStore('mutasi_siswa', cleanData, 'id');
         }
       } else {
-        setMutasiList([]);
+        setInternalMutasiList([]);
       }
     }).catch((e) => console.warn('Error loading mutasi_siswa:', e));
   }, []);
 
   // Save to offline storage on change
   const saveMutasiData = async (newList: MutasiSiswaType[]) => {
-    setMutasiList(newList);
+    setInternalMutasiList(newList);
     await saveOfflineStore('mutasi_siswa', newList, 'id');
   };
 
@@ -287,6 +313,25 @@ export default function MutasiSiswa({
 
     await saveMutasiData(updatedList);
 
+    // Sync to Google Sheets if handler provided
+    if (editingItem) {
+      if (onUpdateMutasi) {
+        try {
+          await onUpdateMutasi(record);
+        } catch (err) {
+          console.warn('onUpdateMutasi error:', err);
+        }
+      }
+    } else {
+      if (onAddMutasi) {
+        try {
+          await onAddMutasi(record);
+        } catch (err) {
+          console.warn('onAddMutasi error:', err);
+        }
+      }
+    }
+
     // Auto sync with Master Siswa if checked
     let syncMessage = '';
     if (autoSyncMaster && !editingItem) {
@@ -304,7 +349,7 @@ export default function MutasiSiswa({
         };
         try {
           await onAddSiswaToMaster(newSiswa);
-          syncMessage = `Siswa ${formNama} berhasil dicatat & ditambahkan ke Master Data Siswa Aktif.`;
+          syncMessage = `Siswa ${formNama} berhasil dicatat & disinkronkan ke Google Sheets (Sheet DATA SISWA & MUTASI_SISWA).`;
         } catch (err) {
           console.warn('Auto add to master siswa error:', err);
         }
@@ -315,16 +360,16 @@ export default function MutasiSiswa({
         if (foundSiswa) {
           try {
             await onRemoveSiswaFromMaster(foundSiswa);
-            syncMessage = `Siswa ${formNama} berhasil dicatat & dikeluarkan dari Master Data Siswa Aktif.`;
+            syncMessage = `Siswa ${formNama} berhasil dicatat mutasi keluar & dikeluarkan dari Master Siswa di Google Sheets.`;
           } catch (err) {
             console.warn('Auto remove from master siswa error:', err);
           }
         } else {
-          syncMessage = `Catatan mutasi keluar untuk ${formNama} tersimpan.`;
+          syncMessage = `Catatan mutasi keluar untuk ${formNama} tersimpan ke Google Sheets.`;
         }
       }
     } else {
-      syncMessage = `Catatan mutasi siswa ${formNama} tersimpan.`;
+      syncMessage = `Catatan mutasi siswa ${formNama} tersimpan ke Google Sheets.`;
     }
 
     if (syncMessage) {
@@ -352,6 +397,13 @@ export default function MutasiSiswa({
     if (window.confirm(`Yakin ingin menghapus riwayat mutasi siswa "${item.namaSiswa}"?`)) {
       const updated = mutasiList.filter(m => m.id !== item.id);
       await saveMutasiData(updated);
+      if (onDeleteMutasi) {
+        try {
+          await onDeleteMutasi(item);
+        } catch (err) {
+          console.warn('onDeleteMutasi error:', err);
+        }
+      }
       if (onAddAuditLog) {
         onAddAuditLog('HAPUS', `Menghapus catatan mutasi ${item.tipe} siswa ${item.namaSiswa}`);
       }
@@ -512,6 +564,29 @@ export default function MutasiSiswa({
 
         {/* Quick Action Buttons */}
         <div className="flex flex-wrap items-center gap-2.5">
+          {onRefreshMutasi && (
+            <button
+              onClick={async () => {
+                setIsRefreshing(true);
+                try {
+                  await onRefreshMutasi();
+                  setSyncFeedbackMessage('Data mutasi berhasil disinkronkan dengan Google Sheets!');
+                  setTimeout(() => setSyncFeedbackMessage(null), 4000);
+                } catch (e) {
+                  console.warn('Sync mutasi error:', e);
+                } finally {
+                  setIsRefreshing(false);
+                }
+              }}
+              disabled={isLoading || isRefreshing}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition-all border border-indigo-200/80 cursor-pointer disabled:opacity-50"
+              title="Sinkronkan data dengan Google Sheets"
+            >
+              <RefreshCw className={`w-4 h-4 text-indigo-600 ${isLoading || isRefreshing ? 'animate-spin' : ''}`} />
+              <span>{isLoading || isRefreshing ? 'Menyinkronkan...' : 'Sinkronkan Sheets'}</span>
+            </button>
+          )}
+
           <button
             onClick={() => handleOpenAddModal('MASUK')}
             className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"

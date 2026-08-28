@@ -505,7 +505,7 @@ function doPost(e) {
     }
     
     else if (action === "ensureRequiredSheets") {
-      var required = ["DATA SISWA", "GURU", "SURAT_MASUK", "SURAT_KELUAR", "AUDIT_LOG", "Kehadiran"];
+      var required = ["DATA SISWA", "GURU", "SURAT_MASUK", "SURAT_KELUAR", "AUDIT_LOG", "Kehadiran", "MUTASI_SISWA"];
       var headers = {
         "DATA SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
         "SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
@@ -513,7 +513,8 @@ function doPost(e) {
         "SURAT_MASUK": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Diterima", "Pengirim", "Perihal", "Disposisi", "Status", "Link Arsip"],
         "SURAT_KELUAR": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Dikirim", "Penerima", "Perihal", "Pembuat", "Status", "Link Arsip"],
         "AUDIT_LOG": ["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"],
-        "Kehadiran": ["ID Log", "NISN (UID)", "Nama Siswa", "Kelas", "Waktu Absen", "Tipe (MASUK/PULANG)", "Status (Hadir/Ijin/Sakit/Alpa)", "Nama Sesi / Lokasi QR", "NPSN Sekolah", "Nama Sekolah"]
+        "Kehadiran": ["ID Log", "NISN (UID)", "Nama Siswa", "Kelas", "Waktu Absen", "Tipe (MASUK/PULANG)", "Status (Hadir/Ijin/Sakit/Alpa)", "Nama Sesi / Lokasi QR", "NPSN Sekolah", "Nama Sekolah"],
+        "MUTASI_SISWA": ["ID Mutasi", "Tipe Mutasi", "Tanggal Mutasi", "NISN", "NIS", "Nama Siswa", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Nama Wali", "Alamat", "Sekolah Asal", "NPSN Sekolah Asal", "Kabupaten Asal", "Provinsi Asal", "Sekolah Tujuan", "NPSN Sekolah Tujuan", "Kabupaten Tujuan", "Provinsi Tujuan", "No. Surat", "Alasan", "Status", "Keterangan", "Petugas", "Berkas Lampiran", "Waktu Dibuat"]
       };
       
       required.forEach(function(name) {

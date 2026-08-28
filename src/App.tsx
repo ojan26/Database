@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
 const logoIcon = "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEheTwzGKOzjL2O1el2HWEhrH8aZTtycnxHOXzXn5u5KDPeRYbLTJK36cJCVRWuQT77K-OJNEDJzRZ0T6eycIaO9gr10z2OVCv9JUYjZWTK1LC5h6q_kTt4lKpqsuOufATIuOH9XNc2N3eVn3H6TToFuzggWfwA9Fzp1Q8McslleXvuqHZZQrA6rUUQKS0Y/s354/ICON.webp";
-import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser, AuditLog, AppUserRole } from './types';
+import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser, AuditLog, AppUserRole, MutasiSiswa as MutasiSiswaType } from './types';
 import {
   initAuth,
   googleSignIn,
@@ -35,16 +35,23 @@ import {
   addAuditLog,
   fetchAuditLogs,
   clearAuditLogs,
+  fetchMutasiSiswa,
+  addMutasiSiswa,
+  updateMutasiSiswa,
+  deleteMutasiSiswa,
 } from './lib/sheets';
 import { validateData } from './utils/validation';
 import {
   isSupabaseConfigured,
+  getSupabaseClient,
   fetchSuratMasukFromSupabase,
   fetchSuratKeluarFromSupabase,
   upsertSuratMasukToSupabase,
   upsertSuratKeluarToSupabase,
   deleteSuratMasukFromSupabase,
   deleteSuratKeluarFromSupabase,
+  subscribeSuratMasukRealtime,
+  subscribeSuratKeluarRealtime,
 } from './lib/supabase';
 import Dashboard from './components/Dashboard';
 import SiswaTable from './components/SiswaTable';
@@ -146,6 +153,7 @@ export default function App() {
   const [suratMasuk, setSuratMasuk] = useState<SuratMasuk[]>([]);
   const [suratKeluar, setSuratKeluar] = useState<SuratKeluar[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [mutasi, setMutasi] = useState<MutasiSiswaType[]>([]);
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
@@ -915,6 +923,7 @@ export default function App() {
         if (offline.suratMasuk && offline.suratMasuk.length > 0) setSuratMasuk(offline.suratMasuk);
         if (offline.suratKeluar && offline.suratKeluar.length > 0) setSuratKeluar(offline.suratKeluar);
         if (offline.auditLogs && offline.auditLogs.length > 0) setAuditLogs(offline.auditLogs);
+        if (offline.mutasiSiswa && offline.mutasiSiswa.length > 0) setMutasi(offline.mutasiSiswa);
         
         const savedTitle = localStorage.getItem('edumaster_spreadsheet_title');
         if (savedTitle) {
@@ -927,6 +936,71 @@ export default function App() {
       }
     };
     initOfflineStorage();
+  }, []);
+
+  // 1.6. Realtime Subscriptions for Surat Masuk & Surat Keluar (Supabase Realtime Engine)
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+
+    const channelMasuk = subscribeSuratMasukRealtime(
+      (newSurat) => {
+        setSuratMasuk((prev) => {
+          const next = prev.some((s) => s.noAgenda === newSurat.noAgenda)
+            ? prev.map((s) => (s.noAgenda === newSurat.noAgenda ? newSurat : s))
+            : [newSurat, ...prev];
+          saveOfflineStore('surat_masuk', next, 'noAgenda').catch(() => {});
+          return next;
+        });
+      },
+      (updatedSurat) => {
+        setSuratMasuk((prev) => {
+          const next = prev.map((s) => (s.noAgenda === updatedSurat.noAgenda ? updatedSurat : s));
+          saveOfflineStore('surat_masuk', next, 'noAgenda').catch(() => {});
+          return next;
+        });
+      },
+      (deletedNoAgenda) => {
+        setSuratMasuk((prev) => {
+          const next = prev.filter((s) => s.noAgenda !== deletedNoAgenda);
+          saveOfflineStore('surat_masuk', next, 'noAgenda').catch(() => {});
+          return next;
+        });
+      }
+    );
+
+    const channelKeluar = subscribeSuratKeluarRealtime(
+      (newSurat) => {
+        setSuratKeluar((prev) => {
+          const next = prev.some((s) => s.noAgenda === newSurat.noAgenda)
+            ? prev.map((s) => (s.noAgenda === newSurat.noAgenda ? newSurat : s))
+            : [newSurat, ...prev];
+          saveOfflineStore('surat_keluar', next, 'noAgenda').catch(() => {});
+          return next;
+        });
+      },
+      (updatedSurat) => {
+        setSuratKeluar((prev) => {
+          const next = prev.map((s) => (s.noAgenda === updatedSurat.noAgenda ? updatedSurat : s));
+          saveOfflineStore('surat_keluar', next, 'noAgenda').catch(() => {});
+          return next;
+        });
+      },
+      (deletedNoAgenda) => {
+        setSuratKeluar((prev) => {
+          const next = prev.filter((s) => s.noAgenda !== deletedNoAgenda);
+          saveOfflineStore('surat_keluar', next, 'noAgenda').catch(() => {});
+          return next;
+        });
+      }
+    );
+
+    return () => {
+      const client = getSupabaseClient();
+      if (client) {
+        if (channelMasuk) client.removeChannel(channelMasuk);
+        if (channelKeluar) client.removeChannel(channelKeluar);
+      }
+    };
   }, []);
 
   // Load all master data from Google Sheets manually (with Offline Persistence)
@@ -942,15 +1016,16 @@ export default function App() {
       setSpreadsheetTitle(meta.title);
       localStorage.setItem('edumaster_spreadsheet_title', meta.title);
 
-      // Step B: Ensure the "SISWA", "GURU", "SURAT_MASUK", and "SURAT_KELUAR" sheets exist
+      // Step B: Ensure the "SISWA", "GURU", "SURAT_MASUK", "SURAT_KELUAR", and "MUTASI_SISWA" sheets exist
       meta = await ensureRequiredSheets(token, spreadsheetId, meta);
       setSheetMetadata(meta);
 
       // Step C: Fetch rows and map them
-      const [siswaList, guruList, auditLogList] = await Promise.all([
+      const [siswaList, guruList, auditLogList, mutasiList] = await Promise.all([
         fetchSiswa(token, spreadsheetId),
         fetchGuru(token, spreadsheetId),
         fetchAuditLogs(token, spreadsheetId),
+        fetchMutasiSiswa(token, spreadsheetId),
       ]);
 
       let finalSuratMasuk: SuratMasuk[] = [];
@@ -978,6 +1053,7 @@ export default function App() {
       setSuratMasuk(finalSuratMasuk);
       setSuratKeluar(finalSuratKeluar);
       setAuditLogs(auditLogList);
+      setMutasi(mutasiList);
 
       // Save to Offline Persistent Storage (IndexedDB + localStorage)
       persistAllDataLocally({
@@ -987,6 +1063,7 @@ export default function App() {
         suratKeluar: finalSuratKeluar,
         auditLogs: auditLogList,
         users: users,
+        mutasiSiswa: mutasiList,
       }).catch((e) => console.warn('Background offline cache save:', e));
 
       setSyncMessage('Data berhasil disinkronkan!');
@@ -1000,6 +1077,7 @@ export default function App() {
         if (offline.suratMasuk && offline.suratMasuk.length > 0) setSuratMasuk(offline.suratMasuk);
         if (offline.suratKeluar && offline.suratKeluar.length > 0) setSuratKeluar(offline.suratKeluar);
         if (offline.auditLogs && offline.auditLogs.length > 0) setAuditLogs(offline.auditLogs);
+        if (offline.mutasiSiswa && offline.mutasiSiswa.length > 0) setMutasi(offline.mutasiSiswa);
       } catch (offlineErr) {
         console.error(offlineErr);
       }
@@ -1723,6 +1801,158 @@ export default function App() {
       await saveOfflineStore('surat_keluar', updatedSuratKeluar, 'noAgenda');
       await enqueueOfflineAction({ type: 'surat_keluar', action: 'delete', payload: surat });
       setSyncMessage('Penghapusan disimpan lokal dan akan disinkronkan saat terhubung.');
+      setTimeout(() => setSyncMessage(null), 4000);
+    } finally {
+      setIsDataLoading(false);
+    }
+  };
+
+  // 5.7. CRUD operations for Mutasi Siswa (Student Transfers) - Offline-First & Google Sheets
+  const handleAddMutasi = async (record: MutasiSiswaType) => {
+    setIsDataLoading(true);
+    const userEmail = user?.email || currentUserObj?.name || 'Petugas';
+    const recordWithOfficer = { ...record, petugas: record.petugas || userEmail };
+    const recordWithRow = { ...recordWithOfficer, rowNumber: recordWithOfficer.rowNumber || mutasi.length + 2 };
+    const updatedMutasi = [recordWithRow, ...mutasi.filter(m => m.id !== record.id)];
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+
+    if (!isOnline || !token) {
+      setMutasi(updatedMutasi);
+      await saveOfflineStore('mutasi_siswa', updatedMutasi, 'id');
+      await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'create', payload: recordWithOfficer });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'TAMBAH',
+        category: 'MUTASI_SISWA',
+        detail: `[Offline] Mutasi ${record.tipe}: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Data mutasi disimpan di perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
+      return;
+    }
+
+    try {
+      await addMutasiSiswa(token, spreadsheetId, recordWithOfficer);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'TAMBAH',
+        category: 'MUTASI_SISWA',
+        detail: `Mutasi ${record.tipe}: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+      });
+      await loadAllData();
+      setSyncMessage('Data mutasi berhasil disimpan ke Google Sheets!');
+      setTimeout(() => setSyncMessage(null), 3000);
+    } catch (err: any) {
+      console.warn('[Offline Fallback] Add Mutasi online failed, saving offline:', err);
+      setMutasi(updatedMutasi);
+      await saveOfflineStore('mutasi_siswa', updatedMutasi, 'id');
+      await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'create', payload: recordWithOfficer });
+      setSyncMessage('Data mutasi disimpan lokal & masuk antrian sinkronisasi.');
+      setTimeout(() => setSyncMessage(null), 4000);
+    } finally {
+      setIsDataLoading(false);
+    }
+  };
+
+  const handleUpdateMutasi = async (record: MutasiSiswaType) => {
+    setIsDataLoading(true);
+    const userEmail = user?.email || currentUserObj?.name || 'Petugas';
+    const updatedMutasi = mutasi.map(m => m.id === record.id ? { ...record, rowNumber: m.rowNumber } : m);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+
+    if (!isOnline || !token) {
+      setMutasi(updatedMutasi);
+      await saveOfflineStore('mutasi_siswa', updatedMutasi, 'id');
+      await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'update', payload: record });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'UBAH',
+        category: 'MUTASI_SISWA',
+        detail: `[Offline] Memperbarui mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Perubahan mutasi disimpan di perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
+      return;
+    }
+
+    try {
+      await updateMutasiSiswa(token, spreadsheetId, record);
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'UBAH',
+        category: 'MUTASI_SISWA',
+        detail: `Memperbarui mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+      });
+      await loadAllData();
+      setSyncMessage('Perubahan mutasi berhasil diperbarui di Google Sheets!');
+      setTimeout(() => setSyncMessage(null), 3000);
+    } catch (err: any) {
+      console.warn('[Offline Fallback] Update Mutasi online failed, saving offline:', err);
+      setMutasi(updatedMutasi);
+      await saveOfflineStore('mutasi_siswa', updatedMutasi, 'id');
+      await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'update', payload: record });
+      setSyncMessage('Perubahan disimpan lokal dan akan disinkronkan saat terhubung.');
+      setTimeout(() => setSyncMessage(null), 4000);
+    } finally {
+      setIsDataLoading(false);
+    }
+  };
+
+  const handleDeleteMutasi = async (record: MutasiSiswaType) => {
+    setIsDataLoading(true);
+    const userEmail = user?.email || currentUserObj?.name || 'Petugas';
+    const updatedMutasi = mutasi.filter(m => m.id !== record.id);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+
+    if (!isOnline || !token) {
+      setMutasi(updatedMutasi);
+      await saveOfflineStore('mutasi_siswa', updatedMutasi, 'id');
+      await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'delete', payload: record });
+
+      const newLog: AuditLog = {
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'HAPUS',
+        category: 'MUTASI_SISWA',
+        detail: `[Offline] Menghapus riwayat mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+      };
+      setAuditLogs([newLog, ...auditLogs]);
+      setSyncMessage('Riwayat mutasi dihapus dari perangkat (Offline).');
+      setTimeout(() => setSyncMessage(null), 3500);
+      setIsDataLoading(false);
+      return;
+    }
+
+    try {
+      if (record.rowNumber) {
+        await deleteMutasiSiswa(token, spreadsheetId, record.rowNumber);
+      }
+      await addAuditLog(token, spreadsheetId, {
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'HAPUS',
+        category: 'MUTASI_SISWA',
+        detail: `Menghapus riwayat mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+      });
+      await loadAllData();
+      setSyncMessage('Riwayat mutasi berhasil dihapus dari Google Sheets!');
+      setTimeout(() => setSyncMessage(null), 3000);
+    } catch (err: any) {
+      console.warn('[Offline Fallback] Delete Mutasi online failed, saving offline:', err);
+      setMutasi(updatedMutasi);
+      await saveOfflineStore('mutasi_siswa', updatedMutasi, 'id');
+      await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'delete', payload: record });
+      setSyncMessage('Penghapusan disimpan lokal & akan disinkronkan saat terhubung.');
       setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setIsDataLoading(false);
@@ -3104,12 +3334,20 @@ export default function App() {
                 >
                   <MutasiSiswa
                     siswaList={siswa}
+                    mutasiList={mutasi}
+                    onAddMutasi={handleAddMutasi}
+                    onUpdateMutasi={handleUpdateMutasi}
+                    onDeleteMutasi={handleDeleteMutasi}
+                    onRefreshMutasi={loadAllData}
                     onAddSiswaToMaster={handleAddSiswa}
                     onRemoveSiswaFromMaster={handleDeleteSiswa}
                     initialStudentForOut={mutasiTargetStudent}
                     onClearInitialStudentForOut={() => setMutasiTargetStudent(null)}
                     currentUserName={currentUserObj?.name || user?.displayName || user?.email || 'Petugas TU'}
                     currentUserRole={currentUserRole}
+                    isLoading={isDataLoading}
+                    accessToken={token}
+                    spreadsheetId={spreadsheetId}
                     onAddAuditLog={(action, detail) => {
                       if (token) {
                         addAuditLog(token, spreadsheetId, {
@@ -3158,6 +3396,8 @@ export default function App() {
                     onUpdate={handleUpdateSuratMasuk}
                     onDelete={handleDeleteSuratMasuk}
                     isLoading={isDataLoading}
+                    onRefresh={loadAllData}
+                    isRealtimeActive={isSupabaseConfigured()}
                     initialOpenAdd={autoOpenAddSuratMasuk}
                     onResetOpenAdd={() => setAutoOpenAddSuratMasuk(false)}
                     agendaPrefix={suratMasukPrefix}
@@ -3184,6 +3424,8 @@ export default function App() {
                     onUpdate={handleUpdateSuratKeluar}
                     onDelete={handleDeleteSuratKeluar}
                     isLoading={isDataLoading}
+                    onRefresh={loadAllData}
+                    isRealtimeActive={isSupabaseConfigured()}
                     initialOpenAdd={autoOpenAddSuratKeluar}
                     onResetOpenAdd={() => setAutoOpenAddSuratKeluar(false)}
                     agendaPrefix={suratKeluarPrefix}
