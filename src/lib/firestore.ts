@@ -52,15 +52,6 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 // Fetch all logins from 'll1login' collection
 export async function fetchLl1Logins(): Promise<AppUser[]> {
   const path = 'll1login';
-  if (!auth.currentUser) {
-    console.warn('Skipping fetchLl1Logins: User is not authenticated via Firebase Auth. Loading from cache if available.');
-    try {
-      const cached = localStorage.getItem('edumaster_users');
-      return cached ? JSON.parse(cached) : [];
-    } catch {
-      return [];
-    }
-  }
   try {
     const colRef = collection(db, path);
     const snapshot = await getDocs(colRef);
@@ -73,6 +64,8 @@ export async function fetchLl1Logins(): Promise<AppUser[]> {
         name: data.name || 'User',
         role: (data.role as AppUserRole) || 'Guru',
         createdAt: data.createdAt || data.lastLogin || new Date().toISOString(),
+        lastLogin: data.lastLogin,
+        password: data.password,
         allowedMenus: data.allowedMenus || undefined
       });
     });
@@ -97,23 +90,23 @@ export async function fetchLl1Logins(): Promise<AppUser[]> {
 export async function saveLl1Login(user: AppUser): Promise<void> {
   const docId = user.email.trim().toLowerCase();
   const path = `ll1login/${docId}`;
-  if (!auth.currentUser) {
-    console.warn('Skipping saveLl1Login: User is not authenticated via Firebase Auth.');
-    return;
-  }
   try {
     const docRef = doc(db, 'll1login', docId);
-    await setDoc(docRef, {
+    const dataToSave: any = {
       id: docId,
       email: user.email.trim(),
       name: user.name,
       role: user.role,
-      createdAt: user.createdAt,
-      lastLogin: new Date().toISOString(),
+      createdAt: user.createdAt || new Date().toISOString(),
+      lastLogin: user.lastLogin || new Date().toISOString(),
       allowedMenus: user.allowedMenus || []
-    }, { merge: true });
+    };
+    if (user.password !== undefined && user.password !== '') {
+      dataToSave.password = user.password;
+    }
+    await setDoc(docRef, dataToSave, { merge: true });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    console.warn('Could not save user to Firestore ll1login, saving locally:', error);
   }
 }
 
@@ -121,15 +114,192 @@ export async function saveLl1Login(user: AppUser): Promise<void> {
 export async function deleteLl1Login(email: string): Promise<void> {
   const docId = email.trim().toLowerCase();
   const path = `ll1login/${docId}`;
-  if (!auth.currentUser) {
-    console.warn('Skipping deleteLl1Login: User is not authenticated via Firebase Auth.');
-    return;
-  }
   try {
     const docRef = doc(db, 'll1login', docId);
     await deleteDoc(docRef);
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    console.warn('Could not delete user from Firestore ll1login:', error);
+  }
+}
+
+const SUPERADMIN_EMAILS = [
+  'ahmadrohman66@guru.sd.belajar.id',
+  'ahmadfawzanrohman@gmail.com',
+  'fasen.syl@gmail.com',
+  'fazan.syl@gmail.com'
+];
+
+const ALLOWED_ADMIN_EMAILS = [
+  'm.hodri36@admin.sd.belajar.id',
+  'mohnaufan56@guru.sd.belajar.id'
+];
+
+const ALLOWED_GURU_EMAILS = [
+  'mohammadilyas69@guru.sd.belajar.id',
+  'tayidatulbiroh97@guru.sd.belajar.id',
+  'muhandokokuncoro99@guru.sd.belajar.id',
+  'nurmadjid24@guru.sd.belajar.id',
+  'homsiatulfalah10@guru.sd.belajar.id',
+  'mohammadkurdi711@guru.sd.belajar.id'
+];
+
+const DEFAULT_USER_NAMES: Record<string, string> = {
+  'ahmadrohman66@guru.sd.belajar.id': 'Ahmad Fawzan Rohman',
+  'ahmadfawzanrohman@gmail.com': 'Ahmad Fawzan Rohman',
+  'fasen.syl@gmail.com': 'Fasen SYL',
+  'fazan.syl@gmail.com': 'Fazan SYL',
+  'm.hodri36@admin.sd.belajar.id': 'M. Hodri',
+  'mohnaufan56@guru.sd.belajar.id': 'Moh. Naufan',
+  'mohammadilyas69@guru.sd.belajar.id': 'Mohammad Ilyas, M.Pd.',
+  'tayidatulbiroh97@guru.sd.belajar.id': 'Tayidatul Biroh',
+  'muhandokokuncoro99@guru.sd.belajar.id': 'Muhandoko Kuncoro',
+  'nurmadjid24@guru.sd.belajar.id': 'Nur Madjid',
+  'homsiatulfalah10@guru.sd.belajar.id': 'Homsiatul Falah',
+  'mohammadkurdi711@guru.sd.belajar.id': 'Mohammad Kurdi'
+};
+
+// Authenticate user with Email and Password against 'll1login' collection
+export async function authenticateWithEmailPassword(email: string, password: string): Promise<AppUser> {
+  const emailLower = email.trim().toLowerCase();
+  const docId = emailLower;
+  const now = new Date().toISOString();
+
+  try {
+    const docRef = doc(db, 'll1login', docId);
+    const docSnap = await getDoc(docRef);
+
+    if (docSnap.exists()) {
+      const data = docSnap.data();
+      const storedPassword = data.password;
+
+      // If document already has a password set, verify match
+      if (storedPassword && storedPassword !== '' && storedPassword !== password) {
+        throw new Error('PASSWORD_INCORRECT');
+      }
+
+      // If document did not have password, set it to the entered password
+      const effectivePassword = storedPassword || password;
+      
+      try {
+        await setDoc(docRef, {
+          password: effectivePassword,
+          lastLogin: now
+        }, { merge: true });
+      } catch (e) {
+        console.warn('Failed to update lastLogin on Firestore:', e);
+      }
+
+      const role: AppUserRole = (data.role as AppUserRole) || 
+        (SUPERADMIN_EMAILS.includes(emailLower) ? 'Superadmin' : 
+        (ALLOWED_ADMIN_EMAILS.includes(emailLower) ? 'Admin' : 'Guru'));
+
+      const user: AppUser = {
+        id: data.id || docId,
+        email: data.email || emailLower,
+        name: data.name || DEFAULT_USER_NAMES[emailLower] || 'Pengguna',
+        role: role,
+        createdAt: data.createdAt || (emailLower === 'ahmadrohman66@guru.sd.belajar.id' ? '2026-07-12T10:54:27.785Z' : now),
+        lastLogin: now,
+        password: effectivePassword,
+        allowedMenus: data.allowedMenus || undefined
+      };
+
+      return user;
+    } else {
+      // Document does not exist in Firestore yet
+      const isSuper = SUPERADMIN_EMAILS.includes(emailLower);
+      const isAdmin = ALLOWED_ADMIN_EMAILS.includes(emailLower);
+      const isGuru = ALLOWED_GURU_EMAILS.includes(emailLower);
+
+      if (isSuper || isAdmin || isGuru || emailLower === 'ahmadrohman66@guru.sd.belajar.id') {
+        const role: AppUserRole = isSuper ? 'Superadmin' : (isAdmin ? 'Admin' : 'Guru');
+        const name = DEFAULT_USER_NAMES[emailLower] || 'Pengguna';
+        const createdAt = emailLower === 'ahmadrohman66@guru.sd.belajar.id' ? '2026-07-12T10:54:27.785Z' : now;
+
+        const newUser: AppUser = {
+          id: docId,
+          email: emailLower,
+          name: name,
+          role: role,
+          createdAt: createdAt,
+          lastLogin: now,
+          password: password,
+          allowedMenus: []
+        };
+
+        try {
+          await setDoc(docRef, {
+            id: docId,
+            email: emailLower,
+            name: name,
+            role: role,
+            createdAt: createdAt,
+            lastLogin: now,
+            password: password,
+            allowedMenus: []
+          });
+        } catch (createErr) {
+          console.warn('Could not create user document on Firestore:', createErr);
+        }
+
+        return newUser;
+      }
+
+      // Check local cache for users created offline
+      const cachedUsers = localStorage.getItem('edumaster_users');
+      if (cachedUsers) {
+        const parsed: AppUser[] = JSON.parse(cachedUsers);
+        const matched = parsed.find(u => u.email.toLowerCase() === emailLower);
+        if (matched) {
+          if (matched.password && matched.password !== password) {
+            throw new Error('PASSWORD_INCORRECT');
+          }
+          return {
+            ...matched,
+            lastLogin: now,
+            password: matched.password || password
+          };
+        }
+      }
+
+      throw new Error('USER_NOT_FOUND');
+    }
+  } catch (error: any) {
+    if (error.message === 'PASSWORD_INCORRECT' || error.message === 'USER_NOT_FOUND') {
+      throw error;
+    }
+    console.warn('Firestore offline / error fallback during email/password login:', error);
+
+    // Fallback: check localStorage
+    const cachedUsers = localStorage.getItem('edumaster_users');
+    if (cachedUsers) {
+      const parsed: AppUser[] = JSON.parse(cachedUsers);
+      const matched = parsed.find(u => u.email.toLowerCase() === emailLower);
+      if (matched) {
+        if (matched.password && matched.password !== password) {
+          throw new Error('PASSWORD_INCORRECT');
+        }
+        return {
+          ...matched,
+          lastLogin: now,
+          password: matched.password || password
+        };
+      }
+    }
+
+    if (SUPERADMIN_EMAILS.includes(emailLower)) {
+      return {
+        id: emailLower,
+        email: emailLower,
+        name: DEFAULT_USER_NAMES[emailLower] || 'Ahmad Fawzan Rohman',
+        role: 'Superadmin',
+        createdAt: emailLower === 'ahmadrohman66@guru.sd.belajar.id' ? '2026-07-12T10:54:27.785Z' : now,
+        lastLogin: now,
+        password: password
+      };
+    }
+
+    throw error;
   }
 }
 
@@ -137,46 +307,8 @@ export async function deleteLl1Login(email: string): Promise<void> {
 export async function syncUserOnLogin(email: string, displayName: string): Promise<AppUser> {
   const docId = email.trim().toLowerCase();
   const path = `ll1login/${docId}`;
-  
-  const superadmins = [
-    'ahmadrohman66@guru.sd.belajar.id',
-    'ahmadfawzanrohman@gmail.com',
-    'fasen.syl@gmail.com',
-    'fazan.syl@gmail.com'
-  ];
-
-  const allowedAdmins = [
-    'm.hodri36@admin.sd.belajar.id',
-    'mohnaufan56@guru.sd.belajar.id'
-  ];
-
-  const allowedGurus = [
-    'mohammadilyas69@guru.sd.belajar.id',
-    'tayidatulbiroh97@guru.sd.belajar.id',
-    'muhandokokuncoro99@guru.sd.belajar.id',
-    'nurmadjid24@guru.sd.belajar.id',
-    'homsiatulfalah10@guru.sd.belajar.id',
-    'mohammadkurdi711@guru.sd.belajar.id'
-  ];
-
   const emailLower = email.toLowerCase().trim();
-
-  if (!auth.currentUser) {
-    console.warn('Skipping syncUserOnLogin: User is not authenticated via Firebase Auth. Returning offline/bypass profile.');
-    let role: AppUserRole = 'Guru';
-    if (superadmins.includes(emailLower)) {
-      role = 'Superadmin';
-    } else if (allowedAdmins.includes(emailLower)) {
-      role = 'Admin';
-    }
-    return {
-      id: docId,
-      email,
-      name: displayName,
-      role: role,
-      createdAt: new Date().toISOString()
-    };
-  }
+  const now = new Date().toISOString();
   
   try {
     const docRef = doc(db, 'll1login', docId);
@@ -184,16 +316,15 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
     
     if (docSnap.exists()) {
       const data = docSnap.data();
-      const userRole: AppUserRole = (data.role as AppUserRole) || (superadmins.includes(emailLower) ? 'Superadmin' : (allowedAdmins.includes(emailLower) ? 'Admin' : 'Guru'));
+      const userRole: AppUserRole = (data.role as AppUserRole) || (SUPERADMIN_EMAILS.includes(emailLower) ? 'Superadmin' : (ALLOWED_ADMIN_EMAILS.includes(emailLower) ? 'Admin' : 'Guru'));
       
-      // Attempt updating lastLogin timestamp
       try {
         await setDoc(docRef, { 
           id: docId,
           email: data.email || email,
           name: data.name || displayName,
           role: userRole,
-          lastLogin: new Date().toISOString() 
+          lastLogin: now 
         }, { merge: true });
       } catch (writeErr) {
         console.warn('Could not update lastLogin on Firestore:', writeErr);
@@ -204,34 +335,36 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
         email: data.email || email,
         name: data.name || displayName,
         role: userRole,
-        createdAt: data.createdAt || new Date().toISOString(),
+        createdAt: data.createdAt || now,
+        lastLogin: now,
+        password: data.password,
         allowedMenus: data.allowedMenus || undefined
       };
     } else {
-      // Create new user mapping ONLY if they are predefined superadmins or allowed teachers/admins.
-      if (superadmins.includes(emailLower) || allowedAdmins.includes(emailLower) || allowedGurus.includes(emailLower)) {
+      if (SUPERADMIN_EMAILS.includes(emailLower) || ALLOWED_ADMIN_EMAILS.includes(emailLower) || ALLOWED_GURU_EMAILS.includes(emailLower)) {
         let role: AppUserRole = 'Guru';
-        if (superadmins.includes(emailLower)) {
+        if (SUPERADMIN_EMAILS.includes(emailLower)) {
           role = 'Superadmin';
-        } else if (allowedAdmins.includes(emailLower)) {
+        } else if (ALLOWED_ADMIN_EMAILS.includes(emailLower)) {
           role = 'Admin';
         }
         const newUser: AppUser = {
           id: docId,
           email: email,
-          name: displayName,
+          name: displayName || DEFAULT_USER_NAMES[emailLower] || 'Pengguna',
           role: role,
-          createdAt: new Date().toISOString()
+          createdAt: emailLower === 'ahmadrohman66@guru.sd.belajar.id' ? '2026-07-12T10:54:27.785Z' : now,
+          lastLogin: now
         };
         
         try {
           await setDoc(docRef, {
             id: docId,
             email: email,
-            name: displayName,
+            name: newUser.name,
             role: role,
             createdAt: newUser.createdAt,
-            lastLogin: new Date().toISOString()
+            lastLogin: now
           });
         } catch (createErr) {
           console.warn('Could not create user document on Firestore:', createErr);
@@ -246,19 +379,20 @@ export async function syncUserOnLogin(email: string, displayName: string): Promi
     if (error instanceof Error && error.message === 'NOT_IN_ALLOWED_LIST') {
       throw error;
     }
-    console.warn('syncUserOnLogin encountered an issue with Firestore, using fallback profile:', error);
+    console.warn('syncUserOnLogin fallback:', error);
     let fallbackRole: AppUserRole = 'Guru';
-    if (superadmins.includes(emailLower)) {
+    if (SUPERADMIN_EMAILS.includes(emailLower)) {
       fallbackRole = 'Superadmin';
-    } else if (allowedAdmins.includes(emailLower)) {
+    } else if (ALLOWED_ADMIN_EMAILS.includes(emailLower)) {
       fallbackRole = 'Admin';
     }
     return {
       id: docId,
       email,
-      name: displayName,
+      name: displayName || DEFAULT_USER_NAMES[emailLower] || 'Pengguna',
       role: fallbackRole,
-      createdAt: new Date().toISOString()
+      createdAt: emailLower === 'ahmadrohman66@guru.sd.belajar.id' ? '2026-07-12T10:54:27.785Z' : now,
+      lastLogin: now
     };
   }
 }

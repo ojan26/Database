@@ -624,12 +624,14 @@ function doPost(e) {
   const [showAddUserModal, setShowAddUserModal] = useState(false);
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserRole, setNewUserRole] = useState<AppUserRole>('Guru');
   const [userAddError, setUserAddError] = useState<string | null>(null);
 
   // Edit user state
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editUserName, setEditUserName] = useState('');
+  const [editUserPassword, setEditUserPassword] = useState('');
   const [editUserRole, setEditUserRole] = useState<AppUserRole>('Guru');
 
   // Custom delete state hooks to replace window.confirm
@@ -683,6 +685,7 @@ function doPost(e) {
 
     const emailTrimmed = newUserEmail.trim().toLowerCase();
     const nameTrimmed = newUserName.trim();
+    const passwordTrimmed = newUserPassword.trim();
 
     if (!nameTrimmed) {
       setUserAddError('Nama pengguna tidak boleh kosong.');
@@ -690,6 +693,10 @@ function doPost(e) {
     }
     if (!emailTrimmed) {
       setUserAddError('Email pengguna tidak boleh kosong.');
+      return;
+    }
+    if (!passwordTrimmed) {
+      setUserAddError('Password pengguna tidak boleh kosong.');
       return;
     }
     // Check if email already registered
@@ -701,12 +708,14 @@ function doPost(e) {
     onAddUser({
       name: nameTrimmed,
       email: emailTrimmed,
-      role: newUserRole
+      role: newUserRole,
+      password: passwordTrimmed
     });
 
     // Reset and close
     setNewUserName('');
     setNewUserEmail('');
+    setNewUserPassword('');
     setNewUserRole('Guru');
     setShowAddUserModal(false);
   };
@@ -715,16 +724,21 @@ function doPost(e) {
   const startEditUser = (user: AppUser) => {
     setEditingUserId(user.id);
     setEditUserName(user.name);
+    setEditUserPassword(user.password || '');
     setEditUserRole(user.role);
   };
 
   // Handle save edit user
   const handleSaveUserEdit = (id: string) => {
     if (!editUserName.trim()) return;
-    onUpdateUser(id, {
+    const updateData: Partial<AppUser> = {
       name: editUserName.trim(),
       role: editUserRole
-    });
+    };
+    if (editUserPassword.trim()) {
+      updateData.password = editUserPassword.trim();
+    }
+    onUpdateUser(id, updateData);
     setEditingUserId(null);
   };
 
@@ -1090,6 +1104,16 @@ function doPost(e) {
                           />
                         </div>
                         <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Password</label>
+                          <input
+                            type="text"
+                            placeholder="Ketik password baru (opsional)"
+                            value={editUserPassword}
+                            onChange={(e) => setEditUserPassword(e.target.value)}
+                            className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          />
+                        </div>
+                        <div>
                           <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Peran / Hak Akses</label>
                           <select
                             value={editUserRole}
@@ -1134,8 +1158,13 @@ function doPost(e) {
                           <span className="text-[11px] font-mono text-slate-400 block break-all">
                             {item.email}
                           </span>
-                          <div className="pt-2">
+                          <div className="pt-1.5 flex items-center gap-2 flex-wrap">
                             {renderRoleBadge(item.role)}
+                            {item.lastLogin && (
+                              <span className="text-[9px] text-slate-400 font-medium">
+                                Login: {new Date(item.lastLogin).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1821,13 +1850,25 @@ function doPost(e) {
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Email Google Account</label>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Email Akun</label>
                   <input
                     type="email"
                     required
-                    placeholder="contoh@gmail.com atau email workspace"
+                    placeholder="contoh@guru.sd.belajar.id atau email lainnya"
                     value={newUserEmail}
                     onChange={(e) => setNewUserEmail(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Password Login</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ketik password untuk akun ini"
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
                   />
                 </div>
