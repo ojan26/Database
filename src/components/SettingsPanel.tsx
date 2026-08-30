@@ -15,7 +15,6 @@ import {
 import { getSupabaseClient } from '../lib/supabase';
 import HariLiburManager from './HariLiburManager';
 import { clearPwaCache, forceUpdatePwa } from '../lib/pwaRegister';
-import { persistAllDataLocally } from '../lib/offlineDb';
 import {
   Settings,
   Shield,
@@ -99,10 +98,6 @@ export default function SettingsPanel({
   const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'hari_libur' | 'prefixes' | 'spreadsheet' | 'supabase_sync' | 'pwa_cache'>('users');
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [cacheClearSuccess, setCacheClearSuccess] = useState(false);
-  const [isRestoringLocalCache, setIsRestoringLocalCache] = useState(false);
-  const [cacheRestoreSuccess, setCacheRestoreSuccess] = useState(false);
-  const [isRefreshingUsersState, setIsRefreshingUsersState] = useState(false);
-  const [refreshUsersSuccess, setRefreshUsersSuccess] = useState(false);
 
   // Supabase Sync States
   const [isSyncing, setIsSyncing] = useState(false);
@@ -629,14 +624,12 @@ function doPost(e) {
   const [showAddUserModal, setShowAddUserModal] = useState(false);
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserRole, setNewUserRole] = useState<AppUserRole>('Guru');
   const [userAddError, setUserAddError] = useState<string | null>(null);
 
   // Edit user state
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editUserName, setEditUserName] = useState('');
-  const [editUserPassword, setEditUserPassword] = useState('');
   const [editUserRole, setEditUserRole] = useState<AppUserRole>('Guru');
 
   // Custom delete state hooks to replace window.confirm
@@ -690,7 +683,6 @@ function doPost(e) {
 
     const emailTrimmed = newUserEmail.trim().toLowerCase();
     const nameTrimmed = newUserName.trim();
-    const passwordTrimmed = newUserPassword.trim();
 
     if (!nameTrimmed) {
       setUserAddError('Nama pengguna tidak boleh kosong.');
@@ -698,10 +690,6 @@ function doPost(e) {
     }
     if (!emailTrimmed) {
       setUserAddError('Email pengguna tidak boleh kosong.');
-      return;
-    }
-    if (!passwordTrimmed) {
-      setUserAddError('Password pengguna tidak boleh kosong.');
       return;
     }
     // Check if email already registered
@@ -713,14 +701,12 @@ function doPost(e) {
     onAddUser({
       name: nameTrimmed,
       email: emailTrimmed,
-      role: newUserRole,
-      password: passwordTrimmed
+      role: newUserRole
     });
 
     // Reset and close
     setNewUserName('');
     setNewUserEmail('');
-    setNewUserPassword('');
     setNewUserRole('Guru');
     setShowAddUserModal(false);
   };
@@ -729,21 +715,16 @@ function doPost(e) {
   const startEditUser = (user: AppUser) => {
     setEditingUserId(user.id);
     setEditUserName(user.name);
-    setEditUserPassword(user.password || '');
     setEditUserRole(user.role);
   };
 
   // Handle save edit user
   const handleSaveUserEdit = (id: string) => {
     if (!editUserName.trim()) return;
-    const updateData: Partial<AppUser> = {
+    onUpdateUser(id, {
       name: editUserName.trim(),
       role: editUserRole
-    };
-    if (editUserPassword.trim()) {
-      updateData.password = editUserPassword.trim();
-    }
-    onUpdateUser(id, updateData);
+    });
     setEditingUserId(null);
   };
 
@@ -1035,22 +1016,16 @@ function doPost(e) {
               {onRefreshUsers && (
                 <button
                   onClick={async () => {
-                    setIsRefreshingUsersState(true);
-                    setRefreshUsersSuccess(false);
                     try {
                       await onRefreshUsers();
-                      setRefreshUsersSuccess(true);
-                      setTimeout(() => setRefreshUsersSuccess(false), 3500);
                     } finally {
-                      setIsRefreshingUsersState(false);
                     }
                   }}
-                  disabled={isRefreshingUsersState}
-                  className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold border border-slate-200 transition-all cursor-pointer active:scale-95 shrink-0"
-                  title="Sinkronisasi dari Firestore & Pulihkan Cache Lokal"
+                  className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold border border-slate-200 transition-all cursor-pointer active:scale-95 shrink-0"
+                  title="Sinkronisasi dari Firestore"
                 >
-                  <RefreshCw id="sync-firestore-btn" className={`w-4 h-4 ${isRefreshingUsersState ? 'animate-spin text-indigo-600' : ''}`} />
-                  <span>{isRefreshingUsersState ? 'Menyinkronkan...' : 'Sinkronisasi'}</span>
+                  <RefreshCw id="sync-firestore-btn" className="w-4 h-4" />
+                  <span>Sinkronisasi</span>
                 </button>
               )}
               {hasManagePermission && (
@@ -1063,25 +1038,6 @@ function doPost(e) {
                 </button>
               )}
             </div>
-          </div>
-
-          {/* Sync Success Notification */}
-          {refreshUsersSuccess && (
-            <div className="p-3 bg-emerald-50 border border-emerald-150 rounded-xl text-emerald-800 text-xs font-bold flex items-center gap-2 animate-fade-in">
-              <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-              Data pengguna berhasil disinkronkan dan tersimpan di cache lokal (Offline DB).
-            </div>
-          )}
-
-          {/* Cache Status Badge */}
-          <div className="p-3.5 bg-slate-50 border border-slate-100 rounded-xl flex items-center justify-between flex-wrap gap-2 text-xs">
-            <span className="font-bold text-slate-600 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-              Status Cache Pengguna: <strong className="text-slate-900">{users.length} Akun Tersimpan</strong>
-            </span>
-            <span className="text-[11px] text-slate-400 font-medium">
-              Tersimpan di IndexedDB (app_users) &amp; LocalStorage (edumaster_users)
-            </span>
           </div>
 
           {/* Search box */}
@@ -1134,16 +1090,6 @@ function doPost(e) {
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Password</label>
-                          <input
-                            type="text"
-                            placeholder="Ketik password baru (opsional)"
-                            value={editUserPassword}
-                            onChange={(e) => setEditUserPassword(e.target.value)}
-                            className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                          />
-                        </div>
-                        <div>
                           <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Peran / Hak Akses</label>
                           <select
                             value={editUserRole}
@@ -1188,13 +1134,8 @@ function doPost(e) {
                           <span className="text-[11px] font-mono text-slate-400 block break-all">
                             {item.email}
                           </span>
-                          <div className="pt-1.5 flex items-center gap-2 flex-wrap">
+                          <div className="pt-2">
                             {renderRoleBadge(item.role)}
-                            {item.lastLogin && (
-                              <span className="text-[9px] text-slate-400 font-medium">
-                                Login: {new Date(item.lastLogin).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                              </span>
-                            )}
                           </div>
                         </div>
                       </div>
@@ -1791,84 +1732,6 @@ function doPost(e) {
               </ul>
             </div>
 
-            {/* Cache Diagnostics Summary */}
-            <div className="p-5 bg-slate-50 border border-slate-100 rounded-2xl space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase text-slate-800 tracking-wider flex items-center gap-1.5">
-                  <Database className="w-4 h-4 text-indigo-600" />
-                  Status Penyimpanan Cache Data Offline (IndexedDB + LocalStorage)
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">
-                  Aktif &amp; Terproteksi
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
-                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
-                  <div className="text-[10px] text-slate-400 font-bold uppercase">Data Pengguna</div>
-                  <div className="text-base font-extrabold text-indigo-600 mt-0.5">{users.length} Akun</div>
-                </div>
-                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
-                  <div className="text-[10px] text-slate-400 font-bold uppercase">Data Siswa</div>
-                  <div className="text-base font-extrabold text-slate-800 mt-0.5">{siswa?.length || 0} Siswa</div>
-                </div>
-                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
-                  <div className="text-[10px] text-slate-400 font-bold uppercase">Data Guru</div>
-                  <div className="text-base font-extrabold text-slate-800 mt-0.5">{guru?.length || 0} Guru</div>
-                </div>
-                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
-                  <div className="text-[10px] text-slate-400 font-bold uppercase">Surat Masuk</div>
-                  <div className="text-base font-extrabold text-slate-800 mt-0.5">{suratMasuk?.length || 0} Arsip</div>
-                </div>
-                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
-                  <div className="text-[10px] text-slate-400 font-bold uppercase">Surat Keluar</div>
-                  <div className="text-base font-extrabold text-slate-800 mt-0.5">{suratKeluar?.length || 0} Arsip</div>
-                </div>
-                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
-                  <div className="text-[10px] text-slate-400 font-bold uppercase">Koneksi Cache</div>
-                  <div className="text-xs font-bold text-emerald-600 mt-1">Sinkron Offline</div>
-                </div>
-              </div>
-
-              <div className="pt-2 flex justify-end">
-                <button
-                  type="button"
-                  disabled={isRestoringLocalCache}
-                  onClick={async () => {
-                    setIsRestoringLocalCache(true);
-                    setCacheRestoreSuccess(false);
-                    try {
-                      await persistAllDataLocally({
-                        siswa: siswa || [],
-                        guru: guru || [],
-                        suratMasuk: suratMasuk || [],
-                        suratKeluar: suratKeluar || [],
-                        users: users || []
-                      });
-                      localStorage.setItem('edumaster_users', JSON.stringify(users));
-                      setCacheRestoreSuccess(true);
-                      setTimeout(() => setCacheRestoreSuccess(false), 4000);
-                    } catch (e) {
-                      console.error('Error restoring local cache:', e);
-                    } finally {
-                      setIsRestoringLocalCache(false);
-                    }
-                  }}
-                  className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white py-2 px-4 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer flex items-center gap-1.5"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isRestoringLocalCache ? 'animate-spin' : ''}`} />
-                  {isRestoringLocalCache ? 'Memperbarui Cache...' : 'Periksa & Segarkan Cache Offline'}
-                </button>
-              </div>
-
-              {cacheRestoreSuccess && (
-                <div className="p-3 bg-emerald-50 border border-emerald-150 rounded-xl text-emerald-800 text-xs font-bold flex items-center gap-2 animate-fade-in">
-                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-                  Seluruh data kesiswaan, guru, surat, dan pengguna berhasil diverifikasi &amp; disimpan ulang di cache lokal!
-                </div>
-              )}
-            </div>
-
             {/* Action Buttons */}
             <div className="pt-2 space-y-4">
               <div className="flex flex-col sm:flex-row gap-3">
@@ -1958,25 +1821,13 @@ function doPost(e) {
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Email Akun</label>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Email Google Account</label>
                   <input
                     type="email"
                     required
-                    placeholder="contoh@guru.sd.belajar.id atau email lainnya"
+                    placeholder="contoh@gmail.com atau email workspace"
                     value={newUserEmail}
                     onChange={(e) => setNewUserEmail(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Password Login</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Ketik password untuk akun ini"
-                    value={newUserPassword}
-                    onChange={(e) => setNewUserPassword(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
                   />
                 </div>

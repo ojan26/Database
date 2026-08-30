@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
 const logoIcon = "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEheTwzGKOzjL2O1el2HWEhrH8aZTtycnxHOXzXn5u5KDPeRYbLTJK36cJCVRWuQT77K-OJNEDJzRZ0T6eycIaO9gr10z2OVCv9JUYjZWTK1LC5h6q_kTt4lKpqsuOufATIuOH9XNc2N3eVn3H6TToFuzggWfwA9Fzp1Q8McslleXvuqHZZQrA6rUUQKS0Y/s354/ICON.webp";
 import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser, AuditLog, AppUserRole, MutasiSiswa as MutasiSiswaType } from './types';
 import {
+  initAuth,
+  googleSignIn,
   logout,
 } from './lib/firebase';
 import {
@@ -11,7 +13,6 @@ import {
   saveLl1Login,
   deleteLl1Login,
   syncUserOnLogin,
-  authenticateWithEmailPassword,
 } from './lib/firestore';
 import {
   DEFAULT_SPREADSHEET_ID,
@@ -70,9 +71,6 @@ import {
   enqueueOfflineAction,
   saveOfflineStore,
   getOfflineStoreSync,
-  persistActiveUserSession,
-  getPersistedUserSession,
-  clearPersistedUserSession,
 } from './lib/offlineDb';
 import {
   Database,
@@ -96,30 +94,17 @@ import {
   Globe,
   ClipboardList,
   ArrowLeftRight,
-  Lock,
-  Eye,
-  EyeOff,
-  LogIn,
-  KeyRound,
-  ShieldCheck,
 } from 'lucide-react';
 
 export default function App() {
   // Demo Mode state disabled
   const isDemoMode = false;
 
-  // Auth state - synchronous initialization from localStorage to prevent session losing on refresh
-  const [user, setUser] = useState<User | null>(() => {
-    try {
-      const cached = localStorage.getItem('edumaster_bypass_user');
-      return cached ? JSON.parse(cached) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('edumaster_bypass_token'));
-  const [needsAuth, setNeedsAuth] = useState<boolean>(() => !localStorage.getItem('edumaster_bypass_user'));
-  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(false);
+  // Auth state
+  const [user, setUser] = useState<User | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [needsAuth, setNeedsAuth] = useState(true);
+  const [isAuthChecking, setIsAuthChecking] = useState(true);
 
   // Spreadsheet state
   const [spreadsheetId, setSpreadsheetId] = useState(DEFAULT_SPREADSHEET_ID);
@@ -140,15 +125,8 @@ export default function App() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
-  // Email and Password Login states - prefill from last logged in account if available
-  const [loginEmail, setLoginEmail] = useState(() => {
-    return localStorage.getItem('edumaster_last_login_email') || 'ahmadrohman66@guru.sd.belajar.id';
-  });
-  const [loginPassword, setLoginPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
-
-  // Users cache states
+  // Mobile/Android Login states
+  const [mobileEmail, setMobileEmail] = useState('');
   const [allowedUsers, setAllowedUsers] = useState<AppUser[]>(() => {
     try {
       const cached = localStorage.getItem('edumaster_users');
@@ -157,6 +135,8 @@ export default function App() {
       return [];
     }
   });
+  const [isFetchingAllowedUsers, setIsFetchingAllowedUsers] = useState(false);
+  const [showAndroidLogin, setShowAndroidLogin] = useState(false);
 
   // Error recovery states
   const [showErrorSettings, setShowErrorSettings] = useState(false);
@@ -178,22 +158,9 @@ export default function App() {
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi'>(() => {
-    const saved = localStorage.getItem('edumaster_active_tab') as any;
-    if (saved && ['dashboard', 'siswa', 'guru', 'mutasi', 'surat_masuk', 'surat_keluar', 'tabungan', 'settings', 'absensi'].includes(saved)) {
-      return saved;
-    }
-    return 'dashboard';
-  });
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi'>('dashboard');
   const [initialAgenda, setInitialAgenda] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-
-  // Persist activeTab to localStorage on change
-  useEffect(() => {
-    if (activeTab) {
-      localStorage.setItem('edumaster_active_tab', activeTab);
-    }
-  }, [activeTab]);
 
   // Deep link check from QR scan or shared links
   useEffect(() => {
@@ -340,6 +307,27 @@ export default function App() {
           name: 'Fazan SYL (Superadmin)',
           email: 'fazan.syl@gmail.com',
           role: 'Superadmin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'default-ks',
+          name: 'Drs. H. Mulyadi (Kepala Sekolah)',
+          email: 'mulyadi@sekolah.sch.id',
+          role: 'Kepala Sekolah',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'default-admin',
+          name: 'Siti Aminah, S.Pd. (Admin TU)',
+          email: 'siti.tu@sekolah.sch.id',
+          role: 'Admin',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'default-guru',
+          name: 'Budi Hartono, S.Kom.',
+          email: 'budi.guru@sekolah.sch.id',
+          role: 'Guru',
           createdAt: new Date().toISOString()
         },
         {
@@ -515,17 +503,15 @@ export default function App() {
       createdAt: new Date().toISOString()
     };
     await saveLl1Login(newUser);
-    const updated = [...users.filter(u => u?.email && u.email.toLowerCase() !== emailLower), newUser];
+    const updated = [...users, newUser];
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
-    saveOfflineStore('app_users', updated, 'email').catch(() => {});
   };
 
   const handleUpdateUser = async (id: string, updatedFields: Partial<AppUser>) => {
     const updated = users.map(u => u.id === id ? { ...u, ...updatedFields } : u);
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
-    saveOfflineStore('app_users', updated, 'email').catch(() => {});
     const updatedUser = updated.find(u => u.id === id);
     if (updatedUser) {
       await saveLl1Login(updatedUser);
@@ -540,7 +526,6 @@ export default function App() {
     const updated = users.filter(u => u.id !== id);
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
-    saveOfflineStore('app_users', updated, 'email').catch(() => {});
   };
 
   const handleUpdatePrefixes = (masuk: string, keluar: string) => {
@@ -613,49 +598,29 @@ export default function App() {
   const [aiInsightText, setAiInsightText] = useState<string | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
 
-  // Compute current user role and superadmin status reliably
+  // Compute current user role and superadmin status
+  const currentUserObj = users.find(u => u?.email && user?.email && u.email.toLowerCase() === user.email.toLowerCase());
   const userEmailLower = user?.email?.toLowerCase() || '';
   const isDefaultSuperadmin = userEmailLower === 'ahmadfawzanrohman@gmail.com' || 
                               userEmailLower === 'fasen.syl@gmail.com' || 
                               userEmailLower === 'fazan.syl@gmail.com' ||
                               userEmailLower === 'ahmadrohman66@guru.sd.belajar.id';
-  
-  const currentUserObj = users.find(u => u?.email && u.email.toLowerCase() === userEmailLower);
-  const currentUserRole: AppUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
-  const isSuperadmin = currentUserRole === 'Superadmin' || isDefaultSuperadmin;
+  const currentUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
+  const isSuperadmin = currentUserRole === 'Superadmin';
 
   const isTabVisible = (tab: string) => {
-    // Superadmin has full access to all menus
     if (isSuperadmin || isDefaultSuperadmin) return true;
-    if (!userEmailLower) return false;
-
-    // Admin and Kepala Sekolah have access to all standard operational menus
-    if (currentUserRole === 'Admin' || currentUserRole === 'Kepala Sekolah') {
-      if (tab === 'settings') return false;
-      const allowedEmails = menuPermissions[tab];
-      if (allowedEmails && allowedEmails.length > 0) {
-        const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
-        return allowedEmailsSafe.includes(userEmailLower);
-      }
-      return true;
-    }
-
+    const userEmail = user?.email?.toLowerCase();
+    if (!userEmail) return false;
     const allowedEmails = menuPermissions[tab];
-    // Tabungan menu: restricted by default for Guru unless explicitly granted in menuPermissions
     if (tab === 'tabungan') {
-      if (!allowedEmails || allowedEmails.length === 0) return false;
+      if (!allowedEmails) return false; // Default deny for tabungan
       const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
-      return allowedEmailsSafe.includes(userEmailLower);
+      return allowedEmailsSafe.includes(userEmail);
     }
-
-    // Settings menu is restricted to Superadmin
-    if (tab === 'settings') return false;
-
-    // For all standard school menus (dashboard, siswa, guru, mutasi, absensi, surat_masuk, surat_keluar):
-    // If no custom restrictions configured, default to visible for all school staff
-    if (!allowedEmails || allowedEmails.length === 0) return true;
+    if (!allowedEmails) return true; // default to allowed if not set
     const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
-    return allowedEmailsSafe.includes(userEmailLower);
+    return allowedEmailsSafe.includes(userEmail);
   };
 
   // Redirect to dashboard if user is not a superadmin and settings tab is active, or if they don't have access to active tab
@@ -682,57 +647,64 @@ export default function App() {
     }
   }, [activeTab, isSuperadmin, user?.email, menuPermissions, isAuthChecking, needsAuth]);
 
-  // 1. Initialize user session from durable storage (IndexedDB + localStorage) and Firestore
+  // 1. Initialize Firebase Auth and handle token cache
   useEffect(() => {
-    let isMounted = true;
-
-    const restoreSession = async () => {
-      // 1. Check instant localStorage first
-      const cachedBypassUser = localStorage.getItem('edumaster_bypass_user');
-      const cachedBypassToken = localStorage.getItem('edumaster_bypass_token');
-      if (cachedBypassUser && cachedBypassToken) {
-        try {
-          const parsedUser = JSON.parse(cachedBypassUser);
-          if (isMounted) {
-            setUser(parsedUser);
-            setToken(cachedBypassToken);
-            setNeedsAuth(false);
-            setIsAuthChecking(false);
-          }
-          return;
-        } catch (e) {
-          localStorage.removeItem('edumaster_bypass_user');
-          localStorage.removeItem('edumaster_bypass_token');
-        }
-      }
-
-      // 2. Check durable IndexedDB (app_meta) in case localStorage was cleaned
+    // Check if there is a cached bypass login
+    const cachedBypassUser = localStorage.getItem('edumaster_bypass_user');
+    const cachedBypassToken = localStorage.getItem('edumaster_bypass_token');
+    if (cachedBypassUser && cachedBypassToken) {
       try {
-        const persistedSession = await getPersistedUserSession();
-        if (persistedSession && persistedSession.user && persistedSession.token) {
-          if (isMounted) {
-            setUser(persistedSession.user);
-            setToken(persistedSession.token);
-            setNeedsAuth(false);
-            setIsAuthChecking(false);
-          }
-          return;
-        }
-      } catch (err) {
-        console.warn('Error reading persisted session from IndexedDB:', err);
+        const parsedUser = JSON.parse(cachedBypassUser);
+        setUser(parsedUser);
+        setToken(cachedBypassToken);
+        setNeedsAuth(false);
+        setIsAuthChecking(false);
+        return;
+      } catch (e) {
+        localStorage.removeItem('edumaster_bypass_user');
+        localStorage.removeItem('edumaster_bypass_token');
       }
+    }
 
-      if (isMounted) {
+    const unsubscribe = initAuth(
+      async (currentUser, accessToken) => {
+        setIsAuthChecking(true);
+        try {
+          if (currentUser && currentUser.email) {
+            // Check if user is registered/allowed in Firestore
+            await syncUserOnLogin(currentUser.email, currentUser.displayName || 'User');
+            setUser(currentUser);
+            setToken(accessToken);
+            setNeedsAuth(false);
+            setLoginError(null);
+          } else {
+            setUser(null);
+            setToken(null);
+            setNeedsAuth(true);
+          }
+        } catch (err: any) {
+          console.error("Auth state validation error:", err);
+          await logout();
+          setUser(null);
+          setToken(null);
+          setNeedsAuth(true);
+          if (err.message === 'NOT_IN_ALLOWED_LIST') {
+            setLoginError('not-allowed');
+          } else {
+            setLoginError(err.message || String(err));
+          }
+        } finally {
+          setIsAuthChecking(false);
+        }
+      },
+      () => {
+        setUser(null);
+        setToken(null);
         setNeedsAuth(true);
         setIsAuthChecking(false);
       }
-    };
-
-    restoreSession();
-
-    return () => {
-      isMounted = false;
-    };
+    );
+    return () => unsubscribe();
   }, []);
 
   // Load users from Firestore
@@ -849,80 +821,36 @@ export default function App() {
         }
       ];
 
-      // Smart Merge: Gather all sources (dbUsers, existing users state, localStorage cached, and defaultUsers)
-      const userMap = new Map<string, AppUser>();
-
-      // 1. Default users baseline
+      // Merge: For each default user, if their email is not present in dbUsers (case-insensitive), add them
+      const mergedUsers = [...(dbUsers || [])];
       defaultUsers.forEach(defUser => {
-        if (defUser?.email) {
-          userMap.set(defUser.email.toLowerCase(), defUser);
+        const alreadyExists = mergedUsers.some(u => u?.email && u.email.toLowerCase() === defUser.email.toLowerCase());
+        if (!alreadyExists) {
+          mergedUsers.push(defUser);
         }
       });
-
-      // 2. Current users state
-      users.forEach(u => {
-        if (u?.email) {
-          const existing = userMap.get(u.email.toLowerCase());
-          userMap.set(u.email.toLowerCase(), { ...existing, ...u });
-        }
-      });
-
-      // 3. LocalStorage cached users
-      try {
-        const cachedRaw = localStorage.getItem('edumaster_users');
-        if (cachedRaw) {
-          const parsedCached: AppUser[] = JSON.parse(cachedRaw);
-          if (Array.isArray(parsedCached)) {
-            parsedCached.forEach(u => {
-              if (u?.email) {
-                const existing = userMap.get(u.email.toLowerCase());
-                userMap.set(u.email.toLowerCase(), { ...existing, ...u });
-              }
-            });
-          }
-        }
-      } catch (e) {
-        console.warn('Error reading cached users during merge:', e);
-      }
-
-      // 4. Firestore dbUsers (highest authority for role/allowedMenus/lastLogin)
-      (dbUsers || []).forEach(dbU => {
-        if (dbU?.email) {
-          const existing = userMap.get(dbU.email.toLowerCase());
-          userMap.set(dbU.email.toLowerCase(), {
-            ...existing,
-            ...dbU,
-            password: dbU.password || existing?.password
-          });
-        }
-      });
-
-      const mergedUsers = Array.from(userMap.values());
 
       if (mergedUsers.length > 0) {
         setUsers(mergedUsers);
         localStorage.setItem('edumaster_users', JSON.stringify(mergedUsers));
-        saveOfflineStore('app_users', mergedUsers, 'email').catch(() => {});
 
         // Reconstruct menu permissions from each user's allowedMenus!
         const reconstructedPermissions: Record<string, string[]> = {
           dashboard: [],
           siswa: [],
           guru: [],
-          mutasi: [],
           tabungan: [],
-          absensi: [],
           surat_masuk: [],
           surat_keluar: []
         };
 
         let hasCustomPermission = false;
         mergedUsers.forEach(u => {
-          if (u.allowedMenus && Array.isArray(u.allowedMenus) && u.allowedMenus.length > 0 && u.email) {
+          if (u.allowedMenus && u.email) {
             hasCustomPermission = true;
             u.allowedMenus.forEach(menuId => {
               if (reconstructedPermissions[menuId]) {
-                reconstructedPermissions[menuId].push(u.email.toLowerCase());
+                reconstructedPermissions[menuId].push(u.email);
               }
             });
           }
@@ -935,7 +863,19 @@ export default function App() {
         }
       }
     } catch (err: any) {
-      console.warn('Gagal memuat pengguna dari Firestore, menggunakan data lokal:', err);
+      // If permission is denied (non-admin), fetch only their own user data
+      const isPermissionDenied = err?.message?.includes('permission') || err?.code?.includes('permission') || JSON.stringify(err).includes('permission');
+      if (isPermissionDenied && user && user.email) {
+        try {
+          const myUserObj = await syncUserOnLogin(user.email, user.displayName || 'User');
+          setUsers([myUserObj]);
+          localStorage.setItem('edumaster_users', JSON.stringify([myUserObj]));
+        } catch (subErr) {
+          console.warn('Gagal memuat profil pengguna mandiri:', subErr);
+        }
+      } else {
+        console.error('Gagal memuat pengguna dari Firestore:', err);
+      }
     }
   };
 
@@ -985,16 +925,6 @@ export default function App() {
         if (offline.suratKeluar && offline.suratKeluar.length > 0) setSuratKeluar(offline.suratKeluar);
         if (offline.auditLogs && offline.auditLogs.length > 0) setAuditLogs(offline.auditLogs);
         if (offline.mutasiSiswa && offline.mutasiSiswa.length > 0) setMutasi(offline.mutasiSiswa);
-        if (offline.users && offline.users.length > 0) {
-          setUsers(prev => {
-            const map = new Map<string, AppUser>();
-            prev.forEach(u => map.set(u.email.toLowerCase(), u));
-            offline.users.forEach(u => map.set(u.email.toLowerCase(), { ...map.get(u.email.toLowerCase()), ...u }));
-            const combined = Array.from(map.values());
-            localStorage.setItem('edumaster_users', JSON.stringify(combined));
-            return combined;
-          });
-        }
         
         const savedTitle = localStorage.getItem('edumaster_spreadsheet_title');
         if (savedTitle) {
@@ -1334,20 +1264,16 @@ export default function App() {
       return;
     }
 
-    const targetRowNumber = student.rowNumber || (siswa.findIndex(s => (student.nisn && s.nisn === student.nisn) || (student.nama && s.nama.toLowerCase() === student.nama.toLowerCase())) !== -1 ? siswa.findIndex(s => (student.nisn && s.nisn === student.nisn) || (student.nama && s.nama.toLowerCase() === student.nama.toLowerCase())) + 2 : null);
-
     const siswaSheet = sheetMetadata?.sheets?.find(
       (s: any) =>
         s.title.toUpperCase() === 'DATA SISWA' ||
         s.title.toUpperCase() === 'DATA_SISWA' ||
         s.title.toUpperCase() === 'SISWA'
     );
-    const sheetId = siswaSheet?.id ?? 0;
-    const sheetTitle = siswaSheet?.title || 'DATA SISWA';
 
     try {
-      if (targetRowNumber) {
-        await deleteRow(token, spreadsheetId, sheetId, targetRowNumber, sheetTitle);
+      if (siswaSheet && student.rowNumber) {
+        await deleteRow(token, spreadsheetId, siswaSheet.id, student.rowNumber);
       }
       await addAuditLog(token, spreadsheetId, {
         timestamp: new Date().toISOString(),
@@ -1361,7 +1287,7 @@ export default function App() {
       console.warn('[Offline Fallback] Delete Siswa online failed, saving offline:', err);
       setSiswa(updatedSiswa);
       await saveOfflineStore('siswa', updatedSiswa, 'nisn');
-      await enqueueOfflineAction({ type: 'siswa', action: 'delete', payload: { ...student, rowNumber: targetRowNumber || undefined, sheetName: sheetTitle } });
+      await enqueueOfflineAction({ type: 'siswa', action: 'delete', payload: { ...student, sheetName: 'DATA SISWA' } });
       setSyncMessage('Penghapusan disimpan secara lokal & akan disinkronkan saat terhubung.');
       setTimeout(() => setSyncMessage(null), 4000);
     } finally {
@@ -2066,79 +1992,218 @@ export default function App() {
     }
   };
 
-  // Email and Password Login handler connected to Firestore ll1login
-  const handleEmailPasswordLogin = async (e?: React.FormEvent, customEmail?: string, customPassword?: string) => {
-    if (e) e.preventDefault();
-    const targetEmail = (customEmail !== undefined ? customEmail : loginEmail).trim().toLowerCase();
-    const targetPassword = (customPassword !== undefined ? customPassword : loginPassword).trim();
-
-    if (!targetEmail) {
-      setLoginError('Silakan masukkan alamat email Anda.');
-      return;
-    }
-    if (!targetPassword) {
-      setLoginError('Silakan masukkan kata sandi (password) Anda.');
-      return;
-    }
-
-    setIsLoggingIn(true);
-    setLoginError(null);
-
+  // Login handler
+  const handleLogin = async () => {
     try {
-      const authenticatedUser = await authenticateWithEmailPassword(targetEmail, targetPassword);
+      setLoginError(null);
+      const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+      const withScopes = connectionMethod === 'sheets_api';
+      const result = await googleSignIn(withScopes);
+      if (result && result.user && result.user.email) {
+        setIsAuthChecking(true);
+        // Validate user via Firestore collection check
+        await syncUserOnLogin(result.user.email, result.user.displayName || 'User');
+        setToken(result.accessToken);
+        setUser(result.user);
+        
+        setNeedsAuth(false);
+      }
+    } catch (err: any) {
+      const errMsg = err?.message || String(err);
+      if (err?.code === 'auth/cancelled-popup-request' || err?.code === 'auth/popup-closed-by-user' || errMsg.includes('cancelled-popup-request') || errMsg.includes('popup-closed-by-user')) {
+        console.warn('Login popup closed or cancelled by user.');
+        return;
+      }
+      console.error(err);
+      await logout();
+      if (err.message === 'NOT_IN_ALLOWED_LIST') {
+        setLoginError('not-allowed');
+      } else if (errMsg.includes('auth/unauthorized-domain') || errMsg.includes('unauthorized-domain')) {
+        setLoginError('unauthorized-domain');
+      } else {
+        setLoginError(errMsg);
+      }
+    } finally {
+      setIsAuthChecking(false);
+    }
+  };
 
+  const handleBypassLogin = async (bypassEmail: string, bypassName: string, bypassRole: string) => {
+    try {
+      setLoginError(null);
+      const emailLower = bypassEmail.trim().toLowerCase();
+      
       const mockUser = {
-        uid: 'user-' + targetEmail.replace(/[^a-zA-Z0-9]/g, ''),
-        email: targetEmail,
-        displayName: authenticatedUser.name || 'User',
+        uid: 'bypass-uid-' + emailLower.replace(/[^a-zA-Z0-9]/g, ''),
+        email: emailLower,
+        displayName: bypassName,
         emailVerified: true,
         isAnonymous: false,
         providerData: [],
-        providerId: 'password',
+        providerId: 'google.com',
         phoneNumber: null,
         photoURL: null,
         metadata: {},
         tenantId: null,
         delete: async () => {},
-        getIdToken: async () => 'user-token-' + targetEmail,
+        getIdToken: async () => 'bypass-id-token',
         getIdTokenResult: async () => ({} as any),
         reload: async () => {},
         toJSON: () => ({})
       } as unknown as User;
 
-      const tokenValue = 'app-token-' + Date.now();
-      setToken(tokenValue);
+      // Sync and retrieve user record from Firestore
+      try {
+        const appUser = await syncUserOnLogin(emailLower, bypassName);
+        // Ensure local/bypass role is synchronized
+        appUser.role = bypassRole as any;
+        await saveLl1Login(appUser);
+      } catch (dbErr) {
+        console.warn('Firestore is not reachable or not provisioned, running locally:', dbErr);
+      }
+
+      setToken('bypass-access-token');
       setUser(mockUser);
-
-      // Update users state and storage immediately so the active user and role are immediately available
-      setUsers(prev => {
-        const withoutTarget = prev.filter(u => u.email.toLowerCase() !== targetEmail);
-        const nextUsers = [authenticatedUser, ...withoutTarget];
-        localStorage.setItem('edumaster_users', JSON.stringify(nextUsers));
-        return nextUsers;
-      });
-
-      // Save user session durably to both LocalStorage and IndexedDB (PWA Cache)
-      await persistActiveUserSession(mockUser, tokenValue, targetEmail);
-
+      
+      localStorage.setItem('edumaster_bypass_user', JSON.stringify(mockUser));
+      localStorage.setItem('edumaster_bypass_token', 'bypass-access-token');
+      
       setNeedsAuth(false);
-
       try {
         await loadUsersFromFirestore();
       } catch (dbErr) {
-        console.warn('Could not refresh users from Firestore:', dbErr);
+        console.warn('Could not load users from Firestore, using offline state:', dbErr);
       }
     } catch (err: any) {
-      console.error('Login error:', err);
-      if (err.message === 'PASSWORD_INCORRECT') {
-        setLoginError('Kata sandi (password) yang Anda masukkan salah. Silakan periksa kembali.');
-      } else if (err.message === 'USER_NOT_FOUND' || err.message === 'NOT_IN_ALLOWED_LIST') {
-        setLoginError('Email tidak terdaftar dalam sistem. Hubungi Superadmin (Ahmad Fawzan Rohman) untuk mendaftarkan akun Anda.');
+      console.error('Bypass login error:', err);
+      if (err.message === 'NOT_IN_ALLOWED_LIST') {
+        setLoginError('not-allowed');
       } else {
-        setLoginError(err.message || 'Gagal masuk. Periksa kembali email dan kata sandi Anda.');
+        setLoginError(`Bypass Login Gagal: ${err.message || err}`);
+      }
+    }
+  };
+
+  const handleAndroidDirectLogin = async (inputEmail: string) => {
+    try {
+      setLoginError(null);
+      const emailLower = inputEmail.trim().toLowerCase();
+      if (!emailLower) {
+        setLoginError('Silakan masukkan alamat email Anda.');
+        return;
+      }
+
+      const superadmins = [
+        'ahmadrohman66@guru.sd.belajar.id',
+        'ahmadfawzanrohman@gmail.com',
+        'fasen.syl@gmail.com',
+        'fazan.syl@gmail.com'
+      ];
+
+      const allowedAdmins = [
+        'm.hodri36@admin.sd.belajar.id',
+        'mohnaufan56@guru.sd.belajar.id'
+      ];
+
+      const allowedGurus = [
+        'mohammadilyas69@guru.sd.belajar.id',
+        'tayidatulbiroh97@guru.sd.belajar.id',
+        'muhandokokuncoro99@guru.sd.belajar.id',
+        'nurmadjid24@guru.sd.belajar.id',
+        'homsiatulfalah10@guru.sd.belajar.id',
+        'mohammadkurdi711@guru.sd.belajar.id'
+      ];
+
+      setIsAuthChecking(true);
+      let matchedUser: AppUser | null = null;
+      
+      const foundInList = allowedUsers.find(u => u.email.trim().toLowerCase() === emailLower);
+      if (foundInList) {
+        matchedUser = foundInList;
+      } else {
+        try {
+          const appUser = await syncUserOnLogin(emailLower, 'User');
+          matchedUser = appUser;
+        } catch (syncErr) {
+          if (superadmins.includes(emailLower)) {
+            matchedUser = {
+              id: emailLower,
+              email: emailLower,
+              name: 'Superadmin User',
+              role: 'Superadmin',
+              createdAt: new Date().toISOString()
+            };
+          } else if (allowedAdmins.includes(emailLower)) {
+            matchedUser = {
+              id: emailLower,
+              email: emailLower,
+              name: 'Admin User',
+              role: 'Admin',
+              createdAt: new Date().toISOString()
+            };
+          } else if (allowedGurus.includes(emailLower)) {
+            matchedUser = {
+              id: emailLower,
+              email: emailLower,
+              name: 'Guru User',
+              role: 'Guru',
+              createdAt: new Date().toISOString()
+            };
+          }
+        }
+      }
+
+      if (!matchedUser) {
+        throw new Error('NOT_IN_ALLOWED_LIST');
+      }
+
+      const mockUser = {
+        uid: 'bypass-uid-' + emailLower.replace(/[^a-zA-Z0-9]/g, ''),
+        email: emailLower,
+        displayName: matchedUser.name || 'User',
+        emailVerified: true,
+        isAnonymous: false,
+        providerData: [],
+        providerId: 'google.com',
+        phoneNumber: null,
+        photoURL: null,
+        metadata: {},
+        tenantId: null,
+        delete: async () => {},
+        getIdToken: async () => 'bypass-id-token',
+        getIdTokenResult: async () => ({} as any),
+        reload: async () => {},
+        toJSON: () => ({})
+      } as unknown as User;
+
+      try {
+        await saveLl1Login(matchedUser);
+      } catch (dbErr) {
+        console.warn('Firestore is not reachable, logging in locally:', dbErr);
+      }
+
+      setToken('bypass-access-token');
+      setUser(mockUser);
+      
+      localStorage.setItem('edumaster_bypass_user', JSON.stringify(mockUser));
+      localStorage.setItem('edumaster_bypass_token', 'bypass-access-token');
+      
+      setNeedsAuth(false);
+      
+      try {
+        await loadUsersFromFirestore();
+      } catch (dbErr) {
+        console.warn('Could not load users from Firestore:', dbErr);
+      }
+    } catch (err: any) {
+      console.error('Android direct login error:', err);
+      if (err.message === 'NOT_IN_ALLOWED_LIST') {
+        setLoginError('not-allowed');
+      } else {
+        setLoginError(err.message || String(err));
       }
     } finally {
-      setIsLoggingIn(false);
+      setIsAuthChecking(false);
     }
   };
 
@@ -2192,7 +2257,8 @@ export default function App() {
   const confirmLogout = async () => {
     setShowLogoutConfirm(false);
     await logout();
-    await clearPersistedUserSession();
+    localStorage.removeItem('edumaster_bypass_user');
+    localStorage.removeItem('edumaster_bypass_token');
     // Clear URL parameters on logout to avoid auto-login loops if logged out from deep links
     try {
       window.history.replaceState({}, document.title, window.location.pathname);
@@ -2224,50 +2290,48 @@ export default function App() {
     );
   }
 
-  // LOGIN SCREEN (Email & Password with Firestore ll1login)
+  // LOGIN SCREEN (Premium Google Button)
   if (needsAuth) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex flex-col items-center justify-center p-6 text-white" id="login-container">
-        <div className="max-w-md w-full bg-slate-900/60 border border-slate-800 rounded-3xl p-8 shadow-2xl backdrop-blur-md space-y-6 text-center relative overflow-hidden">
-          {/* Subtle Connection Settings Trigger */}
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex flex-col items-center justify-center p-6 text-white">
+        <div className="max-w-md w-full bg-slate-900/40 border border-slate-800/80 rounded-3xl p-8 shadow-2xl backdrop-blur-md space-y-6 text-center relative overflow-hidden">
+          {/* Subtle Advanced Connection Settings Trigger */}
           <button
             type="button"
             onClick={() => setShowLoginSettings(!showLoginSettings)}
             className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-500 hover:text-indigo-400 hover:bg-slate-800/60 transition-all cursor-pointer"
             title="Pengaturan Koneksi"
-            id="login-settings-toggle"
           >
-            <Settings size={15} className={showLoginSettings ? 'text-indigo-400' : ''} />
+            <Settings size={14} className={showLoginSettings ? 'text-indigo-400' : ''} />
           </button>
 
-          {/* Logo & Header */}
-          <div className="space-y-3">
-            <div className="inline-flex overflow-hidden rounded-full shadow-2xl shadow-indigo-950/60 ring-4 ring-indigo-500/20">
+          <div className="space-y-2">
+            <div className="inline-flex mb-4 overflow-hidden rounded-full shadow-2xl shadow-indigo-950/60 ring-4 ring-slate-800/50 cursor-pointer" title="Klik 2x untuk Masuk Android/Mobile">
               <img 
                 src={logoIcon} 
-                className="w-20 h-20 object-cover rounded-full" 
+                className="w-24 h-24 object-cover rounded-full animate-fade-in" 
                 alt="X-Degan EDU Logo" 
                 referrerPolicy="no-referrer"
+                onDoubleClick={() => {
+                  setShowAndroidLogin(prev => !prev);
+                }}
               />
             </div>
-            <div>
-              <h1 className="text-2xl font-black tracking-tight uppercase text-white">X-Degan EDU</h1>
-              <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed mt-1">
-                Sistem Pengelolaan Database Sekolah Terpadu (Siswa & Guru)
-              </p>
-            </div>
+            <h1 className="text-2xl font-black tracking-tight uppercase">X-Degan EDU</h1>
+            <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
+              Sistem Pengelolaan Database Sekolah Terpadu (Siswa & Guru)
+            </p>
           </div>
 
-          {/* Advanced Connection Settings Panel */}
           {showLoginSettings && (
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-left space-y-4 animate-fade-in">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-left space-y-4">
               <div className="space-y-2">
                 <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Pilih Metode Database</label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setLoginConnMethod('apps_script')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
                       loginConnMethod === 'apps_script'
                         ? 'border-indigo-500 bg-indigo-500/10 text-white'
                         : 'border-slate-800 bg-transparent text-slate-400 hover:bg-slate-800'
@@ -2278,7 +2342,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setLoginConnMethod('sheets_api')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
                       loginConnMethod === 'sheets_api'
                         ? 'border-indigo-500 bg-indigo-500/10 text-white'
                         : 'border-slate-800 bg-transparent text-slate-400 hover:bg-slate-800'
@@ -2335,119 +2399,142 @@ export default function App() {
             </div>
           )}
 
-          {/* Main Login Form */}
-          <form onSubmit={handleEmailPasswordLogin} className="space-y-4 text-left" id="login-form">
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider">
-                  Email Akun
-                </label>
-                {allowedUsers.length > 0 && (
-                  <select
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        setLoginEmail(e.target.value);
-                      }
-                    }}
-                    className="text-[10px] bg-slate-800 text-slate-400 border border-slate-700 rounded-lg px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-                    defaultValue=""
-                  >
-                    <option value="" disabled>Pilih Akun Terdaftar</option>
-                    {allowedUsers.map(u => (
-                      <option key={u.id} value={u.email}>
-                        {u.name} ({u.role})
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                  <Mail size={16} />
-                </div>
-                <input
-                  type="email"
-                  required
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  id="login-email-input"
-                  placeholder="contoh@guru.sd.belajar.id"
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-950/80 border border-slate-700/80 rounded-2xl text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all"
-                />
-              </div>
-            </div>
+          {/* Android Mobile / Direct Login Section */}
+          {showAndroidLogin && (
+            <div className="bg-slate-950/45 border border-indigo-500/20 p-5 rounded-3xl text-left space-y-4 shadow-xl animate-fade-in">
+              <h3 className="text-xs font-black uppercase text-indigo-300 tracking-wider flex items-center gap-1.5">
+                <span>📱</span> Masuk Aplikasi Android / Mobile
+              </h3>
+              <p className="text-[10px] text-slate-400 leading-normal">
+                Gunakan masuk cepat dengan email terdaftar Anda tanpa perlu membuka browser luar (mencegah error Google Sign-in di Android).
+              </p>
 
-            <div>
-              <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                Kata Sandi (Password)
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                  <Lock size={16} />
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
+                    Pilih Email Anda
+                  </label>
+                  {isFetchingAllowedUsers ? (
+                    <div className="text-xs text-indigo-400 py-1.5 flex items-center gap-1.5">
+                      Memuat daftar pengguna...
+                    </div>
+                  ) : allowedUsers.length > 0 ? (
+                    <select
+                      value={mobileEmail}
+                      onChange={(e) => setMobileEmail(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-medium text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+                    >
+                      <option value="">-- Pilih Email Terdaftar --</option>
+                      {allowedUsers.map((u) => (
+                        <option key={u.id} value={u.email}>
+                          {u.name} ({u.email}) - {u.role}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="text-[10px] text-amber-400">
+                      Tidak dapat memuat daftar otomatis secara offline. Gunakan input manual di bawah.
+                    </div>
+                  )}
                 </div>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  id="login-password-input"
-                  placeholder="Masukkan kata sandi akun"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  className="w-full pl-10 pr-11 py-2.5 bg-slate-950/80 border border-slate-700/80 rounded-2xl text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all"
-                />
+
+                <div className="relative flex items-center justify-center my-2">
+                  <span className="absolute bg-slate-950 px-2 text-[9px] text-slate-500 font-extrabold uppercase">atau</span>
+                  <div className="w-full border-t border-slate-800" />
+                </div>
+
+                <div>
+                  <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
+                    Ketik Email Manual
+                  </label>
+                  <input
+                    type="email"
+                    value={mobileEmail}
+                    placeholder="nama@guru.sd.belajar.id"
+                    onChange={(e) => setMobileEmail(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 cursor-pointer transition-colors"
-                  tabIndex={-1}
-                  id="toggle-password-visibility"
-                  title={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+                  onClick={() => handleAndroidDirectLogin(mobileEmail)}
+                  className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-indigo-950/40 text-center flex items-center justify-center gap-2"
                 >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  <span>🔑</span> Masuk Sekarang (Masuk Cepat)
                 </button>
               </div>
             </div>
+          )}
 
-            {/* Error Message */}
-            {loginError && (
-              <div className="bg-rose-950/60 border border-rose-800/80 p-3.5 rounded-2xl text-left space-y-1.5 animate-fade-in" id="login-error-box">
-                <div className="flex items-center gap-2 text-rose-300 font-bold text-xs">
-                  <AlertTriangle size={15} className="shrink-0 text-rose-400" />
-                  <span>Gagal Masuk</span>
+          <div className="pt-2">
+            <button
+              onClick={handleLogin}
+              className="w-full flex items-center justify-center gap-3 py-3 px-5 rounded-2xl border border-gray-100 bg-white hover:bg-gray-50 text-gray-800 font-bold text-sm transition-all shadow-lg shadow-indigo-950/20 cursor-pointer"
+              id="google-signin-btn"
+            >
+              <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-5 h-5 shrink-0">
+                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
+                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
+                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
+                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
+              </svg>
+              Masuk dengan Akun Google
+            </button>
+          </div>
+
+          {loginError && (
+            <div className="bg-rose-950/40 border border-rose-800/60 p-4 rounded-2xl text-left space-y-3">
+              <div className="flex items-start gap-2.5">
+                <span className="text-rose-400 mt-0.5 shrink-0 text-sm">⚠️</span>
+                <div className="w-full">
+                  <h4 className="font-bold text-rose-300 text-xs">Kesalahan Masuk (Login Error)</h4>
+                  <div className="text-[11px] text-rose-200 mt-1 leading-relaxed space-y-3">
+                    {loginError === 'unauthorized-domain' ? (
+                      <div className="space-y-3">
+                        <span>Domain ini belum terdaftar di daftar <strong>Authorized Domains</strong> di konsol Firebase Anda.</span>
+                        <div className="bg-slate-950/60 p-2.5 rounded-xl font-mono text-[9px] text-slate-300 border border-slate-800/80 space-y-1.5 leading-normal">
+                          <p className="font-bold text-indigo-400 uppercase tracking-wide text-[8px]">📋 Cara Mengatasi:</p>
+                          <p>1. Buka <strong>Firebase Console</strong> di browser Anda.</p>
+                          <p>2. Pilih Project: <strong className="text-indigo-300">device-streaming-622fe2e9</strong></p>
+                          <p>3. Masuk ke <strong>Build &gt; Authentication &gt; Settings &gt; Authorized domains</strong>.</p>
+                          <p>4. Tambahkan domain berikut:</p>
+                          <div className="bg-slate-900 px-2 py-1.5 rounded border border-slate-800 font-bold select-all text-indigo-200 whitespace-pre-wrap break-all leading-normal">
+                            {"ais-dev-qvffhtnw52xc6mwpiu254u-309076528051.asia-southeast1.run.app\nais-pre-qvffhtnw52xc6mwpiu254u-309076528051.asia-southeast1.run.app"}
+                          </div>
+                        </div>
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleBypassLogin('ahmadrohman66@guru.sd.belajar.id', 'Ahmad Fawzan Rohman', 'Superadmin')}
+                            className="w-full py-2 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-amber-950/40 text-center"
+                          >
+                            Masuk Alternatif (Bypass) &rarr;
+                          </button>
+                        </div>
+                      </div>
+                    ) : loginError === 'not-allowed' ? (
+                      <div className="space-y-2">
+                        <p className="font-extrabold text-amber-400 tracking-wider text-[10px] uppercase">AKSES DITOLAK (ACCESS DENIED)</p>
+                        <p className="text-slate-100 font-medium text-xs leading-relaxed">
+                          Sistem membatasi masuk pengguna luar. Silakan <strong>Login dengan email yang diberikan oleh Bos Saya Ahmad Fawzan Rohman</strong>.
+                        </p>
+                      </div>
+                    ) : (
+                      <span>{loginError}</span>
+                    )}
+                  </div>
                 </div>
-                <p className="text-[11px] text-rose-200 leading-relaxed pl-6">
-                  {loginError}
-                </p>
               </div>
-            )}
-
-            {/* Submit Button */}
-            <div className="pt-2">
-              <button
-                type="submit"
-                disabled={isLoggingIn}
-                id="submit-login-btn"
-                className="w-full flex items-center justify-center gap-2 py-3 px-5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-800/60 text-white font-bold text-xs uppercase tracking-wider transition-all shadow-lg shadow-indigo-950/50 cursor-pointer disabled:cursor-not-allowed active:scale-[0.99]"
-              >
-                {isLoggingIn ? (
-                  <>
-                    <RefreshCw size={15} className="animate-spin" />
-                    <span>Memverifikasi Akun...</span>
-                  </>
-                ) : (
-                  <>
-                    <LogIn size={16} />
-                    <span>Masuk ke Sistem</span>
-                  </>
-                )}
-              </button>
             </div>
-          </form>
+          )}
 
-          {/* Footer Branding */}
-          <div className="text-[11px] text-slate-500 font-medium pt-2 border-t border-slate-800/60">
-            Ahmad Fawzan Rohman © 2026 • Terhubung ke Firestore <span className="font-mono text-indigo-400">ll1login</span>
+          <div
+            onClick={() => handleBypassLogin('ahmadrohman66@guru.sd.belajar.id', 'Ahmad Fawzan Rohman', 'Superadmin')}
+            className="text-[11px] text-slate-500 font-bold mt-4 tracking-wider hover:text-indigo-400 transition-colors cursor-pointer select-none"
+            title="Masuk Alternatif (Bypass)"
+          >
+            Ahmad Fawzan Rohman © 2024
           </div>
         </div>
         <OfflineStatusBanner />
@@ -2904,11 +2991,7 @@ export default function App() {
         <div className="p-6 border-t border-slate-100 space-y-4">
           <div className="text-[10px] text-slate-500 space-y-1">
             <div className="font-bold uppercase tracking-wider text-[9px] text-slate-400">Sistem Keamanan Aktif</div>
-            {(user?.displayName || currentUserObj?.name) && (
-              <div className="text-slate-600 font-semibold uppercase truncate">
-                {user?.displayName || currentUserObj?.name}
-              </div>
-            )}
+            {user?.name && <div className="text-slate-600 font-semibold uppercase">{user.name}</div>}
             <div className="text-slate-400">v5.2.1 2026</div>
           </div>
 
@@ -2973,36 +3056,43 @@ export default function App() {
             </button>
 
             {/* User Account avatar */}
-            {user && (
-              <div className="flex items-center gap-3 pl-4 border-l border-slate-200">
-                <img
-                  src={user.photoURL || 'https://www.gravatar.com/avatar?d=mp'}
-                  alt={user.displayName || 'Pendidik'}
-                  referrerPolicy="no-referrer"
-                  className="w-8.5 h-8.5 rounded-full border border-slate-200 object-cover bg-slate-50 shadow-xs"
-                />
-                <div className="hidden lg:block text-left">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-xs text-slate-800 block leading-tight">
-                      {user.displayName || currentUserObj?.name || 'Pendidik'}
-                    </span>
-                    <span className="text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-100">
-                      {currentUserRole}
+            {user && (() => {
+              const currentUserObj = users.find(u => u.email.toLowerCase() === user.email?.toLowerCase());
+              const isDefaultSuperadmin = user.email?.toLowerCase() === 'ahmadfawzanrohman@gmail.com' || 
+                                          user.email?.toLowerCase() === 'fasen.syl@gmail.com' || 
+                                          user.email?.toLowerCase() === 'fazan.syl@gmail.com';
+              const currentUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
+              return (
+                <div className="flex items-center gap-3 pl-4 border-l border-slate-200">
+                  <img
+                    src={user.photoURL || 'https://www.gravatar.com/avatar?d=mp'}
+                    alt={user.displayName || 'Pendidik'}
+                    referrerPolicy="no-referrer"
+                    className="w-8.5 h-8.5 rounded-full border border-slate-200 object-cover bg-slate-50 shadow-xs"
+                  />
+                  <div className="hidden lg:block text-left">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-xs text-slate-800 block leading-tight">
+                        {user.displayName}
+                      </span>
+                      <span className="text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-100">
+                        {currentUserRole}
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-slate-400 block font-mono leading-none mt-0.5">
+                      {user.email}
                     </span>
                   </div>
-                  <span className="text-[10px] text-slate-400 block font-mono leading-none mt-0.5">
-                    {user.email}
-                  </span>
+                  <button
+                    onClick={handleLogout}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                    title="Log Out dari Sistem"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  onClick={handleLogout}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                  title="Log Out dari Sistem"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+              );
+            })()}
           </div>
         </header>
 

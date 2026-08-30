@@ -88,8 +88,6 @@ export interface AppUser {
   email: string;
   role: AppUserRole;
   createdAt: string;
-  lastLogin?: string;
-  password?: string;
   allowedMenus?: string[];
 }
 

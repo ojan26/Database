@@ -341,7 +341,7 @@ export default function MutasiSiswa({
           nis: formNis.trim() || `${Date.now().toString().slice(-4)}`,
           nama: formNama.trim(),
           jenisKelamin: formJenisKelamin,
-          kelas: formKelas || 'Kelas I',
+          kelas: formKelas,
           tempatLahir: formTempatLahir.trim() || 'Bangkalan',
           tanggalLahir: formTanggalLahir || '2015-01-01',
           alamat: formAlamat.trim() || 'Desa Lombang Laok',
@@ -349,31 +349,27 @@ export default function MutasiSiswa({
         };
         try {
           await onAddSiswaToMaster(newSiswa);
-          syncMessage = `Mutasi Masuk berhasil dicatat. Siswa "${formNama}" telah otomatis ditambahkan ke Master Data Siswa (Sheet DATA SISWA).`;
+          syncMessage = `Siswa ${formNama} berhasil dicatat & disinkronkan ke Google Sheets (Sheet DATA SISWA & MUTASI_SISWA).`;
         } catch (err) {
           console.warn('Auto add to master siswa error:', err);
-          syncMessage = `Mutasi Masuk tersimpan. Catatan mutasi telah masuk ke Buku Mutasi.`;
         }
       } else if (formTipe === 'KELUAR' && onRemoveSiswaFromMaster) {
         const foundSiswa = siswaList.find(
-          s => (selectedStudentForOut && s.nisn === selectedStudentForOut) ||
-               (formNisn.trim() && s.nisn.trim() === formNisn.trim()) ||
-               (formNama.trim() && s.nama.trim().toLowerCase() === formNama.trim().toLowerCase())
+          s => (formNisn && s.nisn === formNisn.trim()) || s.nama.toLowerCase() === formNama.trim().toLowerCase()
         );
         if (foundSiswa) {
           try {
             await onRemoveSiswaFromMaster(foundSiswa);
-            syncMessage = `Mutasi Keluar berhasil dicatat. Siswa "${formNama}" telah dipindahkan & dihapus dari Master Data Siswa (Sheet DATA SISWA).`;
+            syncMessage = `Siswa ${formNama} berhasil dicatat mutasi keluar & dikeluarkan dari Master Siswa di Google Sheets.`;
           } catch (err) {
             console.warn('Auto remove from master siswa error:', err);
-            syncMessage = `Mutasi Keluar tersimpan ke Buku Mutasi.`;
           }
         } else {
-          syncMessage = `Catatan mutasi keluar untuk "${formNama}" tersimpan ke Google Sheets.`;
+          syncMessage = `Catatan mutasi keluar untuk ${formNama} tersimpan ke Google Sheets.`;
         }
       }
     } else {
-      syncMessage = `Catatan mutasi siswa "${formNama}" berhasil tersimpan.`;
+      syncMessage = `Catatan mutasi siswa ${formNama} tersimpan ke Google Sheets.`;
     }
 
     if (syncMessage) {
@@ -1294,25 +1290,19 @@ export default function MutasiSiswa({
 
               {/* Master Sync Checkbox */}
               {!editingItem && (
-                <div className={`p-3.5 rounded-2xl border flex items-start gap-3 transition-all ${
-                  formTipe === 'MASUK'
-                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                    : 'bg-rose-50/70 border-rose-200 text-rose-900'
-                }`}>
+                <div className="p-3 bg-blue-50/60 border border-blue-100 rounded-2xl flex items-start gap-2.5">
                   <input
                     type="checkbox"
                     id="autoSyncMaster"
                     checked={autoSyncMaster}
                     onChange={(e) => setAutoSyncMaster(e.target.checked)}
-                    className={`mt-0.5 rounded cursor-pointer ${
-                      formTipe === 'MASUK' ? 'text-emerald-600 focus:ring-emerald-500' : 'text-rose-600 focus:ring-rose-500'
-                    }`}
+                    className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                   />
-                  <label htmlFor="autoSyncMaster" className="text-xs cursor-pointer select-none leading-relaxed">
+                  <label htmlFor="autoSyncMaster" className="text-xs text-slate-700 cursor-pointer">
                     {formTipe === 'MASUK' ? (
-                      <span><strong>Sinkronisasi Otomatis Data Siswa:</strong> Tambahkan siswa baru ini secara otomatis ke baris baru <strong>Sheet DATA SISWA</strong> (Daftar Siswa Aktif).</span>
+                      <span><strong>Sinkronisasi Otomatis:</strong> Tambahkan siswa ini secara otomatis ke Daftar Siswa Aktif SDN Lombang Laok I.</span>
                     ) : (
-                      <span><strong>Sinkronisasi Otomatis Data Siswa:</strong> Pindahkan &amp; hapus baris siswa ini secara otomatis dari <strong>Sheet DATA SISWA</strong> ke Buku Mutasi Keluar.</span>
+                      <span><strong>Sinkronisasi Otomatis:</strong> Hapus / arsipkan siswa ini secara otomatis dari Daftar Siswa Aktif SDN Lombang Laok I.</span>
                     )}
                   </label>
                 </div>
