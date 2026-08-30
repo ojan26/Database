@@ -105,11 +105,18 @@ export default function App() {
   // Demo Mode state disabled
   const isDemoMode = false;
 
-  // Auth state
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [needsAuth, setNeedsAuth] = useState(true);
-  const [isAuthChecking, setIsAuthChecking] = useState(true);
+  // Auth state - synchronous initialization from localStorage to prevent session losing on refresh
+  const [user, setUser] = useState<User | null>(() => {
+    try {
+      const cached = localStorage.getItem('edumaster_bypass_user');
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('edumaster_bypass_token'));
+  const [needsAuth, setNeedsAuth] = useState<boolean>(() => !localStorage.getItem('edumaster_bypass_user'));
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(false);
 
   // Spreadsheet state
   const [spreadsheetId, setSpreadsheetId] = useState(DEFAULT_SPREADSHEET_ID);
@@ -166,9 +173,22 @@ export default function App() {
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi'>(() => {
+    const saved = localStorage.getItem('edumaster_active_tab') as any;
+    if (saved && ['dashboard', 'siswa', 'guru', 'mutasi', 'surat_masuk', 'surat_keluar', 'tabungan', 'settings', 'absensi'].includes(saved)) {
+      return saved;
+    }
+    return 'dashboard';
+  });
   const [initialAgenda, setInitialAgenda] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Persist activeTab to localStorage on change
+  useEffect(() => {
+    if (activeTab) {
+      localStorage.setItem('edumaster_active_tab', activeTab);
+    }
+  }, [activeTab]);
 
   // Deep link check from QR scan or shared links
   useEffect(() => {
@@ -585,29 +605,49 @@ export default function App() {
   const [aiInsightText, setAiInsightText] = useState<string | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
 
-  // Compute current user role and superadmin status
-  const currentUserObj = users.find(u => u?.email && user?.email && u.email.toLowerCase() === user.email.toLowerCase());
+  // Compute current user role and superadmin status reliably
   const userEmailLower = user?.email?.toLowerCase() || '';
   const isDefaultSuperadmin = userEmailLower === 'ahmadfawzanrohman@gmail.com' || 
                               userEmailLower === 'fasen.syl@gmail.com' || 
                               userEmailLower === 'fazan.syl@gmail.com' ||
                               userEmailLower === 'ahmadrohman66@guru.sd.belajar.id';
-  const currentUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
-  const isSuperadmin = currentUserRole === 'Superadmin';
+  
+  const currentUserObj = users.find(u => u?.email && u.email.toLowerCase() === userEmailLower);
+  const currentUserRole: AppUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
+  const isSuperadmin = currentUserRole === 'Superadmin' || isDefaultSuperadmin;
 
   const isTabVisible = (tab: string) => {
+    // Superadmin has full access to all menus
     if (isSuperadmin || isDefaultSuperadmin) return true;
-    const userEmail = user?.email?.toLowerCase();
-    if (!userEmail) return false;
-    const allowedEmails = menuPermissions[tab];
-    if (tab === 'tabungan') {
-      if (!allowedEmails) return false; // Default deny for tabungan
-      const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
-      return allowedEmailsSafe.includes(userEmail);
+    if (!userEmailLower) return false;
+
+    // Admin and Kepala Sekolah have access to all standard operational menus
+    if (currentUserRole === 'Admin' || currentUserRole === 'Kepala Sekolah') {
+      if (tab === 'settings') return false;
+      const allowedEmails = menuPermissions[tab];
+      if (allowedEmails && allowedEmails.length > 0) {
+        const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
+        return allowedEmailsSafe.includes(userEmailLower);
+      }
+      return true;
     }
-    if (!allowedEmails) return true; // default to allowed if not set
+
+    const allowedEmails = menuPermissions[tab];
+    // Tabungan menu: restricted by default for Guru unless explicitly granted in menuPermissions
+    if (tab === 'tabungan') {
+      if (!allowedEmails || allowedEmails.length === 0) return false;
+      const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
+      return allowedEmailsSafe.includes(userEmailLower);
+    }
+
+    // Settings menu is restricted to Superadmin
+    if (tab === 'settings') return false;
+
+    // For all standard school menus (dashboard, siswa, guru, mutasi, absensi, surat_masuk, surat_keluar):
+    // If no custom restrictions configured, default to visible for all school staff
+    if (!allowedEmails || allowedEmails.length === 0) return true;
     const allowedEmailsSafe = allowedEmails.filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
-    return allowedEmailsSafe.includes(userEmail);
+    return allowedEmailsSafe.includes(userEmailLower);
   };
 
   // Redirect to dashboard if user is not a superadmin and settings tab is active, or if they don't have access to active tab
@@ -789,18 +829,20 @@ export default function App() {
           dashboard: [],
           siswa: [],
           guru: [],
+          mutasi: [],
           tabungan: [],
+          absensi: [],
           surat_masuk: [],
           surat_keluar: []
         };
 
         let hasCustomPermission = false;
         mergedUsers.forEach(u => {
-          if (u.allowedMenus && u.email) {
+          if (u.allowedMenus && Array.isArray(u.allowedMenus) && u.allowedMenus.length > 0 && u.email) {
             hasCustomPermission = true;
             u.allowedMenus.forEach(menuId => {
               if (reconstructedPermissions[menuId]) {
-                reconstructedPermissions[menuId].push(u.email);
+                reconstructedPermissions[menuId].push(u.email.toLowerCase());
               }
             });
           }
@@ -1986,6 +2028,14 @@ export default function App() {
       setToken(tokenValue);
       setUser(mockUser);
 
+      // Update users state and storage immediately so the active user and role are immediately available
+      setUsers(prev => {
+        const withoutTarget = prev.filter(u => u.email.toLowerCase() !== targetEmail);
+        const nextUsers = [authenticatedUser, ...withoutTarget];
+        localStorage.setItem('edumaster_users', JSON.stringify(nextUsers));
+        return nextUsers;
+      });
+
       localStorage.setItem('edumaster_bypass_user', JSON.stringify(mockUser));
       localStorage.setItem('edumaster_bypass_token', tokenValue);
 
@@ -2773,7 +2823,11 @@ export default function App() {
         <div className="p-6 border-t border-slate-100 space-y-4">
           <div className="text-[10px] text-slate-500 space-y-1">
             <div className="font-bold uppercase tracking-wider text-[9px] text-slate-400">Sistem Keamanan Aktif</div>
-            {user?.name && <div className="text-slate-600 font-semibold uppercase">{user.name}</div>}
+            {(user?.displayName || currentUserObj?.name) && (
+              <div className="text-slate-600 font-semibold uppercase truncate">
+                {user?.displayName || currentUserObj?.name}
+              </div>
+            )}
             <div className="text-slate-400">v5.2.1 2026</div>
           </div>
 
@@ -2838,43 +2892,36 @@ export default function App() {
             </button>
 
             {/* User Account avatar */}
-            {user && (() => {
-              const currentUserObj = users.find(u => u.email.toLowerCase() === user.email?.toLowerCase());
-              const isDefaultSuperadmin = user.email?.toLowerCase() === 'ahmadfawzanrohman@gmail.com' || 
-                                          user.email?.toLowerCase() === 'fasen.syl@gmail.com' || 
-                                          user.email?.toLowerCase() === 'fazan.syl@gmail.com';
-              const currentUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
-              return (
-                <div className="flex items-center gap-3 pl-4 border-l border-slate-200">
-                  <img
-                    src={user.photoURL || 'https://www.gravatar.com/avatar?d=mp'}
-                    alt={user.displayName || 'Pendidik'}
-                    referrerPolicy="no-referrer"
-                    className="w-8.5 h-8.5 rounded-full border border-slate-200 object-cover bg-slate-50 shadow-xs"
-                  />
-                  <div className="hidden lg:block text-left">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-xs text-slate-800 block leading-tight">
-                        {user.displayName}
-                      </span>
-                      <span className="text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-100">
-                        {currentUserRole}
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 block font-mono leading-none mt-0.5">
-                      {user.email}
+            {user && (
+              <div className="flex items-center gap-3 pl-4 border-l border-slate-200">
+                <img
+                  src={user.photoURL || 'https://www.gravatar.com/avatar?d=mp'}
+                  alt={user.displayName || 'Pendidik'}
+                  referrerPolicy="no-referrer"
+                  className="w-8.5 h-8.5 rounded-full border border-slate-200 object-cover bg-slate-50 shadow-xs"
+                />
+                <div className="hidden lg:block text-left">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-xs text-slate-800 block leading-tight">
+                      {user.displayName || currentUserObj?.name || 'Pendidik'}
+                    </span>
+                    <span className="text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-100">
+                      {currentUserRole}
                     </span>
                   </div>
-                  <button
-                    onClick={handleLogout}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                    title="Log Out dari Sistem"
-                  >
-                    <LogOut className="w-4 h-4" />
-                  </button>
+                  <span className="text-[10px] text-slate-400 block font-mono leading-none mt-0.5">
+                    {user.email}
+                  </span>
                 </div>
-              );
-            })()}
+                <button
+                  onClick={handleLogout}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                  title="Log Out dari Sistem"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
