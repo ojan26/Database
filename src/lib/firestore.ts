@@ -49,18 +49,32 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Fetch all logins from 'll1login' collection
+// Fetch all logins from 'll1login' collection with robust cache synchronization
 export async function fetchLl1Logins(): Promise<AppUser[]> {
   const path = 'll1login';
+  
+  // Read existing cached users first as baseline
+  let cachedUsers: AppUser[] = [];
+  try {
+    const cached = localStorage.getItem('edumaster_users');
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) cachedUsers = parsed;
+    }
+  } catch (e) {
+    console.warn('Failed to parse cached users:', e);
+  }
+
   try {
     const colRef = collection(db, path);
     const snapshot = await getDocs(colRef);
-    const result: AppUser[] = [];
+    const dbResult: AppUser[] = [];
     snapshot.forEach(docSnap => {
       const data = docSnap.data();
-      result.push({
+      const email = (data.email || docSnap.id || '').trim().toLowerCase();
+      dbResult.push({
         id: docSnap.id,
-        email: data.email || docSnap.id,
+        email: email,
         name: data.name || 'User',
         role: (data.role as AppUserRole) || 'Guru',
         createdAt: data.createdAt || data.lastLogin || new Date().toISOString(),
@@ -69,32 +83,88 @@ export async function fetchLl1Logins(): Promise<AppUser[]> {
         allowedMenus: data.allowedMenus || undefined
       });
     });
-    try {
-      localStorage.setItem('edumaster_users', JSON.stringify(result));
-    } catch (e) {
-      console.warn('Failed to cache users:', e);
+
+    // Merge Firestore results with local cache to prevent dropping offline or newly created users
+    const mergedMap = new Map<string, AppUser>();
+    
+    // First seed with cached users
+    cachedUsers.forEach(u => {
+      if (u && u.email) {
+        mergedMap.set(u.email.toLowerCase(), u);
+      }
+    });
+
+    // Overwrite / enhance with Firestore users
+    dbResult.forEach(u => {
+      if (u && u.email) {
+        const existing = mergedMap.get(u.email.toLowerCase());
+        mergedMap.set(u.email.toLowerCase(), {
+          ...existing,
+          ...u,
+          // Preserve local password if Firestore doc omitted it
+          password: u.password || existing?.password
+        });
+      }
+    });
+
+    const finalUsers = Array.from(mergedMap.values());
+    if (finalUsers.length > 0) {
+      try {
+        localStorage.setItem('edumaster_users', JSON.stringify(finalUsers));
+      } catch (e) {
+        console.warn('Failed to cache users to localStorage:', e);
+      }
+      return finalUsers;
     }
-    return result;
+
+    return dbResult;
   } catch (error) {
-    console.warn('Failed to fetch from Firestore ll1login, attempting cache fallback:', error);
-    try {
-      const cached = localStorage.getItem('edumaster_users');
-      if (cached) return JSON.parse(cached);
-    } catch {}
-    handleFirestoreError(error, OperationType.LIST, path);
+    console.warn('Failed to fetch from Firestore ll1login, returning local cache:', error);
+    if (cachedUsers.length > 0) {
+      return cachedUsers;
+    }
     return [];
   }
 }
 
-// Add or update a login mapping in 'll1login' collection
+// Add or update a login mapping in 'll1login' collection and immediate local cache
 export async function saveLl1Login(user: AppUser): Promise<void> {
-  const docId = user.email.trim().toLowerCase();
+  const emailLower = user.email.trim().toLowerCase();
+  const docId = emailLower;
   const path = `ll1login/${docId}`;
+  
+  // Immediately persist to localStorage to guarantee offline availability
+  try {
+    const raw = localStorage.getItem('edumaster_users');
+    let currentUsers: AppUser[] = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(currentUsers)) currentUsers = [];
+    
+    const index = currentUsers.findIndex(u => u?.email && u.email.toLowerCase() === emailLower);
+    const updatedUserObj: AppUser = {
+      ...user,
+      id: docId,
+      email: emailLower,
+      createdAt: user.createdAt || new Date().toISOString(),
+      lastLogin: user.lastLogin || new Date().toISOString()
+    };
+    
+    if (index >= 0) {
+      currentUsers[index] = { ...currentUsers[index], ...updatedUserObj };
+    } else {
+      currentUsers.push(updatedUserObj);
+    }
+    
+    localStorage.setItem('edumaster_users', JSON.stringify(currentUsers));
+  } catch (e) {
+    console.warn('Failed to update local user cache in saveLl1Login:', e);
+  }
+
+  // Persist to Firestore
   try {
     const docRef = doc(db, 'll1login', docId);
     const dataToSave: any = {
       id: docId,
-      email: user.email.trim(),
+      email: emailLower,
       name: user.name,
       role: user.role,
       createdAt: user.createdAt || new Date().toISOString(),
@@ -106,14 +176,29 @@ export async function saveLl1Login(user: AppUser): Promise<void> {
     }
     await setDoc(docRef, dataToSave, { merge: true });
   } catch (error) {
-    console.warn('Could not save user to Firestore ll1login, saving locally:', error);
+    console.warn('Could not save user to Firestore ll1login, saved locally only:', error);
   }
 }
 
-// Delete a login mapping in 'll1login' collection
+// Delete a login mapping in 'll1login' collection and local cache
 export async function deleteLl1Login(email: string): Promise<void> {
-  const docId = email.trim().toLowerCase();
-  const path = `ll1login/${docId}`;
+  const emailLower = email.trim().toLowerCase();
+  const docId = emailLower;
+  
+  // Immediately remove from localStorage
+  try {
+    const raw = localStorage.getItem('edumaster_users');
+    if (raw) {
+      let currentUsers: AppUser[] = JSON.parse(raw);
+      if (Array.isArray(currentUsers)) {
+        currentUsers = currentUsers.filter(u => u?.email && u.email.toLowerCase() !== emailLower);
+        localStorage.setItem('edumaster_users', JSON.stringify(currentUsers));
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to update local user cache in deleteLl1Login:', e);
+  }
+
   try {
     const docRef = doc(db, 'll1login', docId);
     await deleteDoc(docRef);

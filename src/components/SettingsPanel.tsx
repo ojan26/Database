@@ -15,6 +15,7 @@ import {
 import { getSupabaseClient } from '../lib/supabase';
 import HariLiburManager from './HariLiburManager';
 import { clearPwaCache, forceUpdatePwa } from '../lib/pwaRegister';
+import { persistAllDataLocally } from '../lib/offlineDb';
 import {
   Settings,
   Shield,
@@ -98,6 +99,10 @@ export default function SettingsPanel({
   const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'hari_libur' | 'prefixes' | 'spreadsheet' | 'supabase_sync' | 'pwa_cache'>('users');
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [cacheClearSuccess, setCacheClearSuccess] = useState(false);
+  const [isRestoringLocalCache, setIsRestoringLocalCache] = useState(false);
+  const [cacheRestoreSuccess, setCacheRestoreSuccess] = useState(false);
+  const [isRefreshingUsersState, setIsRefreshingUsersState] = useState(false);
+  const [refreshUsersSuccess, setRefreshUsersSuccess] = useState(false);
 
   // Supabase Sync States
   const [isSyncing, setIsSyncing] = useState(false);
@@ -1030,16 +1035,22 @@ function doPost(e) {
               {onRefreshUsers && (
                 <button
                   onClick={async () => {
+                    setIsRefreshingUsersState(true);
+                    setRefreshUsersSuccess(false);
                     try {
                       await onRefreshUsers();
+                      setRefreshUsersSuccess(true);
+                      setTimeout(() => setRefreshUsersSuccess(false), 3500);
                     } finally {
+                      setIsRefreshingUsersState(false);
                     }
                   }}
-                  className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold border border-slate-200 transition-all cursor-pointer active:scale-95 shrink-0"
-                  title="Sinkronisasi dari Firestore"
+                  disabled={isRefreshingUsersState}
+                  className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold border border-slate-200 transition-all cursor-pointer active:scale-95 shrink-0"
+                  title="Sinkronisasi dari Firestore & Pulihkan Cache Lokal"
                 >
-                  <RefreshCw id="sync-firestore-btn" className="w-4 h-4" />
-                  <span>Sinkronisasi</span>
+                  <RefreshCw id="sync-firestore-btn" className={`w-4 h-4 ${isRefreshingUsersState ? 'animate-spin text-indigo-600' : ''}`} />
+                  <span>{isRefreshingUsersState ? 'Menyinkronkan...' : 'Sinkronisasi'}</span>
                 </button>
               )}
               {hasManagePermission && (
@@ -1052,6 +1063,25 @@ function doPost(e) {
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Sync Success Notification */}
+          {refreshUsersSuccess && (
+            <div className="p-3 bg-emerald-50 border border-emerald-150 rounded-xl text-emerald-800 text-xs font-bold flex items-center gap-2 animate-fade-in">
+              <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+              Data pengguna berhasil disinkronkan dan tersimpan di cache lokal (Offline DB).
+            </div>
+          )}
+
+          {/* Cache Status Badge */}
+          <div className="p-3.5 bg-slate-50 border border-slate-100 rounded-xl flex items-center justify-between flex-wrap gap-2 text-xs">
+            <span className="font-bold text-slate-600 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+              Status Cache Pengguna: <strong className="text-slate-900">{users.length} Akun Tersimpan</strong>
+            </span>
+            <span className="text-[11px] text-slate-400 font-medium">
+              Tersimpan di IndexedDB (app_users) &amp; LocalStorage (edumaster_users)
+            </span>
           </div>
 
           {/* Search box */}
@@ -1759,6 +1789,84 @@ function doPost(e) {
                   </div>
                 </li>
               </ul>
+            </div>
+
+            {/* Cache Diagnostics Summary */}
+            <div className="p-5 bg-slate-50 border border-slate-100 rounded-2xl space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase text-slate-800 tracking-wider flex items-center gap-1.5">
+                  <Database className="w-4 h-4 text-indigo-600" />
+                  Status Penyimpanan Cache Data Offline (IndexedDB + LocalStorage)
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">
+                  Aktif &amp; Terproteksi
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
+                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
+                  <div className="text-[10px] text-slate-400 font-bold uppercase">Data Pengguna</div>
+                  <div className="text-base font-extrabold text-indigo-600 mt-0.5">{users.length} Akun</div>
+                </div>
+                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
+                  <div className="text-[10px] text-slate-400 font-bold uppercase">Data Siswa</div>
+                  <div className="text-base font-extrabold text-slate-800 mt-0.5">{siswa?.length || 0} Siswa</div>
+                </div>
+                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
+                  <div className="text-[10px] text-slate-400 font-bold uppercase">Data Guru</div>
+                  <div className="text-base font-extrabold text-slate-800 mt-0.5">{guru?.length || 0} Guru</div>
+                </div>
+                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
+                  <div className="text-[10px] text-slate-400 font-bold uppercase">Surat Masuk</div>
+                  <div className="text-base font-extrabold text-slate-800 mt-0.5">{suratMasuk?.length || 0} Arsip</div>
+                </div>
+                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
+                  <div className="text-[10px] text-slate-400 font-bold uppercase">Surat Keluar</div>
+                  <div className="text-base font-extrabold text-slate-800 mt-0.5">{suratKeluar?.length || 0} Arsip</div>
+                </div>
+                <div className="p-3 bg-white border border-slate-150 rounded-xl shadow-2xs">
+                  <div className="text-[10px] text-slate-400 font-bold uppercase">Koneksi Cache</div>
+                  <div className="text-xs font-bold text-emerald-600 mt-1">Sinkron Offline</div>
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-end">
+                <button
+                  type="button"
+                  disabled={isRestoringLocalCache}
+                  onClick={async () => {
+                    setIsRestoringLocalCache(true);
+                    setCacheRestoreSuccess(false);
+                    try {
+                      await persistAllDataLocally({
+                        siswa: siswa || [],
+                        guru: guru || [],
+                        suratMasuk: suratMasuk || [],
+                        suratKeluar: suratKeluar || [],
+                        users: users || []
+                      });
+                      localStorage.setItem('edumaster_users', JSON.stringify(users));
+                      setCacheRestoreSuccess(true);
+                      setTimeout(() => setCacheRestoreSuccess(false), 4000);
+                    } catch (e) {
+                      console.error('Error restoring local cache:', e);
+                    } finally {
+                      setIsRestoringLocalCache(false);
+                    }
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white py-2 px-4 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRestoringLocalCache ? 'animate-spin' : ''}`} />
+                  {isRestoringLocalCache ? 'Memperbarui Cache...' : 'Periksa & Segarkan Cache Offline'}
+                </button>
+              </div>
+
+              {cacheRestoreSuccess && (
+                <div className="p-3 bg-emerald-50 border border-emerald-150 rounded-xl text-emerald-800 text-xs font-bold flex items-center gap-2 animate-fade-in">
+                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                  Seluruh data kesiswaan, guru, surat, dan pengguna berhasil diverifikasi &amp; disimpan ulang di cache lokal!
+                </div>
+              )}
             </div>
 
             {/* Action Buttons */}

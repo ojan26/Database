@@ -70,6 +70,9 @@ import {
   enqueueOfflineAction,
   saveOfflineStore,
   getOfflineStoreSync,
+  persistActiveUserSession,
+  getPersistedUserSession,
+  clearPersistedUserSession,
 } from './lib/offlineDb';
 import {
   Database,
@@ -137,8 +140,10 @@ export default function App() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
-  // Email and Password Login states
-  const [loginEmail, setLoginEmail] = useState('ahmadrohman66@guru.sd.belajar.id');
+  // Email and Password Login states - prefill from last logged in account if available
+  const [loginEmail, setLoginEmail] = useState(() => {
+    return localStorage.getItem('edumaster_last_login_email') || 'ahmadrohman66@guru.sd.belajar.id';
+  });
   const [loginPassword, setLoginPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -510,15 +515,17 @@ export default function App() {
       createdAt: new Date().toISOString()
     };
     await saveLl1Login(newUser);
-    const updated = [...users, newUser];
+    const updated = [...users.filter(u => u?.email && u.email.toLowerCase() !== emailLower), newUser];
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
+    saveOfflineStore('app_users', updated, 'email').catch(() => {});
   };
 
   const handleUpdateUser = async (id: string, updatedFields: Partial<AppUser>) => {
     const updated = users.map(u => u.id === id ? { ...u, ...updatedFields } : u);
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
+    saveOfflineStore('app_users', updated, 'email').catch(() => {});
     const updatedUser = updated.find(u => u.id === id);
     if (updatedUser) {
       await saveLl1Login(updatedUser);
@@ -533,6 +540,7 @@ export default function App() {
     const updated = users.filter(u => u.id !== id);
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
+    saveOfflineStore('app_users', updated, 'email').catch(() => {});
   };
 
   const handleUpdatePrefixes = (masuk: string, keluar: string) => {
@@ -674,27 +682,57 @@ export default function App() {
     }
   }, [activeTab, isSuperadmin, user?.email, menuPermissions, isAuthChecking, needsAuth]);
 
-  // 1. Initialize user session from storage and Firestore
+  // 1. Initialize user session from durable storage (IndexedDB + localStorage) and Firestore
   useEffect(() => {
-    // Check if there is a cached user session
-    const cachedBypassUser = localStorage.getItem('edumaster_bypass_user');
-    const cachedBypassToken = localStorage.getItem('edumaster_bypass_token');
-    if (cachedBypassUser && cachedBypassToken) {
-      try {
-        const parsedUser = JSON.parse(cachedBypassUser);
-        setUser(parsedUser);
-        setToken(cachedBypassToken);
-        setNeedsAuth(false);
-        setIsAuthChecking(false);
-        return;
-      } catch (e) {
-        localStorage.removeItem('edumaster_bypass_user');
-        localStorage.removeItem('edumaster_bypass_token');
-      }
-    }
+    let isMounted = true;
 
-    setNeedsAuth(true);
-    setIsAuthChecking(false);
+    const restoreSession = async () => {
+      // 1. Check instant localStorage first
+      const cachedBypassUser = localStorage.getItem('edumaster_bypass_user');
+      const cachedBypassToken = localStorage.getItem('edumaster_bypass_token');
+      if (cachedBypassUser && cachedBypassToken) {
+        try {
+          const parsedUser = JSON.parse(cachedBypassUser);
+          if (isMounted) {
+            setUser(parsedUser);
+            setToken(cachedBypassToken);
+            setNeedsAuth(false);
+            setIsAuthChecking(false);
+          }
+          return;
+        } catch (e) {
+          localStorage.removeItem('edumaster_bypass_user');
+          localStorage.removeItem('edumaster_bypass_token');
+        }
+      }
+
+      // 2. Check durable IndexedDB (app_meta) in case localStorage was cleaned
+      try {
+        const persistedSession = await getPersistedUserSession();
+        if (persistedSession && persistedSession.user && persistedSession.token) {
+          if (isMounted) {
+            setUser(persistedSession.user);
+            setToken(persistedSession.token);
+            setNeedsAuth(false);
+            setIsAuthChecking(false);
+          }
+          return;
+        }
+      } catch (err) {
+        console.warn('Error reading persisted session from IndexedDB:', err);
+      }
+
+      if (isMounted) {
+        setNeedsAuth(true);
+        setIsAuthChecking(false);
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // Load users from Firestore
@@ -811,18 +849,60 @@ export default function App() {
         }
       ];
 
-      // Merge: For each default user, if their email is not present in dbUsers (case-insensitive), add them
-      const mergedUsers = [...(dbUsers || [])];
+      // Smart Merge: Gather all sources (dbUsers, existing users state, localStorage cached, and defaultUsers)
+      const userMap = new Map<string, AppUser>();
+
+      // 1. Default users baseline
       defaultUsers.forEach(defUser => {
-        const alreadyExists = mergedUsers.some(u => u?.email && u.email.toLowerCase() === defUser.email.toLowerCase());
-        if (!alreadyExists) {
-          mergedUsers.push(defUser);
+        if (defUser?.email) {
+          userMap.set(defUser.email.toLowerCase(), defUser);
         }
       });
+
+      // 2. Current users state
+      users.forEach(u => {
+        if (u?.email) {
+          const existing = userMap.get(u.email.toLowerCase());
+          userMap.set(u.email.toLowerCase(), { ...existing, ...u });
+        }
+      });
+
+      // 3. LocalStorage cached users
+      try {
+        const cachedRaw = localStorage.getItem('edumaster_users');
+        if (cachedRaw) {
+          const parsedCached: AppUser[] = JSON.parse(cachedRaw);
+          if (Array.isArray(parsedCached)) {
+            parsedCached.forEach(u => {
+              if (u?.email) {
+                const existing = userMap.get(u.email.toLowerCase());
+                userMap.set(u.email.toLowerCase(), { ...existing, ...u });
+              }
+            });
+          }
+        }
+      } catch (e) {
+        console.warn('Error reading cached users during merge:', e);
+      }
+
+      // 4. Firestore dbUsers (highest authority for role/allowedMenus/lastLogin)
+      (dbUsers || []).forEach(dbU => {
+        if (dbU?.email) {
+          const existing = userMap.get(dbU.email.toLowerCase());
+          userMap.set(dbU.email.toLowerCase(), {
+            ...existing,
+            ...dbU,
+            password: dbU.password || existing?.password
+          });
+        }
+      });
+
+      const mergedUsers = Array.from(userMap.values());
 
       if (mergedUsers.length > 0) {
         setUsers(mergedUsers);
         localStorage.setItem('edumaster_users', JSON.stringify(mergedUsers));
+        saveOfflineStore('app_users', mergedUsers, 'email').catch(() => {});
 
         // Reconstruct menu permissions from each user's allowedMenus!
         const reconstructedPermissions: Record<string, string[]> = {
@@ -855,19 +935,7 @@ export default function App() {
         }
       }
     } catch (err: any) {
-      // If permission is denied (non-admin), fetch only their own user data
-      const isPermissionDenied = err?.message?.includes('permission') || err?.code?.includes('permission') || JSON.stringify(err).includes('permission');
-      if (isPermissionDenied && user && user.email) {
-        try {
-          const myUserObj = await syncUserOnLogin(user.email, user.displayName || 'User');
-          setUsers([myUserObj]);
-          localStorage.setItem('edumaster_users', JSON.stringify([myUserObj]));
-        } catch (subErr) {
-          console.warn('Gagal memuat profil pengguna mandiri:', subErr);
-        }
-      } else {
-        console.error('Gagal memuat pengguna dari Firestore:', err);
-      }
+      console.warn('Gagal memuat pengguna dari Firestore, menggunakan data lokal:', err);
     }
   };
 
@@ -917,6 +985,16 @@ export default function App() {
         if (offline.suratKeluar && offline.suratKeluar.length > 0) setSuratKeluar(offline.suratKeluar);
         if (offline.auditLogs && offline.auditLogs.length > 0) setAuditLogs(offline.auditLogs);
         if (offline.mutasiSiswa && offline.mutasiSiswa.length > 0) setMutasi(offline.mutasiSiswa);
+        if (offline.users && offline.users.length > 0) {
+          setUsers(prev => {
+            const map = new Map<string, AppUser>();
+            prev.forEach(u => map.set(u.email.toLowerCase(), u));
+            offline.users.forEach(u => map.set(u.email.toLowerCase(), { ...map.get(u.email.toLowerCase()), ...u }));
+            const combined = Array.from(map.values());
+            localStorage.setItem('edumaster_users', JSON.stringify(combined));
+            return combined;
+          });
+        }
         
         const savedTitle = localStorage.getItem('edumaster_spreadsheet_title');
         if (savedTitle) {
@@ -1256,16 +1334,20 @@ export default function App() {
       return;
     }
 
+    const targetRowNumber = student.rowNumber || (siswa.findIndex(s => (student.nisn && s.nisn === student.nisn) || (student.nama && s.nama.toLowerCase() === student.nama.toLowerCase())) !== -1 ? siswa.findIndex(s => (student.nisn && s.nisn === student.nisn) || (student.nama && s.nama.toLowerCase() === student.nama.toLowerCase())) + 2 : null);
+
     const siswaSheet = sheetMetadata?.sheets?.find(
       (s: any) =>
         s.title.toUpperCase() === 'DATA SISWA' ||
         s.title.toUpperCase() === 'DATA_SISWA' ||
         s.title.toUpperCase() === 'SISWA'
     );
+    const sheetId = siswaSheet?.id ?? 0;
+    const sheetTitle = siswaSheet?.title || 'DATA SISWA';
 
     try {
-      if (siswaSheet && student.rowNumber) {
-        await deleteRow(token, spreadsheetId, siswaSheet.id, student.rowNumber);
+      if (targetRowNumber) {
+        await deleteRow(token, spreadsheetId, sheetId, targetRowNumber, sheetTitle);
       }
       await addAuditLog(token, spreadsheetId, {
         timestamp: new Date().toISOString(),
@@ -1279,7 +1361,7 @@ export default function App() {
       console.warn('[Offline Fallback] Delete Siswa online failed, saving offline:', err);
       setSiswa(updatedSiswa);
       await saveOfflineStore('siswa', updatedSiswa, 'nisn');
-      await enqueueOfflineAction({ type: 'siswa', action: 'delete', payload: { ...student, sheetName: 'DATA SISWA' } });
+      await enqueueOfflineAction({ type: 'siswa', action: 'delete', payload: { ...student, rowNumber: targetRowNumber || undefined, sheetName: sheetTitle } });
       setSyncMessage('Penghapusan disimpan secara lokal & akan disinkronkan saat terhubung.');
       setTimeout(() => setSyncMessage(null), 4000);
     } finally {
@@ -2036,8 +2118,8 @@ export default function App() {
         return nextUsers;
       });
 
-      localStorage.setItem('edumaster_bypass_user', JSON.stringify(mockUser));
-      localStorage.setItem('edumaster_bypass_token', tokenValue);
+      // Save user session durably to both LocalStorage and IndexedDB (PWA Cache)
+      await persistActiveUserSession(mockUser, tokenValue, targetEmail);
 
       setNeedsAuth(false);
 
@@ -2110,8 +2192,7 @@ export default function App() {
   const confirmLogout = async () => {
     setShowLogoutConfirm(false);
     await logout();
-    localStorage.removeItem('edumaster_bypass_user');
-    localStorage.removeItem('edumaster_bypass_token');
+    await clearPersistedUserSession();
     // Clear URL parameters on logout to avoid auto-login loops if logged out from deep links
     try {
       window.history.replaceState({}, document.title, window.location.pathname);
