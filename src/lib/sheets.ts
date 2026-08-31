@@ -1164,28 +1164,28 @@ export async function updateGuru(
 }
 
 /**
- * Delete a row from either SISWA or GURU sheet using batchUpdate.
+ * Delete a row from either SISWA, GURU, or other sheet using batchUpdate or Apps Script.
  */
 export async function deleteRow(
   accessToken: string,
   spreadsheetId: string,
   sheetId: number,
-  rowNumber: number
+  rowNumber: number,
+  sheetName?: string
 ): Promise<void> {
   const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
   if (connectionMethod === 'apps_script') {
-    // Resolve sheetName based on sheetId
-    let sheetName = 'DATA SISWA';
-    if (sheetId === 1 || sheetId === 1045230983) { // Fallbacks or matches
-      sheetName = 'GURU';
+    let resolvedSheet = sheetName || 'DATA SISWA';
+    if (!sheetName) {
+      if (sheetId === 1 || sheetId === 1045230983) {
+        resolvedSheet = 'GURU';
+      }
     }
-    // Better: Retrieve the name from standard spreadsheet metadata if possible,
-    // but a simpler option is to pass sheetName or deduce it:
-    // Let's pass sheetId and rowNumber to Apps Script and let it deduce sheetName, or specify it.
-    // In our callAppsScript, we can pass both sheetId and rowNumber:
     await callAppsScript('deleteRow', {
       sheetId: sheetId,
-      rowNumber: rowNumber
+      sheetName: resolvedSheet,
+      rowNumber: rowNumber,
+      rowIndex: rowNumber
     });
     return;
   }

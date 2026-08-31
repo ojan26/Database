@@ -1141,8 +1141,10 @@ export default function App() {
     const updatedSiswa = [...siswa, studentWithRow];
 
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
 
-    if (!isOnline || !token) {
+    if (!canExecuteOnline) {
       // Offline fallback: Save locally and queue for sync
       setSiswa(updatedSiswa);
       await saveOfflineStore('siswa', updatedSiswa, 'nisn');
@@ -1163,14 +1165,16 @@ export default function App() {
     }
 
     try {
-      await addSiswa(token, spreadsheetId, student);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: user?.email || 'Sistem',
-        action: 'TAMBAH',
-        category: 'SISWA',
-        detail: `Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
-      });
+      await addSiswa(token || '', spreadsheetId, student);
+      if (token) {
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'TAMBAH',
+          category: 'SISWA',
+          detail: `Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
+        });
+      }
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Add Siswa online failed, saving offline:', err);
@@ -1193,8 +1197,10 @@ export default function App() {
     setIsDataLoading(true);
     const updatedSiswa = siswa.map(s => s.nisn === student.nisn ? { ...student, rowNumber: s.rowNumber } : s);
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
 
-    if (!isOnline || !token) {
+    if (!canExecuteOnline) {
       setSiswa(updatedSiswa);
       await saveOfflineStore('siswa', updatedSiswa, 'nisn');
       await enqueueOfflineAction({ type: 'siswa', action: 'update', payload: student });
@@ -1214,14 +1220,16 @@ export default function App() {
     }
 
     try {
-      await updateSiswa(token, spreadsheetId, student);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: user?.email || 'Sistem',
-        action: 'UBAH',
-        category: 'SISWA',
-        detail: `Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
-      });
+      await updateSiswa(token || '', spreadsheetId, student);
+      if (token) {
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'UBAH',
+          category: 'SISWA',
+          detail: `Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+        });
+      }
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Update Siswa online failed, saving offline:', err);
@@ -1244,8 +1252,10 @@ export default function App() {
     setIsDataLoading(true);
     const updatedSiswa = siswa.filter(s => s.nisn !== student.nisn);
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
 
-    if (!isOnline || !token || !sheetMetadata) {
+    if (!canExecuteOnline) {
       setSiswa(updatedSiswa);
       await saveOfflineStore('siswa', updatedSiswa, 'nisn');
       await enqueueOfflineAction({ type: 'siswa', action: 'delete', payload: { ...student, sheetName: 'DATA SISWA' } });
@@ -1272,16 +1282,28 @@ export default function App() {
     );
 
     try {
-      if (siswaSheet && student.rowNumber) {
-        await deleteRow(token, spreadsheetId, siswaSheet.id, student.rowNumber);
+      const sheetId = siswaSheet ? siswaSheet.id : 0;
+      const sheetTitle = siswaSheet ? siswaSheet.title : 'DATA SISWA';
+      let rowNum = student.rowNumber;
+      if (!rowNum) {
+        const foundIdx = siswa.findIndex(s => (student.nisn && s.nisn === student.nisn) || s.nama.toLowerCase() === student.nama.toLowerCase());
+        if (foundIdx !== -1) {
+          rowNum = siswa[foundIdx].rowNumber || (foundIdx + 2);
+        }
       }
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: user?.email || 'Sistem',
-        action: 'HAPUS',
-        category: 'SISWA',
-        detail: `Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
-      });
+
+      if (rowNum) {
+        await deleteRow(token || '', spreadsheetId, sheetId, rowNum, sheetTitle);
+      }
+      if (token) {
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'HAPUS',
+          category: 'SISWA',
+          detail: `Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+        });
+      }
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Delete Siswa online failed, saving offline:', err);
@@ -1816,8 +1838,10 @@ export default function App() {
     const recordWithRow = { ...recordWithOfficer, rowNumber: recordWithOfficer.rowNumber || mutasi.length + 2 };
     const updatedMutasi = [recordWithRow, ...mutasi.filter(m => m.id !== record.id)];
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
 
-    if (!isOnline || !token) {
+    if (!canExecuteOnline) {
       setMutasi(updatedMutasi);
       await saveOfflineStore('mutasi_siswa', updatedMutasi, 'id');
       await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'create', payload: recordWithOfficer });
@@ -1837,14 +1861,16 @@ export default function App() {
     }
 
     try {
-      await addMutasiSiswa(token, spreadsheetId, recordWithOfficer);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: userEmail,
-        action: 'TAMBAH',
-        category: 'MUTASI_SISWA',
-        detail: `Mutasi ${record.tipe}: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
-      });
+      await addMutasiSiswa(token || '', spreadsheetId, recordWithOfficer);
+      if (token) {
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: userEmail,
+          action: 'TAMBAH',
+          category: 'MUTASI_SISWA',
+          detail: `Mutasi ${record.tipe}: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+        });
+      }
       await loadAllData();
       setSyncMessage('Data mutasi berhasil disimpan ke Google Sheets!');
       setTimeout(() => setSyncMessage(null), 3000);
@@ -1865,8 +1891,10 @@ export default function App() {
     const userEmail = user?.email || currentUserObj?.name || 'Petugas';
     const updatedMutasi = mutasi.map(m => m.id === record.id ? { ...record, rowNumber: m.rowNumber } : m);
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
 
-    if (!isOnline || !token) {
+    if (!canExecuteOnline) {
       setMutasi(updatedMutasi);
       await saveOfflineStore('mutasi_siswa', updatedMutasi, 'id');
       await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'update', payload: record });
@@ -1886,14 +1914,16 @@ export default function App() {
     }
 
     try {
-      await updateMutasiSiswa(token, spreadsheetId, record);
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: userEmail,
-        action: 'UBAH',
-        category: 'MUTASI_SISWA',
-        detail: `Memperbarui mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
-      });
+      await updateMutasiSiswa(token || '', spreadsheetId, record);
+      if (token) {
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: userEmail,
+          action: 'UBAH',
+          category: 'MUTASI_SISWA',
+          detail: `Memperbarui mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+        });
+      }
       await loadAllData();
       setSyncMessage('Perubahan mutasi berhasil diperbarui di Google Sheets!');
       setTimeout(() => setSyncMessage(null), 3000);
@@ -1914,8 +1944,10 @@ export default function App() {
     const userEmail = user?.email || currentUserObj?.name || 'Petugas';
     const updatedMutasi = mutasi.filter(m => m.id !== record.id);
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
+    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
 
-    if (!isOnline || !token) {
+    if (!canExecuteOnline) {
       setMutasi(updatedMutasi);
       await saveOfflineStore('mutasi_siswa', updatedMutasi, 'id');
       await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'delete', payload: record });
@@ -1935,16 +1967,26 @@ export default function App() {
     }
 
     try {
-      if (record.rowNumber) {
-        await deleteMutasiSiswa(token, spreadsheetId, record.rowNumber);
+      let rowNum = record.rowNumber;
+      if (!rowNum) {
+        const foundIdx = mutasi.findIndex(m => m.id === record.id);
+        if (foundIdx !== -1) {
+          rowNum = mutasi[foundIdx].rowNumber || (foundIdx + 2);
+        }
       }
-      await addAuditLog(token, spreadsheetId, {
-        timestamp: new Date().toISOString(),
-        userEmail: userEmail,
-        action: 'HAPUS',
-        category: 'MUTASI_SISWA',
-        detail: `Menghapus riwayat mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
-      });
+
+      if (rowNum) {
+        await deleteMutasiSiswa(token || '', spreadsheetId, rowNum);
+      }
+      if (token) {
+        await addAuditLog(token, spreadsheetId, {
+          timestamp: new Date().toISOString(),
+          userEmail: userEmail,
+          action: 'HAPUS',
+          category: 'MUTASI_SISWA',
+          detail: `Menghapus riwayat mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+        });
+      }
       await loadAllData();
       setSyncMessage('Riwayat mutasi berhasil dihapus dari Google Sheets!');
       setTimeout(() => setSyncMessage(null), 3000);
