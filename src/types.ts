@@ -132,18 +132,25 @@ export interface TargetTabungan {
 }
 
 export interface Kehadiran {
-  id: string; // ID Log
-  nisn: string; // NISN (UID)
-  nama: string; // Nama Siswa
-  kelas: string; // Kelas
-  waktuAbsen: string; // Waktu Absen (human-readable / full timestamp)
+  id: string; // ID_Log
+  idLog?: string; // ID_Log
+  npsn: string; // NPSN Sekolah (e.g. 20530923)
+  nisn: string; // UID_NISN (NISN atau UID RFID)
+  uidNisn?: string; // UID_NISN
+  nama: string; // Nama Lengkap
+  kelas: string; // Kelas (1-6 / Guru)
+  waktuTimestamp?: string | number; // Waktu_Timestamp (epoch ms atau string timestamp)
+  waktuAbsen: string; // Waktu Absen (formatted human-readable timestamp)
   timestampMs?: number; // Epoch unix timestamp in milliseconds
-  tanggal: string; // YYYY-MM-DD
+  tanggal: string; // Tanggal (YYYY-MM-DD)
+  bulan?: string; // Bulan (YYYY-MM atau nama bulan)
   waktu?: string; // Jam/Waktu (HH:mm:ss)
   tipe: 'MASUK' | 'PULANG' | string; // Tipe (MASUK/PULANG)
-  status: 'Hadir' | 'Ijin' | 'Izin' | 'Sakit' | 'Alpa' | string; // Status (Hadir/Ijin/Sakit/Alpa)
+  status: 'Hadir' | 'Terlambat' | 'Ijin' | 'Izin' | 'Sakit' | 'Alpa' | string; // Status
+  sesi?: string; // Sesi (e.g. Pagi, Siang, Sesi 1, Gerbang Utama)
   sesiLokasi?: string; // Nama Sesi / Lokasi QR
-  npsn?: string; // NPSN Sekolah
+  iddevice?: string; // iddevice (e.g. DEV-01, ESP32-SCANNER, WEB_APP)
+  idDevice?: string;
   namaSekolah?: string; // Nama Sekolah
   role?: string; // 'Siswa' | 'Guru'
   keterangan?: string;

@@ -119,7 +119,7 @@ export default function App() {
     (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
   );
   const [loginAppsScriptUrl, setLoginAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec'
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec'
   );
 
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -141,7 +141,7 @@ export default function App() {
   // Error recovery states
   const [showErrorSettings, setShowErrorSettings] = useState(false);
   const [errorAppsScriptUrl, setErrorAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec'
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec'
   );
 
   // Connection testing states
@@ -895,7 +895,7 @@ export default function App() {
       localStorage.setItem('edumaster_connection_method', 'apps_script');
     }
     // Explicitly update to new Apps Script URL
-    const TARGET_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec';
+    const TARGET_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec';
     const currentStoredUrl = localStorage.getItem('edumaster_apps_script_url');
     if (!currentStoredUrl || currentStoredUrl !== TARGET_APPS_SCRIPT_URL) {
       localStorage.setItem('edumaster_apps_script_url', TARGET_APPS_SCRIPT_URL);
@@ -3209,7 +3209,7 @@ export default function App() {
                       <button
                         onClick={() => {
                           setShowErrorSettings(!showErrorSettings);
-                          setErrorAppsScriptUrl(localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec');
+                          setErrorAppsScriptUrl(localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec');
                         }}
                         className="py-2 px-3.5 bg-white border border-rose-200 hover:bg-rose-100 text-rose-800 rounded-xl font-bold text-xs transition-all cursor-pointer"
                       >
@@ -3248,7 +3248,7 @@ export default function App() {
                           </p>
                           <button
                             onClick={async () => {
-                              const defaultUrl = 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec';
+                              const defaultUrl = 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec';
                               localStorage.setItem('edumaster_connection_method', 'apps_script');
                               localStorage.setItem('edumaster_apps_script_url', defaultUrl);
                               setErrorAppsScriptUrl(defaultUrl);

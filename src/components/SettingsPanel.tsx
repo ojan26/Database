@@ -120,7 +120,7 @@ export default function SettingsPanel({
     (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
   );
   const [appsScriptUrl, setAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec'
+    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec'
   );
   const [tempAppsScriptUrl, setTempAppsScriptUrl] = useState(appsScriptUrl);
   const [copiedScript, setCopiedScript] = useState(false);

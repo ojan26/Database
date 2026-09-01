@@ -62,7 +62,7 @@ export async function testAppsScriptConnection(url: string): Promise<{ success: 
  * Helper to call Google Apps Script Web App
  */
 async function callAppsScript(action: string, payload: any = {}): Promise<any> {
-  const url = localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbwP_4dDz5QaliTA_8iMikaxhRNOy3q0dJ_xy2x7Fkp7lZUW09ZJjklxIznEQRBeLfDh/exec';
+  const url = localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec';
   if (!url) {
     throw new Error('URL Google Apps Script belum dikonfigurasi di Pengaturan.');
   }
@@ -415,16 +415,18 @@ export async function initializeSheetHeaders(
   ];
 
   const kehadiranHeaders = [
-    'ID Log',
-    'NISN (UID)',
-    'Nama Siswa',
+    'ID_Log',
+    'NPSN',
+    'UID_NISN',
+    'Nama',
     'Kelas',
-    'Waktu Absen',
-    'Tipe (MASUK/PULANG)',
-    'Status (Hadir/Ijin/Sakit/Alpa)',
-    'Nama Sesi / Lokasi QR',
-    'NPSN Sekolah',
-    'Nama Sekolah',
+    'Waktu_Timestamp',
+    'Tanggal',
+    'Bulan',
+    'Tipe',
+    'Status',
+    'Sesi',
+    'iddevice',
   ];
 
   const mutasiHeaders = [
@@ -2028,17 +2030,19 @@ export function parseWaktuAbsen(waktuInput: any): {
 
 /**
  * Fetch all attendance records (Kehadiran) from the "Kehadiran" sheet in Google Spreadsheet.
- * Columns:
- * 1. ID Log
- * 2. NISN (UID)
- * 3. Nama Siswa
- * 4. Kelas
- * 5. Waktu Absen (Epoch Unix timestamp dalam milidetik)
- * 6. Tipe (MASUK/PULANG)
- * 7. Status (Hadir/Ijin/Sakit/Alpa)
- * 8. Nama Sesi / Lokasi QR
- * 9. NPSN Sekolah
- * 10. Nama Sekolah
+ * Schema Columns (12):
+ * 1. ID_Log
+ * 2. NPSN
+ * 3. UID_NISN
+ * 4. Nama
+ * 5. Kelas
+ * 6. Waktu_Timestamp
+ * 7. Tanggal
+ * 8. Bulan
+ * 9. Tipe
+ * 10. Status
+ * 11. Sesi
+ * 12. iddevice
  */
 export async function fetchKehadiran(
   accessToken: string,
@@ -2115,16 +2119,19 @@ export async function fetchKehadiran(
     return defaultIdx;
   };
 
-  const idLogIdx = findColIndex(['idlog', 'id_log', 'logid', 'id'], 0);
-  const nisnIdx = findColIndex(['nisnuid', 'nisn(uid)', 'nisn', 'uid', 'nomorinduk', 'nis'], 1);
-  const namaIdx = findColIndex(['namasiswa', 'namamurid', 'nama', 'namalengkap'], 2);
-  const kelasIdx = findColIndex(['kelas', 'class', 'rombel'], 3);
-  const waktuAbsenIdx = findColIndex(['waktuabsen', 'waktu', 'timestamp', 'tanggalabsen', 'waktupresensi', 'tanggal', 'epoch'], 4);
-  const tipeIdx = findColIndex(['tipemasukpulang', 'tipe(masuk/pulang)', 'tipe', 'masuk/pulang', 'type'], 5);
-  const statusIdx = findColIndex(['statushadirijinsakitalpa', 'status(hadir/ijin/sakit/alpa)', 'status', 'statushadir', 'kehadiran'], 6);
-  const sesiLokasiIdx = findColIndex(['namasesilokasiqr', 'namasesi/lokasiqr', 'namasesi', 'lokasiqr', 'lokasi', 'sesi'], 7);
-  const npsnIdx = findColIndex(['npsnsekolah', 'npsn', 'npsn_sekolah'], 8);
-  const namaSekolahIdx = findColIndex(['namasekolah', 'nama_sekolah', 'sekolah', 'instansi'], 9);
+  // Schema matching for 12 columns (supporting both new exact headers and legacy formats)
+  const idLogIdx = findColIndex(['id_log', 'idlog', 'logid', 'id'], 0);
+  const npsnIdx = findColIndex(['npsn', 'npsn_sekolah', 'npsnsekolah'], 1);
+  const uidNisnIdx = findColIndex(['uid_nisn', 'uidnisn', 'nisnuid', 'nisn(uid)', 'nisn', 'uid', 'nomorinduk', 'nis'], 2);
+  const namaIdx = findColIndex(['nama', 'namasiswa', 'namamurid', 'namalengkap'], 3);
+  const kelasIdx = findColIndex(['kelas', 'class', 'rombel'], 4);
+  const waktuTimestampIdx = findColIndex(['waktu_timestamp', 'waktutimestamp', 'timestamp', 'waktuabsen', 'epoch'], 5);
+  const tanggalIdx = findColIndex(['tanggal', 'tgl', 'date'], 6);
+  const bulanIdx = findColIndex(['bulan', 'month', 'periode'], 7);
+  const tipeIdx = findColIndex(['tipe', 'type', 'tipemasukpulang', 'tipe(masuk/pulang)', 'masuk/pulang'], 8);
+  const statusIdx = findColIndex(['status', 'statushadir', 'statushadirijinsakitalpa', 'status(hadir/ijin/sakit/alpa)', 'kehadiran'], 9);
+  const sesiIdx = findColIndex(['sesi', 'session', 'namasesilokasiqr', 'namasesi/lokasiqr', 'namasesi', 'lokasiqr', 'lokasi', 'sesilokasi'], 10);
+  const iddeviceIdx = findColIndex(['iddevice', 'id_device', 'deviceid', 'device', 'id_mesin', 'mesin'], 11);
 
   const records: Kehadiran[] = [];
 
@@ -2140,23 +2147,40 @@ export async function fetchKehadiran(
     };
 
     const idLog = getValue(idLogIdx, `LOG-${i}`);
-    const nisn = getValue(nisnIdx, '');
+    const npsn = getValue(npsnIdx, '20530923');
+    const uidNisn = getValue(uidNisnIdx, '');
     const namaSiswa = getValue(namaIdx, 'Siswa Tanpa Nama');
     const kelas = getValue(kelasIdx, '-');
-    const waktuAbsenRaw = getValue(waktuAbsenIdx, '');
+    const waktuTimestampRaw = getValue(waktuTimestampIdx, '');
+    const tanggalRaw = getValue(tanggalIdx, '');
+    const bulanRaw = getValue(bulanIdx, '');
     const tipe = getValue(tipeIdx, 'MASUK');
     const statusRaw = getValue(statusIdx, 'Hadir');
-    const sesiLokasi = getValue(sesiLokasiIdx, '-');
-    const npsn = getValue(npsnIdx, '20530923');
-    const namaSekolah = getValue(namaSekolahIdx, '-');
+    const sesi = getValue(sesiIdx, '-');
+    const iddevice = getValue(iddeviceIdx, 'DEV-01');
 
-    const { tanggal, waktu, formatted, timestampMs } = parseWaktuAbsen(waktuAbsenRaw);
+    // Parse time / timestamp / date
+    const parsedTime = parseWaktuAbsen(waktuTimestampRaw || tanggalRaw);
+    let finalTanggal = parsedTime.tanggal;
+    let finalWaktu = parsedTime.waktu;
+    let timestampMs = parsedTime.timestampMs;
+
+    if (tanggalRaw) {
+      const normalizedTgl = normalizeDateString(tanggalRaw);
+      if (normalizedTgl && normalizedTgl !== 'Invalid Date') {
+        finalTanggal = normalizedTgl;
+      }
+    }
+
+    const finalBulan = bulanRaw || (finalTanggal ? finalTanggal.slice(0, 7) : new Date().toISOString().slice(0, 7));
 
     // Normalize status format
     let statusFormatted = statusRaw;
     const lowerStatus = statusRaw.toLowerCase();
-    if (lowerStatus.includes('hadir') || lowerStatus.includes('tepat') || lowerStatus.includes('terlambat')) {
-      statusFormatted = statusRaw.toLowerCase().includes('terlambat') ? 'Terlambat' : 'Hadir';
+    if (lowerStatus.includes('terlambat')) {
+      statusFormatted = 'Terlambat';
+    } else if (lowerStatus.includes('hadir') || lowerStatus.includes('tepat')) {
+      statusFormatted = 'Hadir';
     } else if (lowerStatus.includes('ijin') || lowerStatus.includes('izin')) {
       statusFormatted = 'Izin';
     } else if (lowerStatus.includes('sakit')) {
@@ -2165,27 +2189,36 @@ export async function fetchKehadiran(
       statusFormatted = 'Alpa';
     }
 
+    const waktuFormatted = parsedTime.formatted || `${finalTanggal} ${finalWaktu}`.trim();
+
     records.push({
       id: idLog || `LOG-${timestampMs || i}`,
-      nisn: nisn || idLog,
+      idLog: idLog,
+      npsn: npsn,
+      nisn: uidNisn || idLog,
+      uidNisn: uidNisn,
       nama: namaSiswa,
       kelas: kelas || '-',
-      waktuAbsen: formatted || `${tanggal} ${waktu}`.trim(),
+      waktuTimestamp: waktuTimestampRaw || timestampMs || waktuFormatted,
+      waktuAbsen: waktuFormatted,
       timestampMs: timestampMs,
-      tanggal: tanggal,
-      waktu: waktu,
+      tanggal: finalTanggal,
+      bulan: finalBulan,
+      waktu: finalWaktu,
       tipe: tipe || 'MASUK',
       status: statusFormatted,
-      sesiLokasi: sesiLokasi,
-      npsn: npsn,
-      namaSekolah: namaSekolah,
+      sesi: sesi,
+      sesiLokasi: sesi,
+      iddevice: iddevice,
+      idDevice: iddevice,
+      namaSekolah: 'SDN Lombang Laok I',
       role: 'Siswa',
-      keterangan: `${tipe ? `Tipe: ${tipe}` : ''}${sesiLokasi && sesiLokasi !== '-' ? ` | Lokasi: ${sesiLokasi}` : ''}`.trim(),
-      createdAt: formatted || `${tanggal} ${waktu}`,
+      keterangan: `${tipe ? `Tipe: ${tipe}` : ''}${sesi && sesi !== '-' ? ` | Sesi: ${sesi}` : ''}${iddevice ? ` | Dev: ${iddevice}` : ''}`.trim(),
+      createdAt: waktuFormatted,
       rowNumber: i + 1,
       rawRow: row,
-      studentNisn: nisn,
-      uid: nisn,
+      studentNisn: uidNisn,
+      uid: uidNisn,
     });
   }
 
@@ -2198,11 +2231,12 @@ export async function fetchKehadiran(
 }
 
 /**
- * Build correct array row for Kehadiran sheet with Unix Epoch in Milliseconds for timestamp.
+ * Build correct 12-column array row for Kehadiran sheet:
+ * [0: ID_Log, 1: NPSN, 2: UID_NISN, 3: Nama, 4: Kelas, 5: Waktu_Timestamp, 6: Tanggal, 7: Bulan, 8: Tipe, 9: Status, 10: Sesi, 11: iddevice]
  */
 function buildKehadiranRow(record: Kehadiran): any[] {
   let row: any[] = [];
-  if (record.rawRow && record.rawRow.length > 0) {
+  if (record.rawRow && record.rawRow.length >= 12) {
     row = [...record.rawRow];
   } else {
     row = Array(12).fill('');
@@ -2212,6 +2246,9 @@ function buildKehadiranRow(record: Kehadiran): any[] {
   let epochMs: number = Date.now();
   if (record.timestampMs && typeof record.timestampMs === 'number' && record.timestampMs > 0) {
     epochMs = record.timestampMs;
+  } else if (record.waktuTimestamp && !isNaN(Number(record.waktuTimestamp))) {
+    const num = Number(record.waktuTimestamp);
+    epochMs = num < 1e11 ? num * 1000 : num;
   } else if (record.waktuAbsen) {
     const parsed = parseWaktuAbsen(record.waktuAbsen);
     if (parsed.timestampMs) {
@@ -2223,16 +2260,35 @@ function buildKehadiranRow(record: Kehadiran): any[] {
     if (!isNaN(p2)) epochMs = p2;
   }
 
-  row[0] = record.id || `LOG-${epochMs}`;
-  row[1] = record.nisn || (record as any).studentNisn || (record as any).uid || '';
-  row[2] = record.nama;
-  row[3] = record.kelas || '-';
-  row[4] = epochMs; // Waktu Absen in epoch unix milliseconds
-  row[5] = record.tipe || 'MASUK';
-  row[6] = record.status || 'Hadir';
-  row[7] = record.sesiLokasi || '-';
-  row[8] = record.npsn || '20530923';
-  row[9] = record.namaSekolah || '-';
+  const parsedTime = parseWaktuAbsen(String(epochMs));
+  const finalTanggal = record.tanggal || parsedTime.tanggal || new Date().toISOString().split('T')[0];
+  const finalBulan = record.bulan || (finalTanggal ? finalTanggal.slice(0, 7) : new Date().toISOString().slice(0, 7));
+
+  // 1. ID_Log
+  row[0] = record.id || record.idLog || `LOG-${epochMs}`;
+  // 2. NPSN
+  row[1] = record.npsn || '20530923';
+  // 3. UID_NISN
+  row[2] = record.nisn || record.uidNisn || (record as any).studentNisn || (record as any).uid || '';
+  // 4. Nama
+  row[3] = record.nama || '';
+  // 5. Kelas
+  row[4] = record.kelas || '-';
+  // 6. Waktu_Timestamp (epoch unix ms)
+  row[5] = epochMs;
+  // 7. Tanggal (YYYY-MM-DD)
+  row[6] = finalTanggal;
+  // 8. Bulan (YYYY-MM)
+  row[7] = finalBulan;
+  // 9. Tipe (MASUK/PULANG)
+  row[8] = record.tipe || 'MASUK';
+  // 10. Status (Hadir/Terlambat/Izin/Sakit/Alpa)
+  row[9] = record.status || 'Hadir';
+  // 11. Sesi (Pagi/Siang/Gerbang Utama)
+  row[10] = record.sesi || record.sesiLokasi || 'Pagi';
+  // 12. iddevice (DEV-01/ESP32-SCANNER/WEB_APP)
+  row[11] = record.iddevice || record.idDevice || 'WEB_APP';
+
   return row;
 }
 
@@ -2331,8 +2387,8 @@ export async function deleteKehadiran(
     return;
   }
 
-  // Clear the row
-  const range = `Kehadiran!A${rowNumber}:J${rowNumber}`;
+  // Clear the row A:L (12 columns)
+  const range = `Kehadiran!A${rowNumber}:L${rowNumber}`;
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}:clear`;
   const response = await fetch(url, {
     method: 'POST',

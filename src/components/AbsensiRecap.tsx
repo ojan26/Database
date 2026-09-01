@@ -274,16 +274,18 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
 
       const dataToExport = filteredRecords.map((r, idx) => ({
         'No': idx + 1,
-        'ID Log': r.id || `LOG-${String(idx + 1).padStart(4, '0')}`,
-        'NISN (UID)': r.nisn || (r as any).studentNisn || (r as any).uid || '-',
-        'Nama Siswa': r.nama,
+        'ID_Log': r.idLog || r.id || `LOG-${String(idx + 1).padStart(4, '0')}`,
+        'NPSN': r.npsn || NPSN_TARGET,
+        'UID_NISN': r.uidNisn || r.nisn || (r as any).studentNisn || (r as any).uid || '-',
+        'Nama': r.nama || '-',
         'Kelas': r.kelas || '-',
-        'Waktu Absen': r.waktuAbsen || `${r.tanggal} ${r.waktu || ''}`.trim(),
-        'Tipe (MASUK/PULANG)': r.tipe || 'MASUK',
-        'Status (Hadir/Ijin/Sakit/Alpa)': r.status,
-        'Nama Sesi / Lokasi QR': r.sesiLokasi || '-',
-        'NPSN Sekolah': r.npsn || NPSN_TARGET,
-        'Nama Sekolah': r.namaSekolah || '-'
+        'Waktu_Timestamp': r.waktuTimestamp || r.timestampMs || r.waktuAbsen || '-',
+        'Tanggal': r.tanggal || '-',
+        'Bulan': r.bulan || (r.tanggal ? r.tanggal.slice(0, 7) : '-'),
+        'Tipe': r.tipe || 'MASUK',
+        'Status': r.status || 'Hadir',
+        'Sesi': r.sesi || r.sesiLokasi || '-',
+        'iddevice': r.iddevice || r.idDevice || '-'
       }));
 
       const worksheet = XLSX.utils.json_to_sheet(dataToExport);
@@ -361,18 +363,19 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
           return;
         }
 
-        const tableHeaders = [['No', 'ID Log', 'NISN', 'Nama Siswa', 'Kelas', 'Waktu Absen', 'Tipe', 'Status', 'Sesi / Lokasi QR', 'Sekolah']];
+        const tableHeaders = [['No', 'ID Log', 'NPSN', 'UID/NISN', 'Nama Siswa', 'Kelas', 'Waktu / Tanggal', 'Tipe', 'Status', 'Sesi', 'ID Device']];
         const tableRows = filteredRecords.map((r, idx) => [
           idx + 1,
-          r.id || `LOG-${String(idx + 1).padStart(4, '0')}`,
-          r.nisn || (r as any).studentNisn || (r as any).uid || '-',
+          r.idLog || r.id || `LOG-${String(idx + 1).padStart(4, '0')}`,
+          r.npsn || NPSN_TARGET,
+          r.uidNisn || r.nisn || (r as any).studentNisn || (r as any).uid || '-',
           r.nama,
           r.kelas || '-',
           r.waktuAbsen || `${r.tanggal} ${r.waktu || ''}`.trim(),
           r.tipe || 'MASUK',
           r.status,
-          r.sesiLokasi || '-',
-          r.namaSekolah || NPSN_TARGET
+          r.sesi || r.sesiLokasi || '-',
+          r.iddevice || r.idDevice || '-'
         ]);
 
         autoTable(doc, {
@@ -384,15 +387,16 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
           styles: { fontSize: 7.5, font: 'Helvetica' },
           columnStyles: {
             0: { cellWidth: 8, halign: 'center' },
-            1: { cellWidth: 22 },
-            2: { cellWidth: 24 },
-            3: { cellWidth: 45 },
-            4: { cellWidth: 18 },
-            5: { cellWidth: 32 },
-            6: { cellWidth: 18, halign: 'center' },
-            7: { cellWidth: 20, fontStyle: 'bold', halign: 'center' },
-            8: { cellWidth: 45 },
-            9: { cellWidth: 35 }
+            1: { cellWidth: 20 },
+            2: { cellWidth: 18 },
+            3: { cellWidth: 22 },
+            4: { cellWidth: 40 },
+            5: { cellWidth: 15 },
+            6: { cellWidth: 32 },
+            7: { cellWidth: 18, halign: 'center' },
+            8: { cellWidth: 18, fontStyle: 'bold', halign: 'center' },
+            9: { cellWidth: 22 },
+            10: { cellWidth: 22 }
           }
         });
         
@@ -621,8 +625,14 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
       const matchesSearch = !term || 
                             (r.nama && r.nama.toLowerCase().includes(term)) || 
                             (r.nisn && r.nisn.toLowerCase().includes(term)) ||
+                            (r.uidNisn && r.uidNisn.toLowerCase().includes(term)) ||
                             (r.id && r.id.toLowerCase().includes(term)) ||
+                            (r.idLog && r.idLog.toLowerCase().includes(term)) ||
+                            (r.sesi && r.sesi.toLowerCase().includes(term)) ||
                             (r.sesiLokasi && r.sesiLokasi.toLowerCase().includes(term)) ||
+                            (r.iddevice && r.iddevice.toLowerCase().includes(term)) ||
+                            (r.idDevice && r.idDevice.toLowerCase().includes(term)) ||
+                            (r.npsn && r.npsn.toLowerCase().includes(term)) ||
                             (r.kelas && r.kelas.toLowerCase().includes(term));
       const matchesStatus = filterStatus === 'Semua' || getStatusCategory(r.status) === getStatusCategory(filterStatus);
       const matchesTipe = filterTipe === 'Semua' || ((r.tipe || 'MASUK').toUpperCase() === filterTipe.toUpperCase());
@@ -1159,14 +1169,16 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
                   <th className="py-3.5 px-4 w-12 text-center">No</th>
                   {recapMode === 'harian' ? (
                     <>
-                      <th className="py-3.5 px-4">Waktu Absen</th>
-                      <th className="py-3.5 px-4">NISN (UID)</th>
+                      <th className="py-3.5 px-4">ID Log</th>
+                      <th className="py-3.5 px-4">Waktu & Tanggal</th>
+                      <th className="py-3.5 px-4">UID / NISN</th>
                       <th className="py-3.5 px-4">Nama Siswa / Pendidik</th>
                       <th className="py-3.5 px-4">Kelas</th>
                       <th className="py-3.5 px-4 text-center">Tipe</th>
                       <th className="py-3.5 px-4 text-center">Status</th>
-                      <th className="py-3.5 px-4">Sesi / Lokasi QR</th>
-                      <th className="py-3.5 px-4">Sekolah</th>
+                      <th className="py-3.5 px-4">Sesi</th>
+                      <th className="py-3.5 px-4">ID Device</th>
+                      <th className="py-3.5 px-4">NPSN</th>
                     </>
                   ) : (
                     <>
@@ -1192,17 +1204,24 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
                       <tr key={`${record.id || index}-${record.tanggal}-${record.tipe || 'M'}-${index}`} className={`hover:bg-slate-50/50 transition-all ${(record as any).isAuto ? 'bg-rose-50/5' : ''}`}>
                         <td className="py-3.5 px-4 text-center text-slate-400 font-bold">{index + 1}</td>
                         
-                        {/* Waktu Absen */}
-                        <td className="py-3.5 px-4 font-bold text-slate-700 whitespace-nowrap">
-                          <span className="flex items-center gap-1.5 text-slate-600">
-                            <Clock className="w-3.5 h-3.5 text-slate-400" />
-                            {record.waktuAbsen || `${record.tanggal} ${record.waktu || ''}`.trim()}
+                        {/* ID Log */}
+                        <td className="py-3.5 px-4 font-mono text-[11px] font-semibold text-slate-600">
+                          <span className="bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200" title={record.idLog || record.id || '-'}>
+                            {record.idLog || record.id || '-'}
                           </span>
                         </td>
 
-                        {/* NISN (UID) */}
-                        <td className="py-3.5 px-4 font-mono text-xs text-slate-500 font-medium">
-                          {record.nisn || (record as any).studentNisn || (record as any).uid || '-'}
+                        {/* Waktu & Tanggal */}
+                        <td className="py-3.5 px-4 font-bold text-slate-700 whitespace-nowrap">
+                          <span className="flex items-center gap-1.5 text-slate-600">
+                            <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>{record.waktuAbsen || `${record.tanggal} ${record.waktu || ''}`.trim()}</span>
+                          </span>
+                        </td>
+
+                        {/* UID / NISN */}
+                        <td className="py-3.5 px-4 font-mono text-xs text-slate-600 font-medium">
+                          {record.uidNisn || record.nisn || (record as any).studentNisn || (record as any).uid || '-'}
                         </td>
 
                         {/* Nama Siswa */}
@@ -1232,7 +1251,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
                           </span>
                         </td>
 
-                        {/* Status (Hadir/Ijin/Sakit/Alpa) */}
+                        {/* Status (Hadir/Terlambat/Izin/Sakit/Alpa) */}
                         <td className="py-3.5 px-4 text-center">
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
                             cat === 'hadir'
@@ -1247,26 +1266,31 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
                           </span>
                         </td>
 
-                        {/* Sesi / Lokasi QR */}
+                        {/* Sesi */}
                         <td className="py-3.5 px-4 text-slate-600">
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 bg-slate-50 px-2 py-0.5 rounded border border-slate-200/60">
                             <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                            <span className="truncate max-w-[150px]" title={record.sesiLokasi || '-'}>
-                              {record.sesiLokasi || '-'}
+                            <span className="truncate max-w-[120px]" title={record.sesi || record.sesiLokasi || '-'}>
+                              {record.sesi || record.sesiLokasi || '-'}
                             </span>
                           </span>
                         </td>
 
-                        {/* Sekolah / NPSN */}
+                        {/* ID Device */}
+                        <td className="py-3.5 px-4">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-mono font-medium text-indigo-700 bg-indigo-50/70 px-2 py-0.5 rounded border border-indigo-200/60" title={record.iddevice || record.idDevice || '-'}>
+                            <QrCode className="w-3 h-3 text-indigo-500 shrink-0" />
+                            <span className="truncate max-w-[100px]">
+                              {record.iddevice || record.idDevice || '-'}
+                            </span>
+                          </span>
+                        </td>
+
+                        {/* NPSN */}
                         <td className="py-3.5 px-4 text-slate-500 font-medium text-xs">
-                          <div className="flex flex-col">
-                            <span className="text-[11px] font-bold text-slate-700 truncate max-w-[140px]" title={record.namaSekolah || '-'}>
-                              {record.namaSekolah || '-'}
-                            </span>
-                            <span className="text-[10px] text-slate-400 font-mono">
-                              {record.npsn || NPSN_TARGET}
-                            </span>
-                          </div>
+                          <span className="text-[11px] font-mono text-slate-600">
+                            {record.npsn || NPSN_TARGET}
+                          </span>
                         </td>
                       </tr>
                     );
