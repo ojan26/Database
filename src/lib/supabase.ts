@@ -1,21 +1,62 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { TabunganAccount, TransaksiTabungan, TargetTabungan, SuratMasuk, SuratKeluar, HariLibur } from '../types';
+import { 
+  TabunganAccount, 
+  TransaksiTabungan, 
+  TargetTabungan, 
+  SuratMasuk, 
+  SuratKeluar, 
+  HariLibur,
+  Siswa,
+  Guru,
+  Kehadiran,
+  MutasiSiswa,
+  AuditLog
+} from '../types';
 
 let supabaseInstance: SupabaseClient | null = null;
 
+// Default credentials from project configuration
+export const DEFAULT_SUPABASE_URL = 'https://fzllwcgahiwziurbbfws.supabase.co';
+export const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_A_E34qVHZTwPbOO__36Xmg_AO-uylwM';
+
+// Helper to get active Supabase credentials
+export function getSupabaseConfig(): { url: string; anonKey: string } {
+  const customUrl = typeof window !== 'undefined' ? localStorage.getItem('edumaster_supabase_url') : '';
+  const customKey = typeof window !== 'undefined' ? localStorage.getItem('edumaster_supabase_anon_key') : '';
+  const envUrl = (import.meta as any).env?.VITE_SUPABASE_URL;
+  const envKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY;
+
+  return {
+    url: (customUrl && customUrl.trim() !== '') ? customUrl.trim() : (envUrl || DEFAULT_SUPABASE_URL),
+    anonKey: (customKey && customKey.trim() !== '') ? customKey.trim() : (envKey || DEFAULT_SUPABASE_ANON_KEY)
+  };
+}
+
+// Helper to save active Supabase credentials
+export function setSupabaseConfig(url: string, anonKey: string): void {
+  if (typeof window !== 'undefined') {
+    localStorage.setItem('edumaster_supabase_url', url.trim());
+    localStorage.setItem('edumaster_supabase_anon_key', anonKey.trim());
+  }
+  supabaseInstance = null; // Invalidate cached client
+}
+
 // Helper to check if Supabase is configured
 export function isSupabaseConfigured(): boolean {
-  const url = (import.meta as any).env?.VITE_SUPABASE_URL;
-  const anonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY;
+  const { url, anonKey } = getSupabaseConfig();
   return !!(url && url.trim() !== '' && anonKey && anonKey.trim() !== '');
 }
 
-// Lazy initialization of Supabase Client to prevent crashes when keys are not set
+// Reset instance
+export function resetSupabaseClient(): void {
+  supabaseInstance = null;
+}
+
+// Lazy initialization of Supabase Client
 export function getSupabaseClient(): SupabaseClient | null {
   if (supabaseInstance) return supabaseInstance;
 
-  const url = (import.meta as any).env?.VITE_SUPABASE_URL;
-  const anonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY;
+  const { url, anonKey } = getSupabaseConfig();
 
   if (!url || url.trim() === '' || !anonKey || anonKey.trim() === '') {
     console.warn('Supabase URL atau Anon Key belum dikonfigurasi. Aplikasi akan menggunakan penyimpanan lokal (LocalStorage).');
@@ -23,7 +64,12 @@ export function getSupabaseClient(): SupabaseClient | null {
   }
 
   try {
-    supabaseInstance = createClient(url, anonKey);
+    supabaseInstance = createClient(url, anonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true
+      }
+    });
     return supabaseInstance;
   } catch (error) {
     console.error('Gagal menginisialisasi client Supabase:', error);
@@ -31,85 +77,300 @@ export function getSupabaseClient(): SupabaseClient | null {
   }
 }
 
+// Test connection to Supabase
+export async function testSupabaseConnection(): Promise<{ success: boolean; message: string; latencyMs?: number }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { success: false, message: 'URL atau Anon Key Supabase belum terkonfigurasi.' };
+  }
+  const startTime = Date.now();
+  try {
+    const { error } = await client.from('siswa').select('nisn').limit(1);
+    const latencyMs = Date.now() - startTime;
+    if (error) {
+      if (error.code === '42P01') {
+        return {
+          success: true,
+          latencyMs,
+          message: 'Terhubung ke server Supabase! (Catatan: Tabel belum dibuat di SQL Editor).'
+        };
+      }
+      return { success: false, message: `Respon Supabase: ${error.message} (${error.code})` };
+    }
+    return { success: true, latencyMs, message: `Koneksi Supabase Aktif & Responsif (${latencyMs}ms)` };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Gagal menghubungi server Supabase.' };
+  }
+}
+
 /**
- * SQL Schema script helper for reference
- * If the user wants to set up Supabase tables, they can run this in Supabase SQL Editor:
- * 
- * -- 1. Buat tabel akun tabungan
- * CREATE TABLE IF NOT EXISTS public.tabungan_accounts (
- *     nisn TEXT PRIMARY KEY,
- *     nama_siswa TEXT NOT NULL,
- *     kelas TEXT,
- *     saldo NUMERIC DEFAULT 0,
- *     total_setor NUMERIC DEFAULT 0,
- *     total_tarik NUMERIC DEFAULT 0,
- *     updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
- * );
- * 
- * -- 2. Buat tabel transaksi tabungan
- * CREATE TABLE IF NOT EXISTS public.tabungan_transactions (
- *     id TEXT PRIMARY KEY,
- *     nisn TEXT REFERENCES public.tabungan_accounts(nisn) ON DELETE CASCADE,
- *     nama_siswa TEXT NOT NULL,
- *     tipe TEXT NOT NULL CHECK (tipe IN ('setor', 'tarik')),
- *     jumlah NUMERIC NOT NULL,
- *     kategori TEXT NOT NULL,
- *     keterangan TEXT,
- *     tanggal TIMESTAMP WITH TIME ZONE NOT NULL,
- *     petugas TEXT NOT NULL
- * );
- * 
- * -- 3. Buat tabel target impian tabungan
- * CREATE TABLE IF NOT EXISTS public.tabungan_goals (
- *     id TEXT PRIMARY KEY,
- *     nisn TEXT REFERENCES public.tabungan_accounts(nisn) ON DELETE CASCADE,
- *     nama_target TEXT NOT NULL,
- *     nominal_target NUMERIC NOT NULL,
- *     nominal_terkumpul NUMERIC DEFAULT 0,
- *     tenggat_waktu TEXT,
- *     status TEXT NOT NULL CHECK (status IN ('aktif', 'tercapai')),
- *     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
- * );
- * 
- * -- 4. Buat tabel surat masuk
- * CREATE TABLE IF NOT EXISTS public.surat_masuk (
- *     no_agenda TEXT PRIMARY KEY,
- *     no_surat TEXT,
- *     tanggal_surat TEXT,
- *     tanggal_diterima TEXT,
- *     pengirim TEXT,
- *     perihal TEXT,
- *     disposisi TEXT,
- *     status TEXT,
- *     arsip_link TEXT,
- *     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
- * );
- * 
- * -- 5. Buat tabel surat keluar
- * CREATE TABLE IF NOT EXISTS public.surat_keluar (
- *     no_agenda TEXT PRIMARY KEY,
- *     no_surat TEXT,
- *     tanggal_surat TEXT,
- *     tanggal_dikirim TEXT,
- *     penerima TEXT,
- *     perihal TEXT,
- *     pembuat TEXT,
- *     status TEXT,
- *     arsip_link TEXT,
- *     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
- * );
- * 
- * -- Aktifkan Row-Level Security (RLS) jika dibutuhkan atau izinkan akses publik jika RLS dimatikan
- * ALTER TABLE public.tabungan_accounts DISABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.tabungan_transactions DISABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.tabungan_goals DISABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.surat_masuk DISABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.surat_keluar DISABLE ROW LEVEL SECURITY;
- * 
- * -- Aktifkan Realtime Replication untuk sinkronisasi otomatis antar perangkat
- * ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_masuk;
- * ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_keluar;
+ * SKEMA LENGKAP POSTGRESQL / SUPABASE UNTUK SELURUH SISTEM EDUMASTER
+ * Meliputi Data Siswa, Guru/PTK, Kehadiran (12 Kolom), Mutasi Siswa, Tabungan, Persuratan, dan Hari Libur.
  */
+export const SQL_SUPABASE_FULL_MIGRATION = `-- ==============================================================================
+-- SKEMA LENGKAP DATABASE SUPABASE EDUMASTER SDN LOMBANG LAOK I
+-- Jalankan script SQL ini di: Supabase Dashboard -> SQL Editor -> New Query -> Run
+-- ==============================================================================
+
+-- 1. TABEL DATA SISWA (Lengkap 61 Kolom Dapodik)
+CREATE TABLE IF NOT EXISTS public.siswa (
+    nisn TEXT PRIMARY KEY,
+    nis TEXT,
+    nama TEXT NOT NULL,
+    jenis_kelamin TEXT DEFAULT 'L',
+    kelas TEXT DEFAULT '1',
+    tempat_lahir TEXT,
+    tanggal_lahir TEXT,
+    alamat TEXT,
+    wali TEXT,
+    nik TEXT,
+    agama TEXT,
+    rt TEXT,
+    rw TEXT,
+    dusun TEXT,
+    kelurahan TEXT,
+    kecamatan TEXT,
+    kode_pos TEXT,
+    jenis_tinggal TEXT,
+    alat_transportasi TEXT,
+    telepon TEXT,
+    hp TEXT,
+    email TEXT,
+    skhun TEXT,
+    penerima_kps TEXT,
+    no_kps TEXT,
+    nama_ayah TEXT,
+    tahun_lahir_ayah TEXT,
+    pendidikan_ayah TEXT,
+    pekerjaan_ayah TEXT,
+    penghasilan_ayah TEXT,
+    nik_ayah TEXT,
+    nama_ibu TEXT,
+    tahun_lahir_ibu TEXT,
+    pendidikan_ibu TEXT,
+    pekerjaan_ibu TEXT,
+    penghasilan_ibu TEXT,
+    nik_ibu TEXT,
+    nama_wali TEXT,
+    tahun_lahir_wali TEXT,
+    pendidikan_wali TEXT,
+    pekerjaan_wali TEXT,
+    penghasilan_wali TEXT,
+    nik_wali TEXT,
+    rombel_saat_ini TEXT,
+    no_peserta_un TEXT,
+    no_seri_ijazah TEXT,
+    penerima_kip TEXT,
+    nomor_kip TEXT,
+    nama_di_kip TEXT,
+    nomor_kks TEXT,
+    no_registrasi_akta_lahir TEXT,
+    bank TEXT,
+    nomor_rekening_bank TEXT,
+    rekening_atas_nama TEXT,
+    layak_pip TEXT,
+    alasan_layak_pip TEXT,
+    kebutuhan_khusus TEXT,
+    sekolah_asal TEXT,
+    anak_ke TEXT,
+    lintang TEXT,
+    bujur TEXT,
+    no_kk TEXT,
+    berat_badan TEXT,
+    tinggi_badan TEXT,
+    lingkar_kepala TEXT,
+    jml_saudara_kandung TEXT,
+    jarak_rumah_km TEXT,
+    data_lengkap JSONB,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- Tambahkan kolom jika tabel siswa lama sudah ada
+ALTER TABLE public.siswa ADD COLUMN IF NOT EXISTS data_lengkap JSONB;
+ALTER TABLE public.siswa ADD COLUMN IF NOT EXISTS nik TEXT;
+ALTER TABLE public.siswa ADD COLUMN IF NOT EXISTS agama TEXT;
+ALTER TABLE public.siswa ADD COLUMN IF NOT EXISTS rombel_saat_ini TEXT;
+ALTER TABLE public.siswa ADD COLUMN IF NOT EXISTS nomor_kip TEXT;
+ALTER TABLE public.siswa ADD COLUMN IF NOT EXISTS layak_pip TEXT;
+ALTER TABLE public.siswa ADD COLUMN IF NOT EXISTS nama_ayah TEXT;
+ALTER TABLE public.siswa ADD COLUMN IF NOT EXISTS nama_ibu TEXT;
+
+-- 2. TABEL DATA GURU & TENAGA KEPENDIDIKAN (PTK)
+CREATE TABLE IF NOT EXISTS public.guru (
+    nip TEXT PRIMARY KEY,
+    nama TEXT NOT NULL,
+    jenis_kelamin TEXT DEFAULT 'L',
+    jenis_ptk TEXT,
+    golongan TEXT,
+    telepon TEXT,
+    status TEXT,
+    tempat_lahir TEXT,
+    tanggal_lahir TEXT,
+    nuptk TEXT,
+    tugas_tambahan TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 3. TABEL KEHADIRAN / PRESENSI (SKEMA RESMI 12 KOLOM)
+CREATE TABLE IF NOT EXISTS public.kehadiran (
+    id_log TEXT PRIMARY KEY,
+    npsn TEXT NOT NULL DEFAULT '20530923',
+    uid_nisn TEXT NOT NULL,
+    nama TEXT NOT NULL,
+    kelas TEXT DEFAULT '-',
+    waktu_timestamp BIGINT,
+    tanggal DATE NOT NULL,
+    bulan TEXT NOT NULL,
+    tipe TEXT NOT NULL DEFAULT 'MASUK',
+    status TEXT NOT NULL DEFAULT 'Hadir',
+    sesi TEXT DEFAULT 'Pagi',
+    iddevice TEXT DEFAULT 'WEB_APP',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 4. TABEL MUTASI SISWA (MASUK & KELUAR)
+CREATE TABLE IF NOT EXISTS public.mutasi_siswa (
+    id TEXT PRIMARY KEY,
+    tipe TEXT NOT NULL CHECK (tipe IN ('MASUK', 'KELUAR')),
+    tanggal_mutasi DATE NOT NULL,
+    nisn TEXT NOT NULL,
+    nis TEXT,
+    nama_siswa TEXT NOT NULL,
+    jenis_kelamin TEXT DEFAULT 'L',
+    kelas TEXT DEFAULT '1',
+    tempat_lahir TEXT,
+    tanggal_lahir TEXT,
+    nama_wali TEXT,
+    alamat TEXT,
+    sekolah_asal TEXT,
+    npsn_sekolah_asal TEXT,
+    sekolah_tujuan TEXT,
+    npsn_sekolah_tujuan TEXT,
+    no_surat TEXT,
+    alasan TEXT,
+    status TEXT DEFAULT 'Selesai',
+    keterangan TEXT,
+    petugas TEXT DEFAULT 'Admin',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 5. TABEL TABUNGAN SISWA (AKUN, TRANSAKSI, TARGET IMPIAN)
+CREATE TABLE IF NOT EXISTS public.tabungan_accounts (
+    nisn TEXT PRIMARY KEY,
+    nama_siswa TEXT NOT NULL,
+    kelas TEXT,
+    saldo NUMERIC DEFAULT 0,
+    total_setor NUMERIC DEFAULT 0,
+    total_tarik NUMERIC DEFAULT 0,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.tabungan_transactions (
+    id TEXT PRIMARY KEY,
+    nisn TEXT REFERENCES public.tabungan_accounts(nisn) ON DELETE CASCADE,
+    nama_siswa TEXT NOT NULL,
+    tipe TEXT NOT NULL CHECK (tipe IN ('setor', 'tarik')),
+    jumlah NUMERIC NOT NULL,
+    kategori TEXT NOT NULL,
+    keterangan TEXT,
+    tanggal TIMESTAMP WITH TIME ZONE NOT NULL,
+    petugas TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.tabungan_goals (
+    id TEXT PRIMARY KEY,
+    nisn TEXT REFERENCES public.tabungan_accounts(nisn) ON DELETE CASCADE,
+    nama_target TEXT NOT NULL,
+    nominal_target NUMERIC NOT NULL,
+    nominal_terkumpul NUMERIC DEFAULT 0,
+    tenggat_waktu TEXT,
+    status TEXT NOT NULL CHECK (status IN ('aktif', 'tercapai')),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 6. TABEL PERSURATAN (SURAT MASUK & SURAT KELUAR)
+CREATE TABLE IF NOT EXISTS public.surat_masuk (
+    no_agenda TEXT PRIMARY KEY,
+    no_surat TEXT,
+    tanggal_surat TEXT,
+    tanggal_diterima TEXT,
+    pengirim TEXT,
+    perihal TEXT,
+    disposisi TEXT,
+    status TEXT,
+    arsip_link TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.surat_keluar (
+    no_agenda TEXT PRIMARY KEY,
+    no_surat TEXT,
+    tanggal_surat TEXT,
+    tanggal_dikirim TEXT,
+    penerima TEXT,
+    perihal TEXT,
+    pembuat TEXT,
+    status TEXT,
+    arsip_link TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 7. TABEL HARI LIBUR & CUTI
+CREATE TABLE IF NOT EXISTS public.hari_libur (
+    id TEXT PRIMARY KEY,
+    nama TEXT NOT NULL,
+    tanggal DATE NOT NULL,
+    npsn TEXT NOT NULL DEFAULT '20530923',
+    keterangan TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    timestamp TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    user_email TEXT NOT NULL,
+    action TEXT NOT NULL,
+    details TEXT,
+    ip_address TEXT DEFAULT '-'
+);
+
+-- ==============================================================================
+-- NONAKTIFKAN ROW-LEVEL SECURITY (RLS) AGAR DAPAT DIAKSES DENGAN KUNCI ANON PUBLIK
+-- ==============================================================================
+ALTER TABLE public.siswa DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.guru DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kehadiran DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mutasi_siswa DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tabungan_accounts DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tabungan_transactions DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tabungan_goals DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.surat_masuk DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.surat_keluar DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hari_libur DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs DISABLE ROW LEVEL SECURITY;
+
+-- ==============================================================================
+-- INDEKS OPTIMASI QUERY CEPAT
+-- ==============================================================================
+CREATE INDEX IF NOT EXISTS idx_kehadiran_tanggal ON public.kehadiran(tanggal);
+CREATE INDEX IF NOT EXISTS idx_kehadiran_uid_nisn ON public.kehadiran(uid_nisn);
+CREATE INDEX IF NOT EXISTS idx_kehadiran_kelas ON public.kehadiran(kelas);
+CREATE INDEX IF NOT EXISTS idx_kehadiran_bulan ON public.kehadiran(bulan);
+CREATE INDEX IF NOT EXISTS idx_siswa_kelas ON public.siswa(kelas);
+CREATE INDEX IF NOT EXISTS idx_mutasi_nisn ON public.mutasi_siswa(nisn);
+CREATE INDEX IF NOT EXISTS idx_hari_libur_tanggal ON public.hari_libur(tanggal);
+
+-- ==============================================================================
+-- AKTIFKAN REALTIME REPLICATION SUPABASE UNTUK SINKRONISASI OTOMATIS
+-- ==============================================================================
+ALTER PUBLICATION supabase_realtime ADD TABLE public.kehadiran;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.siswa;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.guru;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.mutasi_siswa;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_masuk;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_keluar;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.hari_libur;
+`;
 
 // Fetch all accounts from Supabase
 export async function fetchAccountsFromSupabase(): Promise<TabunganAccount[]> {
@@ -799,3 +1060,782 @@ export async function deleteHariLiburFromSupabase(id: string): Promise<void> {
     throw error;
   }
 }
+
+// ==============================================================================
+// MODUL SISWA SUPABASE (Mendukung 61 Kolom Dapodik & Metadata)
+// ==============================================================================
+export async function fetchSiswaFromSupabase(): Promise<Siswa[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  const { data, error } = await client
+    .from('siswa')
+    .select('*')
+    .order('kelas', { ascending: true })
+    .order('nama', { ascending: true });
+
+  if (error) {
+    if (error.code === '42P01') {
+      const dbErr = new Error('Tabel siswa belum dibuat di Supabase.');
+      (dbErr as any).code = 'TABLE_NOT_FOUND';
+      throw dbErr;
+    }
+    throw error;
+  }
+
+  return (data || []).map(r => {
+    const extra = r.data_lengkap || {};
+    return {
+      no: r.no ?? extra.no,
+      nisn: r.nisn,
+      nis: r.nis || extra.nis || '',
+      nipd: r.nipd || r.nis || extra.nipd || '',
+      nama: r.nama,
+      jenisKelamin: (r.jenis_kelamin || extra.jenisKelamin || 'L') as 'L' | 'P',
+      kelas: r.rombel_saat_ini || r.kelas || extra.kelas || '1',
+      rombelSaatIni: r.rombel_saat_ini || r.kelas || extra.rombelSaatIni || '1',
+      tempatLahir: r.tempat_lahir || extra.tempatLahir || '',
+      tanggalLahir: r.tanggal_lahir || extra.tanggalLahir || '',
+      nik: r.nik || extra.nik || '',
+      agama: r.agama || extra.agama || '',
+      alamat: r.alamat || extra.alamat || '',
+      rt: r.rt || extra.rt || '',
+      rw: r.rw || extra.rw || '',
+      dusun: r.dusun || extra.dusun || '',
+      kelurahan: r.kelurahan || extra.kelurahan || '',
+      kecamatan: r.kecamatan || extra.kecamatan || '',
+      kodePos: r.kode_pos || extra.kodePos || '',
+      jenisTinggal: r.jenis_tinggal || extra.jenisTinggal || '',
+      alatTransportasi: r.alat_transportasi || extra.alatTransportasi || '',
+      telepon: r.telepon || extra.telepon || '',
+      hp: r.hp || extra.hp || '',
+      email: r.email || extra.email || '',
+      skhun: r.skhun || extra.skhun || '',
+      penerimaKps: r.penerima_kps || extra.penerimaKps || '',
+      noKps: r.no_kps || extra.noKps || '',
+      namaAyah: r.nama_ayah || extra.namaAyah || '',
+      tahunLahirAyah: r.tahun_lahir_ayah || extra.tahunLahirAyah || '',
+      pendidikanAyah: r.pendidikan_ayah || extra.pendidikanAyah || '',
+      pekerjaanAyah: r.pekerjaan_ayah || extra.pekerjaanAyah || '',
+      penghasilanAyah: r.penghasilan_ayah || extra.penghasilanAyah || '',
+      nikAyah: r.nik_ayah || extra.nikAyah || '',
+      namaIbu: r.nama_ibu || extra.namaIbu || '',
+      tahunLahirIbu: r.tahun_lahir_ibu || extra.tahunLahirIbu || '',
+      pendidikanIbu: r.pendidikan_ibu || extra.pendidikanIbu || '',
+      pekerjaanIbu: r.pekerjaan_ibu || extra.pekerjaanIbu || '',
+      penghasilanIbu: r.penghasilan_ibu || extra.penghasilanIbu || '',
+      nikIbu: r.nik_ibu || extra.nikIbu || '',
+      wali: r.nama_wali || r.wali || extra.wali || '',
+      namaWali: r.nama_wali || r.wali || extra.namaWali || '',
+      tahunLahirWali: r.tahun_lahir_wali || extra.tahunLahirWali || '',
+      pendidikanWali: r.pendidikan_wali || extra.pendidikanWali || '',
+      pekerjaanWali: r.pekerjaan_wali || extra.pekerjaanWali || '',
+      penghasilanWali: r.penghasilan_wali || extra.penghasilanWali || '',
+      nikWali: r.nik_wali || extra.nikWali || '',
+      noPesertaUn: r.no_peserta_un || extra.noPesertaUn || '',
+      noSeriIjazah: r.no_seri_ijazah || extra.noSeriIjazah || '',
+      penerimaKip: r.penerima_kip || extra.penerimaKip || '',
+      nomorKip: r.nomor_kip || extra.nomorKip || '',
+      namaDiKip: r.nama_di_kip || extra.namaDiKip || '',
+      nomorKks: r.nomor_kks || extra.nomorKks || '',
+      noRegistrasiAktaLahir: r.no_registrasi_akta_lahir || extra.noRegistrasiAktaLahir || '',
+      bank: r.bank || extra.bank || '',
+      nomorRekeningBank: r.nomor_rekening_bank || extra.nomorRekeningBank || '',
+      rekeningAtasNama: r.rekening_atas_nama || extra.rekeningAtasNama || '',
+      layakPip: r.layak_pip || extra.layakPip || '',
+      alasanLayakPip: r.alasan_layak_pip || extra.alasanLayakPip || '',
+      kebutuhanKhusus: r.kebutuhan_khusus || extra.kebutuhanKhusus || '',
+      sekolahAsal: r.sekolah_asal || extra.sekolahAsal || '',
+      anakKe: r.anak_ke || extra.anakKe || '',
+      lintang: r.lintang || extra.lintang || '',
+      bujur: r.bujur || extra.bujur || '',
+      noKk: r.no_kk || extra.noKk || '',
+      beratBadan: r.berat_badan || extra.beratBadan || '',
+      tinggiBadan: r.tinggi_badan || extra.tinggiBadan || '',
+      lingkarKepala: r.lingkar_kepala || extra.lingkarKepala || '',
+      jmlSaudaraKandung: r.jml_saudara_kandung || extra.jmlSaudaraKandung || '',
+      jarakRumahKm: r.jarak_rumah_km || extra.jarakRumahKm || '',
+      rawRow: extra.rawRow || r.raw_row,
+    };
+  });
+}
+
+function buildSupabaseSiswaPayload(siswa: Siswa, includeAdvanced = true): Record<string, any> {
+  const base: Record<string, any> = {
+    nisn: siswa.nisn,
+    nis: siswa.nipd || siswa.nis || '',
+    nama: siswa.nama,
+    jenis_kelamin: siswa.jenisKelamin || 'L',
+    kelas: siswa.rombelSaatIni || siswa.kelas || '1',
+    tempat_lahir: siswa.tempatLahir || '',
+    tanggal_lahir: siswa.tanggalLahir || '',
+    alamat: siswa.alamat || '',
+    wali: siswa.namaWali || siswa.wali || siswa.namaAyah || siswa.namaIbu || ''
+  };
+
+  if (includeAdvanced) {
+    base.nik = siswa.nik || '';
+    base.agama = siswa.agama || '';
+    base.rt = siswa.rt || '';
+    base.rw = siswa.rw || '';
+    base.dusun = siswa.dusun || '';
+    base.kelurahan = siswa.kelurahan || '';
+    base.kecamatan = siswa.kecamatan || '';
+    base.kode_pos = siswa.kodePos || '';
+    base.jenis_tinggal = siswa.jenisTinggal || '';
+    base.alat_transportasi = siswa.alatTransportasi || '';
+    base.telepon = siswa.telepon || '';
+    base.hp = siswa.hp || '';
+    base.email = siswa.email || '';
+    base.skhun = siswa.skhun || '';
+    base.penerima_kps = siswa.penerimaKps || '';
+    base.no_kps = siswa.noKps || '';
+    base.nama_ayah = siswa.namaAyah || '';
+    base.tahun_lahir_ayah = siswa.tahunLahirAyah || '';
+    base.pendidikan_ayah = siswa.pendidikanAyah || '';
+    base.pekerjaan_ayah = siswa.pekerjaanAyah || '';
+    base.penghasilan_ayah = siswa.penghasilanAyah || '';
+    base.nik_ayah = siswa.nikAyah || '';
+    base.nama_ibu = siswa.namaIbu || '';
+    base.tahun_lahir_ibu = siswa.tahunLahirIbu || '';
+    base.pendidikan_ibu = siswa.pendidikanIbu || '';
+    base.pekerjaan_ibu = siswa.pekerjaanIbu || '';
+    base.penghasilan_ibu = siswa.penghasilanIbu || '';
+    base.nik_ibu = siswa.nikIbu || '';
+    base.nama_wali = siswa.namaWali || siswa.wali || '';
+    base.tahun_lahir_wali = siswa.tahunLahirWali || '';
+    base.pendidikan_wali = siswa.pendidikanWali || '';
+    base.pekerjaan_wali = siswa.pekerjaanWali || '';
+    base.penghasilan_wali = siswa.penghasilanWali || '';
+    base.nik_wali = siswa.nikWali || '';
+    base.rombel_saat_ini = siswa.rombelSaatIni || siswa.kelas || '1';
+    base.no_peserta_un = siswa.noPesertaUn || '';
+    base.no_seri_ijazah = siswa.noSeriIjazah || '';
+    base.penerima_kip = siswa.penerimaKip || '';
+    base.nomor_kip = siswa.nomorKip || '';
+    base.nama_di_kip = siswa.namaDiKip || '';
+    base.nomor_kks = siswa.nomorKks || '';
+    base.no_registrasi_akta_lahir = siswa.noRegistrasiAktaLahir || '';
+    base.bank = siswa.bank || '';
+    base.nomor_rekening_bank = siswa.nomorRekeningBank || '';
+    base.rekening_atas_nama = siswa.rekeningAtasNama || '';
+    base.layak_pip = siswa.layakPip || '';
+    base.alasan_layak_pip = siswa.alasanLayakPip || '';
+    base.kebutuhan_khusus = siswa.kebutuhanKhusus || '';
+    base.sekolah_asal = siswa.sekolahAsal || '';
+    base.anak_ke = siswa.anakKe || '';
+    base.lintang = siswa.lintang || '';
+    base.bujur = siswa.bujur || '';
+    base.no_kk = siswa.noKk || '';
+    base.berat_badan = siswa.beratBadan || '';
+    base.tinggi_badan = siswa.tinggiBadan || '';
+    base.lingkar_kepala = siswa.lingkarKepala || '';
+    base.jml_saudara_kandung = siswa.jmlSaudaraKandung || '';
+    base.jarak_rumah_km = siswa.jarakRumahKm || '';
+    base.data_lengkap = siswa;
+  }
+
+  return base;
+}
+
+export async function upsertSiswaToSupabase(siswa: Siswa): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  try {
+    const fullPayload = buildSupabaseSiswaPayload(siswa, true);
+    const { error } = await client.from('siswa').upsert(fullPayload, { onConflict: 'nisn' });
+    if (error) throw error;
+  } catch (err: any) {
+    // Fallback to base columns if columns don't exist yet on remote table
+    if (err?.code === '42703' || err?.message?.includes('column')) {
+      const basicPayload = buildSupabaseSiswaPayload(siswa, false);
+      const { error: fallbackErr } = await client.from('siswa').upsert(basicPayload, { onConflict: 'nisn' });
+      if (fallbackErr) throw fallbackErr;
+    } else {
+      throw err;
+    }
+  }
+}
+
+export async function batchUpsertSiswaToSupabase(siswaList: Siswa[]): Promise<number> {
+  const client = getSupabaseClient();
+  if (!client || siswaList.length === 0) return 0;
+
+  const chunkSize = 200;
+  for (let i = 0; i < siswaList.length; i += chunkSize) {
+    const chunk = siswaList.slice(i, i + chunkSize);
+    try {
+      const fullRows = chunk.map(s => buildSupabaseSiswaPayload(s, true));
+      const { error } = await client.from('siswa').upsert(fullRows, { onConflict: 'nisn' });
+      if (error) throw error;
+    } catch (err: any) {
+      if (err?.code === '42703' || err?.message?.includes('column')) {
+        const basicRows = chunk.map(s => buildSupabaseSiswaPayload(s, false));
+        const { error: fallbackErr } = await client.from('siswa').upsert(basicRows, { onConflict: 'nisn' });
+        if (fallbackErr) throw fallbackErr;
+      } else {
+        throw err;
+      }
+    }
+  }
+  return siswaList.length;
+}
+
+export async function deleteSiswaFromSupabase(nisn: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !nisn) return;
+  const { error } = await client.from('siswa').delete().eq('nisn', nisn);
+  if (error) throw error;
+}
+
+// ==============================================================================
+// MODUL GURU & PTK SUPABASE
+// ==============================================================================
+export async function fetchGuruFromSupabase(): Promise<Guru[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  const { data, error } = await client
+    .from('guru')
+    .select('*')
+    .order('nama', { ascending: true });
+
+  if (error) {
+    if (error.code === '42P01') {
+      const dbErr = new Error('Tabel guru belum dibuat di Supabase.');
+      (dbErr as any).code = 'TABLE_NOT_FOUND';
+      throw dbErr;
+    }
+    throw error;
+  }
+
+  return (data || []).map(r => ({
+    nip: r.nip,
+    nama: r.nama,
+    jenisKelamin: (r.jenis_kelamin || 'L') as 'L' | 'P',
+    jenisPtk: r.jenis_ptk || '',
+    golongan: r.golongan || '',
+    telepon: r.telepon || '',
+    status: r.status || '',
+    tempatLahir: r.tempat_lahir || '',
+    tanggalLahir: r.tanggal_lahir || '',
+    nuptk: r.nuptk || '',
+    tugasTambahan: r.tugas_tambahan || ''
+  }));
+}
+
+export async function upsertGuruToSupabase(guru: Guru): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  const { error } = await client.from('guru').upsert({
+    nip: guru.nip,
+    nama: guru.nama,
+    jenis_kelamin: guru.jenisKelamin || 'L',
+    jenis_ptk: guru.jenisPtk || '',
+    golongan: guru.golongan || '',
+    telepon: guru.telepon || '',
+    status: guru.status || '',
+    tempat_lahir: guru.tempatLahir || '',
+    tanggal_lahir: guru.tanggalLahir || '',
+    nuptk: guru.nuptk || '',
+    tugas_tambahan: guru.tugasTambahan || ''
+  }, { onConflict: 'nip' });
+
+  if (error) throw error;
+}
+
+export async function batchUpsertGuruToSupabase(guruList: Guru[]): Promise<number> {
+  const client = getSupabaseClient();
+  if (!client || guruList.length === 0) return 0;
+
+  const rows = guruList.map(g => ({
+    nip: g.nip,
+    nama: g.nama,
+    jenis_kelamin: g.jenisKelamin || 'L',
+    jenis_ptk: g.jenisPtk || '',
+    golongan: g.golongan || '',
+    telepon: g.telepon || '',
+    status: g.status || '',
+    tempat_lahir: g.tempatLahir || '',
+    tanggal_lahir: g.tanggalLahir || '',
+    nuptk: g.nuptk || '',
+    tugas_tambahan: g.tugasTambahan || ''
+  }));
+
+  const chunkSize = 200;
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const chunk = rows.slice(i, i + chunkSize);
+    const { error } = await client.from('guru').upsert(chunk, { onConflict: 'nip' });
+    if (error) throw error;
+  }
+  return rows.length;
+}
+
+export async function deleteGuruFromSupabase(identifier: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !identifier) return;
+  const { error } = await client.from('guru').delete().or(`nip.eq.${identifier},nuptk.eq.${identifier}`);
+  if (error) throw error;
+}
+
+// ==============================================================================
+// MODUL KEHADIRAN / PRESENSI SUPABASE (12 KOLOM)
+// ==============================================================================
+export async function fetchKehadiranFromSupabase(filterTanggal?: string): Promise<Kehadiran[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  let query = client.from('kehadiran').select('*').order('waktu_timestamp', { ascending: false });
+  if (filterTanggal) {
+    query = query.eq('tanggal', filterTanggal);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    if (error.code === '42P01') {
+      const dbErr = new Error('Tabel kehadiran belum dibuat di Supabase.');
+      (dbErr as any).code = 'TABLE_NOT_FOUND';
+      throw dbErr;
+    }
+    throw error;
+  }
+
+  return (data || []).map(r => ({
+    id: r.id_log,
+    idLog: r.id_log,
+    npsn: r.npsn || '20530923',
+    nisn: r.uid_nisn,
+    uidNisn: r.uid_nisn,
+    nama: r.nama,
+    kelas: r.kelas || '-',
+    waktuTimestamp: r.waktu_timestamp,
+    timestampMs: Number(r.waktu_timestamp),
+    tanggal: r.tanggal,
+    bulan: r.bulan,
+    waktuAbsen: r.waktu_timestamp ? new Date(Number(r.waktu_timestamp)).toLocaleTimeString('id-ID') : '',
+    tipe: r.tipe as 'MASUK' | 'PULANG',
+    status: r.status,
+    sesi: r.sesi,
+    sesiLokasi: r.sesi,
+    iddevice: r.iddevice,
+    idDevice: r.iddevice,
+    createdAt: r.created_at
+  }));
+}
+
+export async function upsertKehadiranToSupabase(record: Kehadiran): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  const epochMs = record.waktuTimestamp || record.timestampMs || Date.now();
+  const tanggal = record.tanggal || new Date().toISOString().split('T')[0];
+  const bulan = record.bulan || tanggal.substring(0, 7);
+
+  const { error } = await client.from('kehadiran').upsert({
+    id_log: record.idLog || record.id || `LOG-${epochMs}`,
+    npsn: record.npsn || '20530923',
+    uid_nisn: record.uidNisn || record.nisn || '',
+    nama: record.nama,
+    kelas: record.kelas || '-',
+    waktu_timestamp: Number(epochMs),
+    tanggal: tanggal,
+    bulan: bulan,
+    tipe: record.tipe || 'MASUK',
+    status: record.status || 'Hadir',
+    sesi: record.sesi || record.sesiLokasi || 'Pagi',
+    iddevice: record.iddevice || record.idDevice || 'WEB_APP',
+    created_at: new Date().toISOString()
+  }, { onConflict: 'id_log' });
+
+  if (error) throw error;
+}
+
+export async function batchUpsertKehadiranToSupabase(records: Kehadiran[]): Promise<number> {
+  const client = getSupabaseClient();
+  if (!client || records.length === 0) return 0;
+
+  const formattedRows = records.map((r, idx) => {
+    const epochMs = r.waktuTimestamp || r.timestampMs || (Date.now() + idx);
+    const tanggal = r.tanggal || new Date().toISOString().split('T')[0];
+    const bulan = r.bulan || tanggal.substring(0, 7);
+
+    return {
+      id_log: r.idLog || r.id || `LOG-${epochMs}`,
+      npsn: r.npsn || '20530923',
+      uid_nisn: r.uidNisn || r.nisn || '',
+      nama: r.nama || '-',
+      kelas: r.kelas || '-',
+      waktu_timestamp: Number(epochMs),
+      tanggal: tanggal,
+      bulan: bulan,
+      tipe: r.tipe || 'MASUK',
+      status: r.status || 'Hadir',
+      sesi: r.sesi || r.sesiLokasi || 'Pagi',
+      iddevice: r.iddevice || r.idDevice || 'WEB_APP',
+      created_at: new Date().toISOString()
+    };
+  });
+
+  const chunkSize = 200;
+  for (let i = 0; i < formattedRows.length; i += chunkSize) {
+    const chunk = formattedRows.slice(i, i + chunkSize);
+    const { error } = await client.from('kehadiran').upsert(chunk, { onConflict: 'id_log' });
+    if (error) throw error;
+  }
+
+  return formattedRows.length;
+}
+
+export async function deleteKehadiranFromSupabase(idLog: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !idLog) return;
+  const { error } = await client.from('kehadiran').delete().eq('id_log', idLog);
+  if (error) throw error;
+}
+
+// ==============================================================================
+// MODUL MUTASI SISWA SUPABASE
+// ==============================================================================
+export async function fetchMutasiSiswaFromSupabase(): Promise<MutasiSiswa[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  const { data, error } = await client
+    .from('mutasi_siswa')
+    .select('*')
+    .order('tanggal_mutasi', { ascending: false });
+
+  if (error) {
+    if (error.code === '42P01') {
+      const dbErr = new Error('Tabel mutasi_siswa belum dibuat di Supabase.');
+      (dbErr as any).code = 'TABLE_NOT_FOUND';
+      throw dbErr;
+    }
+    throw error;
+  }
+
+  return (data || []).map(r => ({
+    id: r.id,
+    tipe: r.tipe,
+    tanggalMutasi: r.tanggal_mutasi,
+    nisn: r.nisn,
+    nis: r.nis || '',
+    namaSiswa: r.nama_siswa,
+    jenisKelamin: (r.jenis_kelamin || 'L') as 'L' | 'P',
+    kelas: r.kelas || '1',
+    tempatLahir: r.tempat_lahir || '',
+    tanggalLahir: r.tanggal_lahir || '',
+    namaWali: r.nama_wali || '',
+    alamat: r.alamat || '',
+    sekolahAsal: r.sekolah_asal || '',
+    npsnSekolahAsal: r.npsn_sekolah_asal || '',
+    sekolahTujuan: r.sekolah_tujuan || '',
+    npsnSekolahTujuan: r.npsn_sekolah_tujuan || '',
+    noSurat: r.no_surat || '',
+    alasan: r.alasan || '',
+    status: r.status || 'Selesai',
+    keterangan: r.keterangan || '',
+    petugas: r.petugas || 'Admin',
+    createdAt: r.created_at || ''
+  }));
+}
+
+export async function upsertMutasiSiswaToSupabase(mutasi: MutasiSiswa): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  const { error } = await client.from('mutasi_siswa').upsert({
+    id: mutasi.id,
+    tipe: mutasi.tipe,
+    tanggal_mutasi: mutasi.tanggalMutasi,
+    nisn: mutasi.nisn,
+    nis: mutasi.nis || '',
+    nama_siswa: mutasi.namaSiswa,
+    jenis_kelamin: mutasi.jenisKelamin || 'L',
+    kelas: mutasi.kelas || '1',
+    tempat_lahir: mutasi.tempatLahir || '',
+    tanggal_lahir: mutasi.tanggalLahir || '',
+    nama_wali: mutasi.namaWali || '',
+    alamat: mutasi.alamat || '',
+    sekolah_asal: mutasi.sekolahAsal || '',
+    npsn_sekolah_asal: mutasi.npsnSekolahAsal || '',
+    sekolah_tujuan: mutasi.sekolahTujuan || '',
+    npsn_sekolah_tujuan: mutasi.npsnSekolahTujuan || '',
+    no_surat: mutasi.noSurat || '',
+    alasan: mutasi.alasan || '',
+    status: mutasi.status || 'Selesai',
+    keterangan: mutasi.keterangan || '',
+    petugas: mutasi.petugas || 'Admin',
+    created_at: mutasi.createdAt || new Date().toISOString()
+  }, { onConflict: 'id' });
+
+  if (error) throw error;
+}
+
+export async function batchUpsertMutasiSiswaToSupabase(mutasiList: MutasiSiswa[]): Promise<number> {
+  const client = getSupabaseClient();
+  if (!client || mutasiList.length === 0) return 0;
+
+  const rows = mutasiList.map(m => ({
+    id: m.id,
+    tipe: m.tipe,
+    tanggal_mutasi: m.tanggalMutasi,
+    nisn: m.nisn,
+    nis: m.nis || '',
+    nama_siswa: m.namaSiswa,
+    jenis_kelamin: m.jenisKelamin || 'L',
+    kelas: m.kelas || '1',
+    tempat_lahir: m.tempatLahir || '',
+    tanggal_lahir: m.tanggalLahir || '',
+    nama_wali: m.namaWali || '',
+    alamat: m.alamat || '',
+    sekolah_asal: m.sekolahAsal || '',
+    npsn_sekolah_asal: m.npsnSekolahAsal || '',
+    sekolah_tujuan: m.sekolahTujuan || '',
+    npsn_sekolah_tujuan: m.npsnSekolahTujuan || '',
+    no_surat: m.noSurat || '',
+    alasan: m.alasan || '',
+    status: m.status || 'Selesai',
+    keterangan: m.keterangan || '',
+    petugas: m.petugas || 'Admin',
+    created_at: m.createdAt || new Date().toISOString()
+  }));
+
+  const chunkSize = 200;
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const chunk = rows.slice(i, i + chunkSize);
+    const { error } = await client.from('mutasi_siswa').upsert(chunk, { onConflict: 'id' });
+    if (error) throw error;
+  }
+  return rows.length;
+}
+
+export async function deleteMutasiSiswaFromSupabase(id: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !id) return;
+  const { error } = await client.from('mutasi_siswa').delete().eq('id', id);
+  if (error) throw error;
+}
+
+// ==============================================================================
+// ORKESTRATOR MIGRASI PENUH DATABASE KE SUPABASE
+// ==============================================================================
+export interface MigrationSummary {
+  siswaCount: number;
+  guruCount: number;
+  mutasiCount: number;
+  kehadiranCount: number;
+  tabunganAccountCount: number;
+  tabunganTxCount: number;
+  tabunganGoalCount: number;
+  suratMasukCount: number;
+  suratKeluarCount: number;
+  hariLiburCount: number;
+  success: boolean;
+  errors: string[];
+}
+
+export async function migrateFullDatabaseToSupabase(
+  data: {
+    siswaList?: Siswa[];
+    guruList?: Guru[];
+    mutasiList?: MutasiSiswa[];
+    kehadiranList?: Kehadiran[];
+    tabunganAccounts?: TabunganAccount[];
+    tabunganTransactions?: TransaksiTabungan[];
+    tabunganGoals?: TargetTabungan[];
+    suratMasukList?: SuratMasuk[];
+    suratKeluarList?: SuratKeluar[];
+    hariLiburList?: HariLibur[];
+  },
+  onProgress?: (step: number, total: number, message: string, detail?: string) => void
+): Promise<MigrationSummary> {
+  const summary: MigrationSummary = {
+    siswaCount: 0,
+    guruCount: 0,
+    mutasiCount: 0,
+    kehadiranCount: 0,
+    tabunganAccountCount: 0,
+    tabunganTxCount: 0,
+    tabunganGoalCount: 0,
+    suratMasukCount: 0,
+    suratKeluarCount: 0,
+    hariLiburCount: 0,
+    success: true,
+    errors: []
+  };
+
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error('Klien Supabase belum terkonfigurasi. Periksa URL dan Anon Key.');
+  }
+
+  const totalSteps = 7;
+
+  // STEP 1: SISWA
+  try {
+    onProgress?.(1, totalSteps, 'Memigrasikan Data Siswa ke Supabase...', `Jumlah: ${data.siswaList?.length || 0}`);
+    if (data.siswaList && data.siswaList.length > 0) {
+      summary.siswaCount = await batchUpsertSiswaToSupabase(data.siswaList);
+    }
+  } catch (err: any) {
+    summary.errors.push(`Tabel Siswa: ${err?.message}`);
+  }
+
+  // STEP 2: GURU
+  try {
+    onProgress?.(2, totalSteps, 'Memigrasikan Data Guru & PTK ke Supabase...', `Jumlah: ${data.guruList?.length || 0}`);
+    if (data.guruList && data.guruList.length > 0) {
+      summary.guruCount = await batchUpsertGuruToSupabase(data.guruList);
+    }
+  } catch (err: any) {
+    summary.errors.push(`Tabel Guru: ${err?.message}`);
+  }
+
+  // STEP 3: MUTASI SISWA
+  try {
+    onProgress?.(3, totalSteps, 'Memigrasikan Data Mutasi Siswa (Masuk & Keluar)...', `Jumlah: ${data.mutasiList?.length || 0}`);
+    if (data.mutasiList && data.mutasiList.length > 0) {
+      summary.mutasiCount = await batchUpsertMutasiSiswaToSupabase(data.mutasiList);
+    }
+  } catch (err: any) {
+    summary.errors.push(`Tabel Mutasi: ${err?.message}`);
+  }
+
+  // STEP 4: KEHADIRAN
+  try {
+    onProgress?.(4, totalSteps, 'Memigrasikan Log Kehadiran 12 Kolom ke Supabase...', `Jumlah: ${data.kehadiranList?.length || 0}`);
+    if (data.kehadiranList && data.kehadiranList.length > 0) {
+      summary.kehadiranCount = await batchUpsertKehadiranToSupabase(data.kehadiranList);
+    }
+  } catch (err: any) {
+    summary.errors.push(`Tabel Kehadiran: ${err?.message}`);
+  }
+
+  // STEP 5: TABUNGAN
+  try {
+    onProgress?.(5, totalSteps, 'Memigrasikan Tabungan (Akun, Transaksi, Target)...', '');
+    if (data.tabunganAccounts && data.tabunganAccounts.length > 0) {
+      for (const acc of data.tabunganAccounts) {
+        await upsertAccountToSupabase(acc);
+      }
+      summary.tabunganAccountCount = data.tabunganAccounts.length;
+    }
+    if (data.tabunganTransactions && data.tabunganTransactions.length > 0) {
+      for (const tx of data.tabunganTransactions) {
+        await insertTransactionToSupabase(tx);
+      }
+      summary.tabunganTxCount = data.tabunganTransactions.length;
+    }
+    if (data.tabunganGoals && data.tabunganGoals.length > 0) {
+      for (const g of data.tabunganGoals) {
+        await upsertGoalToSupabase(g);
+      }
+      summary.tabunganGoalCount = data.tabunganGoals.length;
+    }
+  } catch (err: any) {
+    summary.errors.push(`Tabungan: ${err?.message}`);
+  }
+
+  // STEP 6: SURAT MASUK & KELUAR
+  try {
+    onProgress?.(6, totalSteps, 'Memigrasikan Arsip Persuratan...', '');
+    if (data.suratMasukList && data.suratMasukList.length > 0) {
+      for (const m of data.suratMasukList) {
+        await upsertSuratMasukToSupabase(m);
+      }
+      summary.suratMasukCount = data.suratMasukList.length;
+    }
+    if (data.suratKeluarList && data.suratKeluarList.length > 0) {
+      for (const k of data.suratKeluarList) {
+        await upsertSuratKeluarToSupabase(k);
+      }
+      summary.suratKeluarCount = data.suratKeluarList.length;
+    }
+  } catch (err: any) {
+    summary.errors.push(`Persuratan: ${err?.message}`);
+  }
+
+  // STEP 7: HARI LIBUR
+  try {
+    onProgress?.(7, totalSteps, 'Memigrasikan Hari Libur Nasional & Sekolah...', `Jumlah: ${data.hariLiburList?.length || 0}`);
+    if (data.hariLiburList && data.hariLiburList.length > 0) {
+      for (const h of data.hariLiburList) {
+        await upsertHariLiburToSupabase(h);
+      }
+      summary.hariLiburCount = data.hariLiburList.length;
+    }
+  } catch (err: any) {
+    summary.errors.push(`Hari Libur: ${err?.message}`);
+  }
+
+  summary.success = summary.errors.length === 0;
+  return summary;
+}
+
+// ==============================================================================
+// MODUL AUDIT LOG SUPABASE
+// ==============================================================================
+export type { AuditLog };
+
+export async function fetchAuditLogsFromSupabase(): Promise<AuditLog[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  try {
+    const { data, error } = await client
+      .from('audit_logs')
+      .select('*')
+      .order('timestamp', { ascending: false })
+      .limit(100);
+
+    if (error) {
+      if (error.code === '42P01') return [];
+      console.warn('Gagal fetch audit logs dari Supabase:', error);
+      return [];
+    }
+
+    return (data || []).map((r: any) => ({
+      id: r.id,
+      timestamp: r.timestamp,
+      userEmail: r.user_email,
+      action: r.action,
+      details: r.details,
+      detail: r.details,
+      ipAddress: r.ip_address,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function addAuditLogToSupabase(log: AuditLog): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  try {
+    await client.from('audit_logs').insert({
+      timestamp: log.timestamp || new Date().toISOString(),
+      user_email: log.userEmail,
+      action: log.action,
+      details: log.details || log.detail || '',
+      ip_address: log.ipAddress || '-',
+    });
+  } catch (err) {
+    console.warn('Gagal menyimpan audit log ke Supabase:', err);
+  }
+}
+
+export async function clearAuditLogsInSupabase(): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  try {
+    await client.from('audit_logs').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+  } catch (err) {
+    console.warn('Gagal membersihkan audit logs di Supabase:', err);
+  }
+}
+

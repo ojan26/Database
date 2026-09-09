@@ -514,7 +514,7 @@ export default function Dashboard({
           <AlertCircle className="w-12 h-12 text-gray-300 mx-auto mb-3" />
           <h3 className="font-semibold text-gray-700">Data Masih Kosong</h3>
           <p className="text-xs text-gray-400 mt-1 max-w-md mx-auto">
-            Silakan login dan pastikan Spreadsheet Anda memiliki data siswa pada sheet SISWA serta data guru pada sheet GURU agar dashboard visual dapat memproses grafik.
+            Silakan login dan pastikan database memiliki data siswa serta data guru agar dashboard visual dapat memproses grafik.
           </p>
         </div>
       ) : (

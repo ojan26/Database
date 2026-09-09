@@ -1,6 +1,6 @@
 {
   "name": "Data Induk Siswa dan Guru",
-  "description": "Aplikasi pengelolaan data induk siswa, guru, mutasi masuk/keluar, absensi QR, agenda surat, tabungan siswa, integrasi Google Sheets, ekspor dokumen resmi, dan dukungan offline-first PWA.",
+  "description": "Aplikasi pengelolaan data induk siswa, guru, mutasi masuk/keluar, absensi QR, agenda surat, tabungan siswa, integrasi Supabase, ekspor dokumen resmi, dan dukungan offline-first PWA.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

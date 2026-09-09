@@ -1,10 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Siswa, Guru, Kehadiran, HariLibur } from '../types';
 import {
-  fetchKehadiran,
-  DEFAULT_SPREADSHEET_ID,
-} from '../lib/sheets';
-import {
+  fetchKehadiranFromSupabase,
   fetchHariLiburFromSupabase,
   getLocalHariLibur
 } from '../lib/supabase';
@@ -45,12 +42,10 @@ interface AbsensiRecapProps {
   guruList: Guru[];
   userEmail: string;
   accessToken?: string;
-  spreadsheetId?: string;
 }
 
-export default function AbsensiRecap({ siswaList, guruList, userEmail, accessToken, spreadsheetId }: AbsensiRecapProps) {
+export default function AbsensiRecap({ siswaList, guruList, userEmail }: AbsensiRecapProps) {
   const NPSN_TARGET = '20530923';
-  const effectiveSpreadsheetId = spreadsheetId || localStorage.getItem('edumaster_spreadsheet_id') || DEFAULT_SPREADSHEET_ID;
 
   // State for attendance records (Synchronous Instant Offline First)
   const [records, setRecords] = useState<Kehadiran[]>(() => {
@@ -232,7 +227,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
     }).catch(e => console.warn('Gagal membaca cache kehadiran:', e));
   }, []);
 
-  // Fetch data manually from Google Spreadsheet (Sheet "Kehadiran") & Hari Libur from Supabase
+  // Fetch data from Supabase & Hari Libur
   const loadAttendanceData = async () => {
     setIsLoading(true);
     setError(null);
@@ -244,7 +239,15 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
         })
         .catch(e => console.warn('Hari libur background fetch warning:', e));
 
-      const data = await fetchKehadiran(accessToken || '', effectiveSpreadsheetId);
+      let data: Kehadiran[] = [];
+      try {
+        data = await fetchKehadiranFromSupabase();
+      } catch (sbErr) {
+        console.warn('Supabase kehadiran fetch error, falling back to local store:', sbErr);
+        const cached = await getOfflineStore<Kehadiran>('kehadiran');
+        if (cached && cached.length > 0) data = cached;
+      }
+
       // Sort by tanggal descending, then waktu descending
       data.sort((a, b) => {
         const dateCompare = (b.tanggal || '').localeCompare(a.tanggal || '');
@@ -257,8 +260,8 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
       // Persist to local offline storage
       await saveOfflineStore('kehadiran', data, 'id');
     } catch (err: any) {
-      console.error('Error fetching attendance from spreadsheet:', err);
-      setError('Gagal memuat data kehadiran dari Spreadsheet "Kehadiran". Menggunakan data cache lokal jika ada.');
+      console.error('Error fetching attendance:', err);
+      setError('Gagal memuat data kehadiran. Menggunakan data cache lokal jika ada.');
     } finally {
       setIsLoading(false);
     }
@@ -337,7 +340,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
       doc.setFontSize(14);
       doc.setTextColor(30, 41, 59); // slate-800
       
-      const title = recapMode === 'harian' ? 'LAPORAN DATA KEHADIRAN (SPREADSHEET)' : 'LAPORAN REKAP ABSENSI BULANAN';
+      const title = recapMode === 'harian' ? 'LAPORAN DATA KEHADIRAN' : 'LAPORAN REKAP ABSENSI BULANAN';
       doc.text(title, 14, 18);
 
       doc.setFont('Helvetica', 'normal');
@@ -807,7 +810,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail, accessTok
             onClick={loadAttendanceData}
             disabled={isLoading}
             className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 rounded-lg text-xs font-bold border border-indigo-200 transition-all cursor-pointer disabled:opacity-50"
-            title="Ambil / Sinkronkan data kehadiran terbaru dari Google Spreadsheet"
+            title="Ambil / Sinkronkan data kehadiran terbaru dari database"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             {isLoading ? 'Menyinkronkan...' : 'Sync Manual Presensi'}

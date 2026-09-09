@@ -1,4 +1,4 @@
-// Offline Sync Orchestrator
+// Offline Sync Orchestrator for Supabase & Local DB
 import {
   getOfflineSyncQueue,
   removeQueueItem,
@@ -6,25 +6,20 @@ import {
   saveOfflineSyncQueue
 } from './offlineDb';
 import {
-  addSiswa,
-  updateSiswa,
-  addGuru,
-  updateGuru,
-  deleteRow,
-  addAuditLog,
-  addKehadiran,
-  updateKehadiran,
-  deleteKehadiran,
-  addMutasiSiswa,
-  updateMutasiSiswa,
-  deleteMutasiSiswa
-} from './sheets';
-import {
   isSupabaseConfigured,
+  upsertSiswaToSupabase,
+  deleteSiswaFromSupabase,
+  upsertGuruToSupabase,
+  deleteGuruFromSupabase,
   upsertSuratMasukToSupabase,
   upsertSuratKeluarToSupabase,
   deleteSuratMasukFromSupabase,
-  deleteSuratKeluarFromSupabase
+  deleteSuratKeluarFromSupabase,
+  upsertKehadiranToSupabase,
+  deleteKehadiranFromSupabase,
+  upsertMutasiSiswaToSupabase,
+  deleteMutasiSiswaFromSupabase,
+  addAuditLogToSupabase,
 } from './supabase';
 
 export interface SyncProgressStatus {
@@ -53,8 +48,8 @@ export function subscribeSyncProgress(listener: (status: SyncProgressStatus) => 
   return () => syncListeners.delete(listener);
 }
 
-// Process the entire sync queue
-export async function processOfflineQueue(token: string, spreadsheetId: string): Promise<{
+// Process the entire sync queue to Supabase
+export async function processOfflineQueue(token?: string | null, spreadsheetId?: string): Promise<{
   successCount: number;
   failCount: number;
   errors: string[];
@@ -65,6 +60,10 @@ export async function processOfflineQueue(token: string, spreadsheetId: string):
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return { successCount: 0, failCount: 0, errors: ['Perangkat sedang offline. Menunggu koneksi internet...'] };
+  }
+
+  if (!isSupabaseConfigured()) {
+    return { successCount: 0, failCount: 0, errors: ['Supabase belum dikonfigurasi. Perubahan disimpan di penyimpanan lokal.'] };
   }
 
   const queue = await getOfflineSyncQueue();
@@ -91,7 +90,7 @@ export async function processOfflineQueue(token: string, spreadsheetId: string):
     });
 
     try {
-      await processSingleItem(item, token, spreadsheetId);
+      await processSingleItem(item);
       await removeQueueItem(item.id);
       successCount++;
     } catch (err: any) {
@@ -120,81 +119,71 @@ export async function processOfflineQueue(token: string, spreadsheetId: string):
   return { successCount, failCount, errors };
 }
 
-// Handler for individual item execution
-async function processSingleItem(item: SyncQueueItem, token: string, spreadsheetId: string): Promise<void> {
+// Handler for individual item execution to Supabase
+async function processSingleItem(item: SyncQueueItem): Promise<void> {
   const { type, action, payload } = item;
 
   switch (type) {
     case 'siswa':
-      if (action === 'create') {
-        await addSiswa(token, spreadsheetId, payload);
-      } else if (action === 'update') {
-        await updateSiswa(token, spreadsheetId, payload);
+      if (action === 'create' || action === 'update') {
+        await upsertSiswaToSupabase(payload);
       } else if (action === 'delete') {
-        if (payload.rowNumber) {
-          await deleteRow(token, spreadsheetId, payload.sheetName || 'DATA SISWA', payload.rowNumber);
+        if (payload?.nisn) {
+          await deleteSiswaFromSupabase(payload.nisn);
         }
       }
       break;
 
     case 'guru':
-      if (action === 'create') {
-        await addGuru(token, spreadsheetId, payload);
-      } else if (action === 'update') {
-        await updateGuru(token, spreadsheetId, payload);
+      if (action === 'create' || action === 'update') {
+        await upsertGuruToSupabase(payload);
       } else if (action === 'delete') {
-        if (payload.rowNumber) {
-          await deleteRow(token, spreadsheetId, payload.sheetName || 'GURU', payload.rowNumber);
+        const id = payload?.nip || payload?.nuptk || payload?.nama;
+        if (id) {
+          await deleteGuruFromSupabase(id);
         }
       }
       break;
 
     case 'surat_masuk':
-      if (isSupabaseConfigured()) {
-        if (action === 'create' || action === 'update') {
-          await upsertSuratMasukToSupabase(payload);
-        } else if (action === 'delete') {
-          await deleteSuratMasukFromSupabase(payload.noAgenda);
-        }
+      if (action === 'create' || action === 'update') {
+        await upsertSuratMasukToSupabase(payload);
+      } else if (action === 'delete') {
+        await deleteSuratMasukFromSupabase(payload.noAgenda);
       }
       break;
 
     case 'surat_keluar':
-      if (isSupabaseConfigured()) {
-        if (action === 'create' || action === 'update') {
-          await upsertSuratKeluarToSupabase(payload);
-        } else if (action === 'delete') {
-          await deleteSuratKeluarFromSupabase(payload.noAgenda);
-        }
+      if (action === 'create' || action === 'update') {
+        await upsertSuratKeluarToSupabase(payload);
+      } else if (action === 'delete') {
+        await deleteSuratKeluarFromSupabase(payload.noAgenda);
       }
       break;
 
     case 'kehadiran':
-      if (action === 'create') {
-        await addKehadiran(token, spreadsheetId, payload);
-      } else if (action === 'update') {
-        await updateKehadiran(token, spreadsheetId, payload);
+      if (action === 'create' || action === 'update') {
+        await upsertKehadiranToSupabase(payload);
       } else if (action === 'delete') {
-        if (payload.rowNumber) {
-          await deleteKehadiran(token, spreadsheetId, payload.rowNumber);
+        const id = payload?.idLog || payload?.id;
+        if (id) {
+          await deleteKehadiranFromSupabase(id);
         }
       }
       break;
 
     case 'audit_log':
       if (action === 'create') {
-        await addAuditLog(token, spreadsheetId, payload);
+        await addAuditLogToSupabase(payload);
       }
       break;
 
     case 'mutasi_siswa':
-      if (action === 'create') {
-        await addMutasiSiswa(token, spreadsheetId, payload);
-      } else if (action === 'update') {
-        await updateMutasiSiswa(token, spreadsheetId, payload);
+      if (action === 'create' || action === 'update') {
+        await upsertMutasiSiswaToSupabase(payload);
       } else if (action === 'delete') {
-        if (payload.rowNumber) {
-          await deleteMutasiSiswa(token, spreadsheetId, payload.rowNumber);
+        if (payload?.id) {
+          await deleteMutasiSiswaFromSupabase(payload.id);
         }
       }
       break;

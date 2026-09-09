@@ -7,14 +7,12 @@ import { subscribePwaInstall, triggerPwaInstall, isRunningStandalone } from '../
 
 interface OfflineStatusBannerProps {
   token?: string | null;
-  spreadsheetId?: string;
   onSyncRequested?: () => void;
   onSyncComplete?: () => void;
 }
 
 export const OfflineStatusBanner: React.FC<OfflineStatusBannerProps> = ({
   token,
-  spreadsheetId,
   onSyncRequested,
   onSyncComplete,
 }) => {
@@ -36,9 +34,7 @@ export const OfflineStatusBanner: React.FC<OfflineStatusBannerProps> = ({
       setTimeout(() => setShowNotification(false), 4000);
 
       // Auto trigger sync if there are queued items
-      if (token && spreadsheetId) {
-        handleManualSync();
-      }
+      handleManualSync();
     };
 
     const handleOffline = () => {
@@ -77,22 +73,20 @@ export const OfflineStatusBanner: React.FC<OfflineStatusBannerProps> = ({
       unsubInstall();
       unsubSync();
     };
-  }, [token, spreadsheetId]);
+  }, []);
 
   const handleManualSync = async () => {
     if (syncStatus.isSyncing) return;
-    if (token && spreadsheetId) {
-      try {
-        const result = await processOfflineQueue(token, spreadsheetId);
-        if (result.successCount > 0) {
-          setNotificationMsg(`Berhasil menyinkronkan ${result.successCount} perubahan ke server!`);
-          setShowNotification(true);
-          setTimeout(() => setShowNotification(false), 4000);
-          if (onSyncComplete) onSyncComplete();
-        }
-      } catch (e: any) {
-        console.error('Manual sync error:', e);
+    try {
+      const result = await processOfflineQueue();
+      if (result.successCount > 0) {
+        setNotificationMsg(`Berhasil menyinkronkan ${result.successCount} perubahan ke database Supabase!`);
+        setShowNotification(true);
+        setTimeout(() => setShowNotification(false), 4000);
+        if (onSyncComplete) onSyncComplete();
       }
+    } catch (e: any) {
+      console.error('Manual sync error:', e);
     }
     if (onSyncRequested) {
       onSyncRequested();

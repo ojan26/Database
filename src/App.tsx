@@ -14,32 +14,6 @@ import {
   deleteLl1Login,
   syncUserOnLogin,
 } from './lib/firestore';
-import {
-  DEFAULT_SPREADSHEET_ID,
-  getSpreadsheetMetadata,
-  ensureRequiredSheets,
-  testAppsScriptConnection,
-  fetchSiswa,
-  fetchGuru,
-  fetchSuratMasuk,
-  fetchSuratKeluar,
-  addSiswa,
-  updateSiswa,
-  addGuru,
-  updateGuru,
-  addSuratMasuk,
-  updateSuratMasuk,
-  addSuratKeluar,
-  updateSuratKeluar,
-  deleteRow,
-  addAuditLog,
-  fetchAuditLogs,
-  clearAuditLogs,
-  fetchMutasiSiswa,
-  addMutasiSiswa,
-  updateMutasiSiswa,
-  deleteMutasiSiswa,
-} from './lib/sheets';
 import { validateData } from './utils/validation';
 import {
   isSupabaseConfigured,
@@ -52,6 +26,20 @@ import {
   deleteSuratKeluarFromSupabase,
   subscribeSuratMasukRealtime,
   subscribeSuratKeluarRealtime,
+  batchUpsertSiswaToSupabase,
+  batchUpsertGuruToSupabase,
+  fetchSiswaFromSupabase,
+  upsertSiswaToSupabase,
+  deleteSiswaFromSupabase,
+  fetchGuruFromSupabase,
+  upsertGuruToSupabase,
+  deleteGuruFromSupabase,
+  fetchMutasiSiswaFromSupabase,
+  upsertMutasiSiswaToSupabase,
+  deleteMutasiSiswaFromSupabase,
+  fetchAuditLogsFromSupabase,
+  addAuditLogToSupabase,
+  clearAuditLogsInSupabase,
 } from './lib/supabase';
 import Dashboard from './components/Dashboard';
 import SiswaTable from './components/SiswaTable';
@@ -106,22 +94,6 @@ export default function App() {
   const [needsAuth, setNeedsAuth] = useState(true);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
 
-  // Spreadsheet state
-  const [spreadsheetId, setSpreadsheetId] = useState(DEFAULT_SPREADSHEET_ID);
-  const [isEditingSheetId, setIsEditingSheetId] = useState(false);
-  const [tempSheetId, setTempSheetId] = useState(DEFAULT_SPREADSHEET_ID);
-  const [spreadsheetTitle, setSpreadsheetTitle] = useState('Memuat Spreadsheet...');
-  const [sheetMetadata, setSheetMetadata] = useState<any>(null);
-
-  // Login Connection Mode States
-  const [showLoginSettings, setShowLoginSettings] = useState(false);
-  const [loginConnMethod, setLoginConnMethod] = useState<'sheets_api' | 'apps_script'>(
-    (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
-  );
-  const [loginAppsScriptUrl, setLoginAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec'
-  );
-
   const [loginError, setLoginError] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
@@ -137,16 +109,6 @@ export default function App() {
   });
   const [isFetchingAllowedUsers, setIsFetchingAllowedUsers] = useState(false);
   const [showAndroidLogin, setShowAndroidLogin] = useState(false);
-
-  // Error recovery states
-  const [showErrorSettings, setShowErrorSettings] = useState(false);
-  const [errorAppsScriptUrl, setErrorAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec'
-  );
-
-  // Connection testing states
-  const [isTestingConn, setIsTestingConn] = useState(false);
-  const [testConnResult, setTestConnResult] = useState<{ success: boolean; message: string } | null>(null);
 
   // Core Master Data (Synchronous Instant Offline First)
   const [siswa, setSiswa] = useState<Siswa[]>(() => getOfflineStoreSync<Siswa>('siswa'));
@@ -889,20 +851,8 @@ export default function App() {
     }
   }, [user]);
 
-  // Initialize default connection settings
+  // Initialize cached users
   useEffect(() => {
-    if (!localStorage.getItem('edumaster_connection_method')) {
-      localStorage.setItem('edumaster_connection_method', 'apps_script');
-    }
-    // Explicitly update to new Apps Script URL
-    const TARGET_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec';
-    const currentStoredUrl = localStorage.getItem('edumaster_apps_script_url');
-    if (!currentStoredUrl || currentStoredUrl !== TARGET_APPS_SCRIPT_URL) {
-      localStorage.setItem('edumaster_apps_script_url', TARGET_APPS_SCRIPT_URL);
-      setLoginAppsScriptUrl(TARGET_APPS_SCRIPT_URL);
-      setErrorAppsScriptUrl(TARGET_APPS_SCRIPT_URL);
-    }
-
     // Load allowed users from cache if available, don't query Firestore when unauthenticated
     try {
       const cached = localStorage.getItem('edumaster_users');
@@ -925,13 +875,6 @@ export default function App() {
         if (offline.suratKeluar && offline.suratKeluar.length > 0) setSuratKeluar(offline.suratKeluar);
         if (offline.auditLogs && offline.auditLogs.length > 0) setAuditLogs(offline.auditLogs);
         if (offline.mutasiSiswa && offline.mutasiSiswa.length > 0) setMutasi(offline.mutasiSiswa);
-        
-        const savedTitle = localStorage.getItem('edumaster_spreadsheet_title');
-        if (savedTitle) {
-          setSpreadsheetTitle(savedTitle);
-        } else {
-          setSpreadsheetTitle('Database Sekolah (Tersimpan)');
-        }
       } catch (err) {
         console.warn('[Offline-First] Error loading initial offline state:', err);
       }
@@ -1004,49 +947,50 @@ export default function App() {
     };
   }, []);
 
-  // Load all master data from Google Sheets manually (with Offline Persistence)
+  // Load all master data from Supabase (with Offline Persistence)
   const loadAllData = async () => {
-    if (!token) return;
     setIsDataLoading(true);
     setErrorMessage(null);
     setSyncMessage('L O A D I N G . . .');
 
     try {
-      // Step A: Fetch & Validate Spreadsheet Metadata
-      let meta = await getSpreadsheetMetadata(token, spreadsheetId);
-      setSpreadsheetTitle(meta.title);
-      localStorage.setItem('edumaster_spreadsheet_title', meta.title);
-
-      // Step B: Ensure the "SISWA", "GURU", "SURAT_MASUK", "SURAT_KELUAR", and "MUTASI_SISWA" sheets exist
-      meta = await ensureRequiredSheets(token, spreadsheetId, meta);
-      setSheetMetadata(meta);
-
-      // Step C: Fetch rows and map them
-      const [siswaList, guruList, auditLogList, mutasiList] = await Promise.all([
-        fetchSiswa(token, spreadsheetId),
-        fetchGuru(token, spreadsheetId),
-        fetchAuditLogs(token, spreadsheetId),
-        fetchMutasiSiswa(token, spreadsheetId),
-      ]);
-
+      let siswaList: Siswa[] = [];
+      let guruList: Guru[] = [];
+      let auditLogList: AuditLog[] = [];
+      let mutasiList: MutasiSiswaType[] = [];
       let finalSuratMasuk: SuratMasuk[] = [];
       let finalSuratKeluar: SuratKeluar[] = [];
 
       if (isSupabaseConfigured()) {
         try {
-          finalSuratMasuk = await fetchSuratMasukFromSupabase();
-          finalSuratKeluar = await fetchSuratKeluarFromSupabase();
-        } catch (err: any) {
-          if (err?.code === 'TABLE_NOT_FOUND' || err?.message?.includes('TABLE_NOT_FOUND')) {
-            console.warn('Tabel surat_masuk atau surat_keluar belum dibuat di Supabase.');
-            setErrorMessage('Tabel surat_masuk/surat_keluar belum dibuat di Supabase! Harap jalankan script SQL Setup di menu Tabungan.');
-          } else {
-            console.error('Failed to load letters from Supabase:', err);
-            setErrorMessage(`Gagal memuat agenda surat dari Supabase: ${err.message || err}`);
-          }
+          const [s, g, a, m, sm, sk] = await Promise.all([
+            fetchSiswaFromSupabase(),
+            fetchGuruFromSupabase(),
+            fetchAuditLogsFromSupabase(),
+            fetchMutasiSiswaFromSupabase(),
+            fetchSuratMasukFromSupabase(),
+            fetchSuratKeluarFromSupabase(),
+          ]);
+          siswaList = s || [];
+          guruList = g || [];
+          auditLogList = a || [];
+          mutasiList = m || [];
+          finalSuratMasuk = sm || [];
+          finalSuratKeluar = sk || [];
+        } catch (supaErr: any) {
+          console.warn('Supabase fetch error, will fallback to local cache:', supaErr);
         }
-      } else {
-        setErrorMessage('Peringatan: Supabase belum dikonfigurasi. Agenda Surat Masuk & Keluar hanya disimpan ke Supabase.');
+      }
+
+      // If empty from Supabase, load from local offline cache
+      if (siswaList.length === 0 && guruList.length === 0) {
+        const offline = await loadInitialOfflineState();
+        if (offline.siswa && offline.siswa.length > 0) siswaList = offline.siswa;
+        if (offline.guru && offline.guru.length > 0) guruList = offline.guru;
+        if (offline.suratMasuk && offline.suratMasuk.length > 0) finalSuratMasuk = offline.suratMasuk;
+        if (offline.suratKeluar && offline.suratKeluar.length > 0) finalSuratKeluar = offline.suratKeluar;
+        if (offline.auditLogs && offline.auditLogs.length > 0) auditLogList = offline.auditLogs;
+        if (offline.mutasiSiswa && offline.mutasiSiswa.length > 0) mutasiList = offline.mutasiSiswa;
       }
 
       setSiswa(siswaList);
@@ -1084,7 +1028,6 @@ export default function App() {
       }
       setSyncMessage('Mode Offline: Memuat database tersimpan di perangkat.');
       setTimeout(() => setSyncMessage(null), 3500);
-      setSpreadsheetTitle('Database Lokal (Offline)');
     } finally {
       setIsDataLoading(false);
     }
@@ -1097,14 +1040,10 @@ export default function App() {
       return;
     }
 
-    const token = localStorage.getItem('edumaster_oauth_token');
-    const spreadsheetId = localStorage.getItem('edumaster_spreadsheet_id');
-    if (!token || !spreadsheetId) return;
-
     try {
-      await clearAuditLogs(token, spreadsheetId);
-      const updatedLogs = await fetchAuditLogs(token, spreadsheetId);
-      setAuditLogs(updatedLogs);
+      await clearAuditLogsInSupabase();
+      setAuditLogs([]);
+      saveOfflineStore('audit_logs', [], 'timestamp').catch(() => {});
     } catch (err: any) {
       console.error(err);
       throw err;
@@ -1129,7 +1068,7 @@ export default function App() {
     }
   };
 
-  // 4. CRUD operations for Siswa (Students) - Offline-First
+  // 4. CRUD operations for Siswa (Students) - Supabase & Offline-First
   const handleAddSiswa = async (student: Siswa) => {
     if (currentUserRole === 'Guru') {
       alert('Akun Guru hanya diizinkan untuk melihat/membaca data siswa!');
@@ -1141,8 +1080,7 @@ export default function App() {
     const updatedSiswa = [...siswa, studentWithRow];
 
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
-    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
 
     if (!canExecuteOnline) {
       // Offline fallback: Save locally and queue for sync
@@ -1155,7 +1093,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem (Offline)',
         action: 'TAMBAH',
         category: 'SISWA',
-        detail: `[Offline] Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
+        details: `[Offline] Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Siswa disimpan di perangkat (Offline). Akan otomatis disinkronkan saat terhubung!');
@@ -1165,16 +1103,14 @@ export default function App() {
     }
 
     try {
-      await addSiswa(token || '', spreadsheetId, student);
-      if (token) {
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'TAMBAH',
-          category: 'SISWA',
-          detail: `Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
-        });
-      }
+      await upsertSiswaToSupabase(student);
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'TAMBAH',
+        category: 'SISWA',
+        details: `Menambahkan siswa baru: ${student.nama} (NISN: ${student.nisn || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Add Siswa online failed, saving offline:', err);
@@ -1197,8 +1133,7 @@ export default function App() {
     setIsDataLoading(true);
     const updatedSiswa = siswa.map(s => s.nisn === student.nisn ? { ...student, rowNumber: s.rowNumber } : s);
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
-    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
 
     if (!canExecuteOnline) {
       setSiswa(updatedSiswa);
@@ -1210,7 +1145,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem (Offline)',
         action: 'UBAH',
         category: 'SISWA',
-        detail: `[Offline] Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+        details: `[Offline] Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Perubahan siswa disimpan di perangkat (Offline).');
@@ -1220,16 +1155,14 @@ export default function App() {
     }
 
     try {
-      await updateSiswa(token || '', spreadsheetId, student);
-      if (token) {
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'UBAH',
-          category: 'SISWA',
-          detail: `Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
-        });
-      }
+      await upsertSiswaToSupabase(student);
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'UBAH',
+        category: 'SISWA',
+        details: `Memperbarui data siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Update Siswa online failed, saving offline:', err);
@@ -1252,8 +1185,7 @@ export default function App() {
     setIsDataLoading(true);
     const updatedSiswa = siswa.filter(s => s.nisn !== student.nisn);
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
-    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
 
     if (!canExecuteOnline) {
       setSiswa(updatedSiswa);
@@ -1265,7 +1197,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem (Offline)',
         action: 'HAPUS',
         category: 'SISWA',
-        detail: `[Offline] Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+        details: `[Offline] Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Siswa dihapus dari penyimpanan perangkat (Offline).');
@@ -1274,36 +1206,15 @@ export default function App() {
       return;
     }
 
-    const siswaSheet = sheetMetadata?.sheets?.find(
-      (s: any) =>
-        s.title.toUpperCase() === 'DATA SISWA' ||
-        s.title.toUpperCase() === 'DATA_SISWA' ||
-        s.title.toUpperCase() === 'SISWA'
-    );
-
     try {
-      const sheetId = siswaSheet ? siswaSheet.id : 0;
-      const sheetTitle = siswaSheet ? siswaSheet.title : 'DATA SISWA';
-      let rowNum = student.rowNumber;
-      if (!rowNum) {
-        const foundIdx = siswa.findIndex(s => (student.nisn && s.nisn === student.nisn) || s.nama.toLowerCase() === student.nama.toLowerCase());
-        if (foundIdx !== -1) {
-          rowNum = siswa[foundIdx].rowNumber || (foundIdx + 2);
-        }
-      }
-
-      if (rowNum) {
-        await deleteRow(token || '', spreadsheetId, sheetId, rowNum, sheetTitle);
-      }
-      if (token) {
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: user?.email || 'Sistem',
-          action: 'HAPUS',
-          category: 'SISWA',
-          detail: `Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
-        });
-      }
+      await deleteSiswaFromSupabase(student.nisn);
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'HAPUS',
+        category: 'SISWA',
+        details: `Menghapus siswa: ${student.nama} (NISN: ${student.nisn || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Delete Siswa online failed, saving offline:', err);
@@ -1317,7 +1228,7 @@ export default function App() {
     }
   };
 
-  // 5. CRUD operations for Guru (Teachers) - Offline-First
+  // 5. CRUD operations for Guru (Teachers) - Supabase & Offline-First
   const handleAddGuru = async (teacher: Guru) => {
     if (currentUserRole === 'Guru') {
       alert('Akun Guru hanya diizinkan untuk melihat/membaca data guru!');
@@ -1328,8 +1239,9 @@ export default function App() {
     const teacherWithRow = { ...teacher, rowNumber: teacher.rowNumber || guru.length + 2 };
     const updatedGuru = [...guru, teacherWithRow];
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
 
-    if (!isOnline || !token) {
+    if (!canExecuteOnline) {
       setGuru(updatedGuru);
       await saveOfflineStore('guru', updatedGuru, 'nip');
       await enqueueOfflineAction({ type: 'guru', action: 'create', payload: teacher });
@@ -1339,7 +1251,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem (Offline)',
         action: 'TAMBAH',
         category: 'GURU',
-        detail: `[Offline] Menambahkan guru baru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        details: `[Offline] Menambahkan guru baru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Guru disimpan di perangkat (Offline).');
@@ -1349,13 +1261,13 @@ export default function App() {
     }
 
     try {
-      await addGuru(token, spreadsheetId, teacher);
-      await addAuditLog(token, spreadsheetId, {
+      await upsertGuruToSupabase(teacher);
+      await addAuditLogToSupabase({
         timestamp: new Date().toISOString(),
         userEmail: user?.email || 'Sistem',
         action: 'TAMBAH',
         category: 'GURU',
-        detail: `Menambahkan guru baru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        details: `Menambahkan guru baru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
       });
       await loadAllData();
     } catch (err: any) {
@@ -1377,10 +1289,16 @@ export default function App() {
     }
 
     setIsDataLoading(true);
-    const updatedGuru = guru.map(g => g.nip === teacher.nip ? { ...teacher, rowNumber: g.rowNumber } : g);
+    const updatedGuru = guru.map(g => {
+      const isMatch = (teacher.rowNumber && g.rowNumber === teacher.rowNumber) ||
+        (teacher.nip && teacher.nip !== '-' && g.nip === teacher.nip) ||
+        (g.nama.toLowerCase() === teacher.nama.toLowerCase());
+      return isMatch ? { ...g, ...teacher, rowNumber: g.rowNumber || teacher.rowNumber } : g;
+    });
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
 
-    if (!isOnline || !token) {
+    if (!canExecuteOnline) {
       setGuru(updatedGuru);
       await saveOfflineStore('guru', updatedGuru, 'nip');
       await enqueueOfflineAction({ type: 'guru', action: 'update', payload: teacher });
@@ -1390,7 +1308,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem (Offline)',
         action: 'UBAH',
         category: 'GURU',
-        detail: `[Offline] Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        details: `[Offline] Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Perubahan data guru disimpan di perangkat (Offline).');
@@ -1400,13 +1318,13 @@ export default function App() {
     }
 
     try {
-      await updateGuru(token, spreadsheetId, teacher);
-      await addAuditLog(token, spreadsheetId, {
+      await upsertGuruToSupabase(teacher);
+      await addAuditLogToSupabase({
         timestamp: new Date().toISOString(),
         userEmail: user?.email || 'Sistem',
         action: 'UBAH',
         category: 'GURU',
-        detail: `Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        details: `Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
       });
       await loadAllData();
     } catch (err: any) {
@@ -1428,10 +1346,19 @@ export default function App() {
     }
 
     setIsDataLoading(true);
-    const updatedGuru = guru.filter(g => g.nip !== teacher.nip);
+    const updatedGuru = guru.filter(g => {
+      if (teacher.rowNumber && g.rowNumber) {
+        return g.rowNumber !== teacher.rowNumber;
+      }
+      if (teacher.nip && teacher.nip !== '-' && g.nip && g.nip !== '-') {
+        return g.nip !== teacher.nip;
+      }
+      return g.nama.toLowerCase() !== teacher.nama.toLowerCase();
+    });
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
 
-    if (!isOnline || !token || !sheetMetadata) {
+    if (!canExecuteOnline) {
       setGuru(updatedGuru);
       await saveOfflineStore('guru', updatedGuru, 'nip');
       await enqueueOfflineAction({ type: 'guru', action: 'delete', payload: { ...teacher, sheetName: 'GURU' } });
@@ -1441,7 +1368,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem (Offline)',
         action: 'HAPUS',
         category: 'GURU',
-        detail: `[Offline] Menghapus guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        details: `[Offline] Menghapus guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Data guru dihapus dari penyimpanan perangkat (Offline).');
@@ -1450,18 +1377,14 @@ export default function App() {
       return;
     }
 
-    const guruSheet = sheetMetadata?.sheets?.find((s: any) => s.title === 'GURU');
-
     try {
-      if (guruSheet && teacher.rowNumber) {
-        await deleteRow(token, spreadsheetId, guruSheet.id, teacher.rowNumber);
-      }
-      await addAuditLog(token, spreadsheetId, {
+      await deleteGuruFromSupabase(teacher.nip);
+      await addAuditLogToSupabase({
         timestamp: new Date().toISOString(),
         userEmail: user?.email || 'Sistem',
         action: 'HAPUS',
         category: 'GURU',
-        detail: `Menghapus guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        details: `Menghapus guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
       });
       await loadAllData();
     } catch (err: any) {
@@ -1474,6 +1397,122 @@ export default function App() {
     } finally {
       setIsDataLoading(false);
     }
+  };
+
+  // Batch Import operations for Siswa (Students) - Supabase & Offline-First
+  const handleBatchImportSiswa = async (importedStudents: Siswa[], mode: 'skip' | 'update') => {
+    if (currentUserRole === 'Guru') {
+      alert('Akun Guru hanya diizinkan untuk melihat/membaca data siswa!');
+      return;
+    }
+
+    setIsDataLoading(true);
+
+    let newSiswaList = [...siswa];
+    for (const student of importedStudents) {
+      const existingIdx = newSiswaList.findIndex((s) => s.nisn === student.nisn);
+      if (existingIdx !== -1) {
+        if (mode === 'update') {
+          newSiswaList[existingIdx] = {
+            ...newSiswaList[existingIdx],
+            ...student,
+          };
+        }
+      } else {
+        newSiswaList.push({
+          ...student,
+          rowNumber: newSiswaList.length + 2,
+        });
+      }
+    }
+
+    setSiswa(newSiswaList);
+    await saveOfflineStore('siswa', newSiswaList, 'nisn');
+
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
+
+    if (canExecuteOnline) {
+      try {
+        await batchUpsertSiswaToSupabase(importedStudents);
+        await addAuditLogToSupabase({
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'IMPORT',
+          category: 'SISWA',
+          details: `[Import Excel] Mengimpor ${importedStudents.length} siswa ke database (Mode: ${mode})`,
+        });
+        await loadAllData();
+      } catch (err: any) {
+        console.warn('[Batch Import Siswa] Error uploading to Supabase:', err);
+        setSyncMessage('Data disimpan lokal. Akan disinkronkan saat koneksi stabil.');
+        setTimeout(() => setSyncMessage(null), 4000);
+      }
+    } else {
+      setSyncMessage('Data siswa disimpan lokal (Offline). Akan disinkronkan saat terhubung kembali.');
+      setTimeout(() => setSyncMessage(null), 4000);
+    }
+
+    setIsDataLoading(false);
+  };
+
+  // Batch Import operations for Guru (Teachers) - Supabase & Offline-First
+  const handleBatchImportGuru = async (importedTeachers: Guru[], mode: 'skip' | 'update') => {
+    if (currentUserRole === 'Guru') {
+      alert('Akun Guru hanya diizinkan untuk melihat/membaca data guru!');
+      return;
+    }
+
+    setIsDataLoading(true);
+
+    let newGuruList = [...guru];
+    for (const teacher of importedTeachers) {
+      const existingIdx = newGuruList.findIndex(
+        (g) => (g.nip !== '-' && g.nip === teacher.nip) || g.nama.toLowerCase() === teacher.nama.toLowerCase()
+      );
+      if (existingIdx !== -1) {
+        if (mode === 'update') {
+          newGuruList[existingIdx] = {
+            ...newGuruList[existingIdx],
+            ...teacher,
+          };
+        }
+      } else {
+        newGuruList.push({
+          ...teacher,
+          rowNumber: newGuruList.length + 2,
+        });
+      }
+    }
+
+    setGuru(newGuruList);
+    await saveOfflineStore('guru', newGuruList, 'nip');
+
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
+
+    if (canExecuteOnline) {
+      try {
+        await batchUpsertGuruToSupabase(importedTeachers);
+        await addAuditLogToSupabase({
+          timestamp: new Date().toISOString(),
+          userEmail: user?.email || 'Sistem',
+          action: 'IMPORT',
+          category: 'GURU',
+          details: `[Import Excel] Mengimpor ${importedTeachers.length} guru/PTK ke database (Mode: ${mode})`,
+        });
+        await loadAllData();
+      } catch (err: any) {
+        console.warn('[Batch Import Guru] Error uploading to Supabase:', err);
+        setSyncMessage('Data guru disimpan lokal. Akan disinkronkan saat koneksi stabil.');
+        setTimeout(() => setSyncMessage(null), 4000);
+      }
+    } else {
+      setSyncMessage('Data guru disimpan lokal (Offline). Akan disinkronkan saat terhubung kembali.');
+      setTimeout(() => setSyncMessage(null), 4000);
+    }
+
+    setIsDataLoading(false);
   };
 
   // 5.5. CRUD operations for Surat Masuk (Incoming Mail) - Offline-First
@@ -1496,7 +1535,7 @@ export default function App() {
         userEmail: userEmail,
         action: 'TAMBAH',
         category: 'SURAT_MASUK',
-        detail: `[Offline] Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        details: `[Offline] Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Surat Masuk tersimpan di perangkat (Offline).');
@@ -1507,19 +1546,13 @@ export default function App() {
 
     try {
       await upsertSuratMasukToSupabase(suratWithCreator);
-      if (token) {
-        try {
-          await addAuditLog(token, spreadsheetId, {
-            timestamp: new Date().toISOString(),
-            userEmail: userEmail,
-            action: 'TAMBAH',
-            category: 'SURAT_MASUK',
-            detail: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-          });
-        } catch (err) {
-          console.warn("Gagal mencatat audit log ke Google Sheets:", err);
-        }
-      }
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'TAMBAH',
+        category: 'SURAT_MASUK',
+        details: `Menambahkan surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Add Surat Masuk online failed, saving offline:', err);
@@ -1556,7 +1589,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem',
         action: 'UBAH',
         category: 'SURAT_MASUK',
-        detail: `[Offline] Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        details: `[Offline] Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Perubahan Surat Masuk disimpan di perangkat (Offline).');
@@ -1567,19 +1600,13 @@ export default function App() {
 
     try {
       await upsertSuratMasukToSupabase(surat);
-      if (token) {
-        try {
-          await addAuditLog(token, spreadsheetId, {
-            timestamp: new Date().toISOString(),
-            userEmail: user?.email || 'Sistem',
-            action: 'UBAH',
-            category: 'SURAT_MASUK',
-            detail: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-          });
-        } catch (err) {
-          console.warn("Gagal memperbarui audit log di Google Sheets:", err);
-        }
-      }
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'UBAH',
+        category: 'SURAT_MASUK',
+        details: `Memperbarui data surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Update Surat Masuk online failed, saving offline:', err);
@@ -1616,7 +1643,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem',
         action: 'HAPUS',
         category: 'SURAT_MASUK',
-        detail: `[Offline] Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        details: `[Offline] Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Surat Masuk dihapus dari penyimpanan perangkat (Offline).');
@@ -1627,19 +1654,13 @@ export default function App() {
 
     try {
       await deleteSuratMasukFromSupabase(surat.noAgenda);
-      if (token) {
-        try {
-          await addAuditLog(token, spreadsheetId, {
-            timestamp: new Date().toISOString(),
-            userEmail: user?.email || 'Sistem',
-            action: 'HAPUS',
-            category: 'SURAT_MASUK',
-            detail: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-          });
-        } catch (err) {
-          console.warn("Gagal mencatat audit log di Google Sheets:", err);
-        }
-      }
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'HAPUS',
+        category: 'SURAT_MASUK',
+        details: `Menghapus surat masuk: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Delete Surat Masuk online failed, saving offline:', err);
@@ -1673,7 +1694,7 @@ export default function App() {
         userEmail: userEmail,
         action: 'TAMBAH',
         category: 'SURAT_KELUAR',
-        detail: `[Offline] Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        details: `[Offline] Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Surat Keluar tersimpan di perangkat (Offline).');
@@ -1684,19 +1705,13 @@ export default function App() {
 
     try {
       await upsertSuratKeluarToSupabase(suratWithCreator);
-      if (token) {
-        try {
-          await addAuditLog(token, spreadsheetId, {
-            timestamp: new Date().toISOString(),
-            userEmail: user?.email || 'Sistem',
-            action: 'TAMBAH',
-            category: 'SURAT_KELUAR',
-            detail: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-          });
-        } catch (err) {
-          console.warn("Gagal mencatat audit log ke Google Sheets:", err);
-        }
-      }
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'TAMBAH',
+        category: 'SURAT_KELUAR',
+        details: `Menambahkan surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Add Surat Keluar online failed, saving offline:', err);
@@ -1733,7 +1748,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem',
         action: 'UBAH',
         category: 'SURAT_KELUAR',
-        detail: `[Offline] Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        details: `[Offline] Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Perubahan Surat Keluar disimpan di perangkat (Offline).');
@@ -1744,19 +1759,13 @@ export default function App() {
 
     try {
       await upsertSuratKeluarToSupabase(surat);
-      if (token) {
-        try {
-          await addAuditLog(token, spreadsheetId, {
-            timestamp: new Date().toISOString(),
-            userEmail: user?.email || 'Sistem',
-            action: 'UBAH',
-            category: 'SURAT_KELUAR',
-            detail: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-          });
-        } catch (err) {
-          console.warn("Gagal memperbarui audit log di Google Sheets:", err);
-        }
-      }
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'UBAH',
+        category: 'SURAT_KELUAR',
+        details: `Memperbarui data surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Update Surat Keluar online failed, saving offline:', err);
@@ -1793,7 +1802,7 @@ export default function App() {
         userEmail: user?.email || 'Sistem',
         action: 'HAPUS',
         category: 'SURAT_KELUAR',
-        detail: `[Offline] Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+        details: `[Offline] Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Surat Keluar dihapus dari penyimpanan perangkat (Offline).');
@@ -1804,19 +1813,13 @@ export default function App() {
 
     try {
       await deleteSuratKeluarFromSupabase(surat.noAgenda);
-      if (token) {
-        try {
-          await addAuditLog(token, spreadsheetId, {
-            timestamp: new Date().toISOString(),
-            userEmail: user?.email || 'Sistem',
-            action: 'HAPUS',
-            category: 'SURAT_KELUAR',
-            detail: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
-          });
-        } catch (err) {
-          console.warn("Gagal mencatat audit log di Google Sheets:", err);
-        }
-      }
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: user?.email || 'Sistem',
+        action: 'HAPUS',
+        category: 'SURAT_KELUAR',
+        details: `Menghapus surat keluar: ${surat.perihal} (No: ${surat.noSurat || '-'}, Agenda: ${surat.noAgenda || '-'})`,
+      });
       await loadAllData();
     } catch (err: any) {
       console.warn('[Offline Fallback] Delete Surat Keluar online failed, saving offline:', err);
@@ -1830,7 +1833,7 @@ export default function App() {
     }
   };
 
-  // 5.7. CRUD operations for Mutasi Siswa (Student Transfers) - Offline-First & Google Sheets
+  // 5.7. CRUD operations for Mutasi Siswa (Student Transfers) - Offline-First & Supabase
   const handleAddMutasi = async (record: MutasiSiswaType) => {
     setIsDataLoading(true);
     const userEmail = user?.email || currentUserObj?.name || 'Petugas';
@@ -1838,8 +1841,7 @@ export default function App() {
     const recordWithRow = { ...recordWithOfficer, rowNumber: recordWithOfficer.rowNumber || mutasi.length + 2 };
     const updatedMutasi = [recordWithRow, ...mutasi.filter(m => m.id !== record.id)];
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
-    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
 
     if (!canExecuteOnline) {
       setMutasi(updatedMutasi);
@@ -1851,7 +1853,7 @@ export default function App() {
         userEmail: userEmail,
         action: 'TAMBAH',
         category: 'MUTASI_SISWA',
-        detail: `[Offline] Mutasi ${record.tipe}: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+        details: `[Offline] Mutasi ${record.tipe}: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Data mutasi disimpan di perangkat (Offline).');
@@ -1861,18 +1863,16 @@ export default function App() {
     }
 
     try {
-      await addMutasiSiswa(token || '', spreadsheetId, recordWithOfficer);
-      if (token) {
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: userEmail,
-          action: 'TAMBAH',
-          category: 'MUTASI_SISWA',
-          detail: `Mutasi ${record.tipe}: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
-        });
-      }
+      await upsertMutasiSiswaToSupabase(recordWithOfficer);
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'TAMBAH',
+        category: 'MUTASI_SISWA',
+        details: `Mutasi ${record.tipe}: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+      });
       await loadAllData();
-      setSyncMessage('Data mutasi berhasil disimpan ke Google Sheets!');
+      setSyncMessage('Data mutasi berhasil disimpan!');
       setTimeout(() => setSyncMessage(null), 3000);
     } catch (err: any) {
       console.warn('[Offline Fallback] Add Mutasi online failed, saving offline:', err);
@@ -1891,8 +1891,7 @@ export default function App() {
     const userEmail = user?.email || currentUserObj?.name || 'Petugas';
     const updatedMutasi = mutasi.map(m => m.id === record.id ? { ...record, rowNumber: m.rowNumber } : m);
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
-    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
 
     if (!canExecuteOnline) {
       setMutasi(updatedMutasi);
@@ -1904,7 +1903,7 @@ export default function App() {
         userEmail: userEmail,
         action: 'UBAH',
         category: 'MUTASI_SISWA',
-        detail: `[Offline] Memperbarui mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+        details: `[Offline] Memperbarui mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Perubahan mutasi disimpan di perangkat (Offline).');
@@ -1914,18 +1913,16 @@ export default function App() {
     }
 
     try {
-      await updateMutasiSiswa(token || '', spreadsheetId, record);
-      if (token) {
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: userEmail,
-          action: 'UBAH',
-          category: 'MUTASI_SISWA',
-          detail: `Memperbarui mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
-        });
-      }
+      await upsertMutasiSiswaToSupabase(record);
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'UBAH',
+        category: 'MUTASI_SISWA',
+        details: `Memperbarui mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+      });
       await loadAllData();
-      setSyncMessage('Perubahan mutasi berhasil diperbarui di Google Sheets!');
+      setSyncMessage('Perubahan mutasi berhasil diperbarui!');
       setTimeout(() => setSyncMessage(null), 3000);
     } catch (err: any) {
       console.warn('[Offline Fallback] Update Mutasi online failed, saving offline:', err);
@@ -1944,8 +1941,7 @@ export default function App() {
     const userEmail = user?.email || currentUserObj?.name || 'Petugas';
     const updatedMutasi = mutasi.filter(m => m.id !== record.id);
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
-    const canExecuteOnline = isOnline && (token || connectionMethod === 'apps_script');
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
 
     if (!canExecuteOnline) {
       setMutasi(updatedMutasi);
@@ -1957,7 +1953,7 @@ export default function App() {
         userEmail: userEmail,
         action: 'HAPUS',
         category: 'MUTASI_SISWA',
-        detail: `[Offline] Menghapus riwayat mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+        details: `[Offline] Menghapus riwayat mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
       setSyncMessage('Riwayat mutasi dihapus dari perangkat (Offline).');
@@ -1967,28 +1963,16 @@ export default function App() {
     }
 
     try {
-      let rowNum = record.rowNumber;
-      if (!rowNum) {
-        const foundIdx = mutasi.findIndex(m => m.id === record.id);
-        if (foundIdx !== -1) {
-          rowNum = mutasi[foundIdx].rowNumber || (foundIdx + 2);
-        }
-      }
-
-      if (rowNum) {
-        await deleteMutasiSiswa(token || '', spreadsheetId, rowNum);
-      }
-      if (token) {
-        await addAuditLog(token, spreadsheetId, {
-          timestamp: new Date().toISOString(),
-          userEmail: userEmail,
-          action: 'HAPUS',
-          category: 'MUTASI_SISWA',
-          detail: `Menghapus riwayat mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
-        });
-      }
+      await deleteMutasiSiswaFromSupabase(record.id);
+      await addAuditLogToSupabase({
+        timestamp: new Date().toISOString(),
+        userEmail: userEmail,
+        action: 'HAPUS',
+        category: 'MUTASI_SISWA',
+        details: `Menghapus riwayat mutasi: ${record.namaSiswa} (NISN: ${record.nisn || '-'})`,
+      });
       await loadAllData();
-      setSyncMessage('Riwayat mutasi berhasil dihapus dari Google Sheets!');
+      setSyncMessage('Riwayat mutasi berhasil dihapus!');
       setTimeout(() => setSyncMessage(null), 3000);
     } catch (err: any) {
       console.warn('[Offline Fallback] Delete Mutasi online failed, saving offline:', err);
@@ -2038,9 +2022,7 @@ export default function App() {
   const handleLogin = async () => {
     try {
       setLoginError(null);
-      const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
-      const withScopes = connectionMethod === 'sheets_api';
-      const result = await googleSignIn(withScopes);
+      const result = await googleSignIn();
       if (result && result.user && result.user.email) {
         setIsAuthChecking(true);
         // Validate user via Firestore collection check
@@ -2249,48 +2231,6 @@ export default function App() {
     }
   };
 
-  const handleTestLoginConnection = async () => {
-    setIsTestingConn(true);
-    setTestConnResult(null);
-    try {
-      const res = await testAppsScriptConnection(loginAppsScriptUrl);
-      if (res.success) {
-        setTestConnResult({ success: true, message: `Sukses! Terhubung ke: "${res.title}"` });
-      } else {
-        setTestConnResult({ success: false, message: res.error || 'Gagal terhubung.' });
-      }
-    } catch (err: any) {
-      setTestConnResult({ success: false, message: err.message || 'Gagal terhubung.' });
-    } finally {
-      setIsTestingConn(false);
-    }
-  };
-
-  const handleSaveLoginSettings = () => {
-    const trimmedUrl = loginAppsScriptUrl.trim();
-    if (loginConnMethod === 'apps_script') {
-      if (!trimmedUrl) {
-        alert('URL Google Apps Script tidak boleh kosong jika menggunakan mode Apps Script.');
-        return;
-      }
-      if (!trimmedUrl.startsWith('https://script.google.com/')) {
-        alert('Format URL tidak valid. Pastikan URL dimulai dengan https://script.google.com/');
-        return;
-      }
-      if (!trimmedUrl.endsWith('/exec')) {
-        const confirmSave = window.confirm(
-          'Peringatan: URL Web App Google Apps Script biasanya berakhiran dengan "/exec".\n\n' +
-          'Apakah Anda yakin URL ini sudah benar?'
-        );
-        if (!confirmSave) return;
-      }
-    }
-    localStorage.setItem('edumaster_connection_method', loginConnMethod);
-    localStorage.setItem('edumaster_apps_script_url', trimmedUrl);
-    alert('Pengaturan koneksi berhasil disimpan!');
-    setShowLoginSettings(false);
-  };
-
   // Logout handler
   const handleLogout = () => {
     setShowLogoutConfirm(true);
@@ -2316,13 +2256,6 @@ export default function App() {
     setSuratKeluar([]);
   };
 
-  // Custom Spreadsheet ID switch submit
-  const handleSaveSheetId = () => {
-    if (tempSheetId.trim() === '') return;
-    setSpreadsheetId(tempSheetId.trim());
-    setIsEditingSheetId(false);
-  };
-
   // If Auth states are still loading
   if (isAuthChecking) {
     return (
@@ -2337,16 +2270,6 @@ export default function App() {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex flex-col items-center justify-center p-6 text-white">
         <div className="max-w-md w-full bg-slate-900/40 border border-slate-800/80 rounded-3xl p-8 shadow-2xl backdrop-blur-md space-y-6 text-center relative overflow-hidden">
-          {/* Subtle Advanced Connection Settings Trigger */}
-          <button
-            type="button"
-            onClick={() => setShowLoginSettings(!showLoginSettings)}
-            className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-500 hover:text-indigo-400 hover:bg-slate-800/60 transition-all cursor-pointer"
-            title="Pengaturan Koneksi"
-          >
-            <Settings size={14} className={showLoginSettings ? 'text-indigo-400' : ''} />
-          </button>
-
           <div className="space-y-2">
             <div className="inline-flex mb-4 overflow-hidden rounded-full shadow-2xl shadow-indigo-950/60 ring-4 ring-slate-800/50 cursor-pointer" title="Klik 2x untuk Masuk Android/Mobile">
               <img 
@@ -2364,82 +2287,6 @@ export default function App() {
               Sistem Pengelolaan Database Sekolah Terpadu (Siswa & Guru)
             </p>
           </div>
-
-          {showLoginSettings && (
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-left space-y-4">
-              <div className="space-y-2">
-                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Pilih Metode Database</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setLoginConnMethod('apps_script')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
-                      loginConnMethod === 'apps_script'
-                        ? 'border-indigo-500 bg-indigo-500/10 text-white'
-                        : 'border-slate-800 bg-transparent text-slate-400 hover:bg-slate-800'
-                    }`}
-                  >
-                    Apps Script
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLoginConnMethod('sheets_api')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
-                      loginConnMethod === 'sheets_api'
-                        ? 'border-indigo-500 bg-indigo-500/10 text-white'
-                        : 'border-slate-800 bg-transparent text-slate-400 hover:bg-slate-800'
-                    }`}
-                  >
-                    Direct Sheets API
-                  </button>
-                </div>
-              </div>
-
-              {loginConnMethod === 'apps_script' && (
-                <div className="space-y-3">
-                  <div className="space-y-2">
-                    <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider">Google Apps Script Web App URL</label>
-                    <input
-                      type="text"
-                      value={loginAppsScriptUrl}
-                      onChange={(e) => setLoginAppsScriptUrl(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
-                      placeholder="https://script.google.com/macros/s/.../exec"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleTestLoginConnection}
-                    disabled={isTestingConn}
-                    className="w-full py-1.5 px-3 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-800 text-slate-300 rounded-xl text-[10px] font-extrabold tracking-wider uppercase transition-all cursor-pointer border border-slate-700/50 flex items-center justify-center gap-2"
-                  >
-                    {isTestingConn ? 'Menguji Koneksi...' : '🔍 Uji Hubungan Script'}
-                  </button>
-
-                  {testConnResult && (
-                    <div className={`p-3 rounded-xl text-[11px] leading-relaxed border ${
-                      testConnResult.success 
-                        ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' 
-                        : 'bg-rose-500/10 border-rose-500/20 text-rose-300'
-                    }`}>
-                      <div className="font-extrabold uppercase text-[9px] tracking-wider mb-1">
-                        {testConnResult.success ? '✓ Koneksi Sukses' : '✗ Koneksi Gagal'}
-                      </div>
-                      <span className="whitespace-pre-line">{testConnResult.message}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={handleSaveLoginSettings}
-                className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
-              >
-                Simpan & Pasang Koneksi
-              </button>
-            </div>
-          )}
 
           {/* Android Mobile / Direct Login Section */}
           {showAndroidLogin && (
@@ -3052,7 +2899,6 @@ export default function App() {
         {/* Offline and Sync notification status banner */}
         <OfflineStatusBanner 
           token={token} 
-          spreadsheetId={spreadsheetId} 
           onSyncRequested={loadAllData} 
           onSyncComplete={loadAllData} 
         />
@@ -3190,12 +3036,12 @@ export default function App() {
             )}
             {errorMessage && (
               <div className="space-y-3">
-                <div className="p-4 bg-rose-50 text-rose-800 border border-rose-150 rounded-2xl text-xs shadow-xs space-y-4">
+                <div className="p-4 bg-rose-50 text-rose-800 border border-rose-200 rounded-2xl text-xs shadow-xs space-y-4">
                   <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
                     <div className="flex items-start gap-2.5">
                       <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
                       <div className="space-y-1">
-                        <span className="font-extrabold text-sm block text-rose-950">Gagal Sinkronisasi Google Sheets</span>
+                        <span className="font-extrabold text-sm block text-rose-950">Gagal Sinkronisasi Database</span>
                         <span className="whitespace-pre-line leading-relaxed block font-medium text-rose-800">{errorMessage}</span>
                       </div>
                     </div>
@@ -3206,100 +3052,8 @@ export default function App() {
                       >
                         Coba Sinkronisasi Lagi
                       </button>
-                      <button
-                        onClick={() => {
-                          setShowErrorSettings(!showErrorSettings);
-                          setErrorAppsScriptUrl(localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec');
-                        }}
-                        className="py-2 px-3.5 bg-white border border-rose-200 hover:bg-rose-100 text-rose-800 rounded-xl font-bold text-xs transition-all cursor-pointer"
-                      >
-                        {showErrorSettings ? 'Tutup Solusi Cepat' : '🛠️ Opsi Perbaikan Cepat'}
-                      </button>
                     </div>
                   </div>
-
-                  {/* Quick Fix Options Panel */}
-                  {showErrorSettings && (
-                    <div className="p-4 bg-white/75 border border-rose-100 rounded-xl space-y-4 text-slate-800">
-                      <span className="font-extrabold text-xs text-slate-900 block uppercase tracking-wider">Solusi Mandiri & Perbaikan Koneksi:</span>
-                      
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="p-3 bg-indigo-50/50 border border-indigo-100 rounded-xl space-y-2">
-                          <span className="font-bold text-indigo-950 text-xs block">Opsi A: Bypass Apps Script (Rekomendasi Utama)</span>
-                          <p className="text-[11px] text-slate-600 leading-relaxed">
-                            Jika Apps Script Anda bermasalah karena konfigurasi Google, Anda bisa langsung beralih ke mode <strong>Direct Sheets API</strong> yang menggunakan OAuth Google langsung dari browser.
-                          </p>
-                          <button
-                            onClick={async () => {
-                              localStorage.setItem('edumaster_connection_method', 'sheets_api');
-                              setShowErrorSettings(false);
-                              await loadAllData();
-                            }}
-                            className="w-full mt-1 py-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-[10px] transition-all cursor-pointer shadow-xs"
-                          >
-                            Beralih ke Direct Sheets API (OAuth) & Sinkronkan
-                          </button>
-                        </div>
-
-                        <div className="p-3 bg-emerald-50/50 border border-emerald-100 rounded-xl space-y-2">
-                          <span className="font-bold text-emerald-950 text-xs block">Opsi B: Reset ke URL Apps Script Default</span>
-                          <p className="text-[11px] text-slate-600 leading-relaxed">
-                            Kembalikan konfigurasi Web App Apps Script ke URL default bawaan aplikasi yang sudah teruji aman.
-                          </p>
-                          <button
-                            onClick={async () => {
-                              const defaultUrl = 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec';
-                              localStorage.setItem('edumaster_connection_method', 'apps_script');
-                              localStorage.setItem('edumaster_apps_script_url', defaultUrl);
-                              setErrorAppsScriptUrl(defaultUrl);
-                              alert('URL berhasil di-reset ke default. Memulai sinkronisasi ulang...');
-                              await loadAllData();
-                            }}
-                            className="w-full mt-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[10px] transition-all cursor-pointer shadow-xs"
-                          >
-                            Reset ke URL Default & Sinkronkan
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Inline URL editor */}
-                      <div className="pt-2 border-t border-rose-100/60 space-y-2">
-                        <label className="block text-[10px] font-black uppercase text-slate-500">Edit URL Apps Script Aktif Saat Ini:</label>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            value={errorAppsScriptUrl}
-                            onChange={(e) => setErrorAppsScriptUrl(e.target.value)}
-                            className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
-                            placeholder="https://script.google.com/macros/s/.../exec"
-                          />
-                          <button
-                            onClick={async () => {
-                              const trimmed = errorAppsScriptUrl.trim();
-                              if (!trimmed) {
-                                alert('URL tidak boleh kosong.');
-                                return;
-                              }
-                              if (!trimmed.startsWith('https://script.google.com/')) {
-                                alert('Format URL tidak valid. Harus dimulai dengan https://script.google.com/');
-                                return;
-                              }
-                              localStorage.setItem('edumaster_connection_method', 'apps_script');
-                              localStorage.setItem('edumaster_apps_script_url', trimmed);
-                              alert('Pengaturan koneksi berhasil disimpan! Memulai sinkronisasi ulang...');
-                              await loadAllData();
-                            }}
-                            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
-                          >
-                            Simpan & Hubungkan
-                          </button>
-                        </div>
-                        <p className="text-[10px] text-slate-400">
-                          Pastikan URL yang disalin berakhiran dengan <code className="bg-slate-100 font-mono text-[9px] px-1 py-0.5 rounded text-slate-600">/exec</code>.
-                        </p>
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             )}
@@ -3355,6 +3109,7 @@ export default function App() {
                     onAdd={handleAddSiswa}
                     onUpdate={handleUpdateSiswa}
                     onDelete={handleDeleteSiswa}
+                    onBatchImport={handleBatchImportSiswa}
                     onMutasiKeluar={(student) => {
                       setMutasiTargetStudent(student);
                       setActiveTab('mutasi');
@@ -3362,7 +3117,6 @@ export default function App() {
                     isLoading={isDataLoading}
                     currentUserRole={currentUserRole}
                     accessToken={token}
-                    spreadsheetId={spreadsheetId}
                   />
                 </motion.div>
               )}
@@ -3390,17 +3144,14 @@ export default function App() {
                     currentUserRole={currentUserRole}
                     isLoading={isDataLoading}
                     accessToken={token}
-                    spreadsheetId={spreadsheetId}
                     onAddAuditLog={(action, detail) => {
-                      if (token) {
-                        addAuditLog(token, spreadsheetId, {
-                          timestamp: new Date().toISOString(),
-                          userEmail: user?.email || 'Petugas',
-                          action: action as any,
-                          category: 'SISWA',
-                          detail,
-                        }).catch((e) => console.warn('Audit log mutasi error:', e));
-                      }
+                      addAuditLogToSupabase({
+                        timestamp: new Date().toISOString(),
+                        userEmail: user?.email || 'Petugas',
+                        action: action as any,
+                        category: 'SISWA',
+                        details: detail,
+                      }).catch((e) => console.warn('Audit log mutasi error:', e));
                     }}
                   />
                 </motion.div>
@@ -3419,6 +3170,7 @@ export default function App() {
                     onAdd={handleAddGuru}
                     onUpdate={handleUpdateGuru}
                     onDelete={handleDeleteGuru}
+                    onBatchImport={handleBatchImportGuru}
                     isLoading={isDataLoading}
                     currentUserRole={currentUserRole}
                   />
@@ -3510,7 +3262,6 @@ export default function App() {
                     guruList={guru}
                     userEmail={user?.email || ''}
                     accessToken={token}
-                    spreadsheetId={spreadsheetId}
                   />
                 </motion.div>
               )}
@@ -3524,13 +3275,6 @@ export default function App() {
                   transition={{ duration: 0.15, ease: 'easeInOut' }}
                 >
                   <SettingsPanel
-                    spreadsheetId={spreadsheetId}
-                    spreadsheetTitle={spreadsheetTitle}
-                    onUpdateSpreadsheetId={async (id) => {
-                      setSpreadsheetId(id);
-                      setTempSheetId(id);
-                      localStorage.setItem('edumaster_spreadsheet_id', id);
-                    }}
                     suratMasukPrefix={suratMasukPrefix}
                     suratKeluarPrefix={suratKeluarPrefix}
                     onUpdatePrefixes={handleUpdatePrefixes}

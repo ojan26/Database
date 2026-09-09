@@ -4,9 +4,9 @@ import dotenv from 'dotenv';
 // Load environment variables
 dotenv.config();
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL || '';
-const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || '';
-const APPS_SCRIPT_URL = process.env.GOOGLE_APPS_SCRIPT_URL || process.env.VITE_APPS_SCRIPT_URL || 'https://script.google.com/macros/s/AKfycbxM_j4HUpdgxUZJ6M6u0dWWUIrNuL79_E5beXy6zl7wUodTiv6jraGE_KueQMG8lt1J/exec';
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://fzllwcgahiwziurbbfws.supabase.co';
+const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_A_E34qVHZTwPbOO__36Xmg_AO-uylwM';
+const APPS_SCRIPT_URL = process.env.GOOGLE_APPS_SCRIPT_URL || process.env.VITE_APPS_SCRIPT_URL || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec';
 const SPREADSHEET_ID = process.env.VITE_SPREADSHEET_ID || process.env.SPREADSHEET_ID || '1KLIBbnXEhfeXoT0ztp06SY_rMWjumZZjJc7kvjt_chw';
 
 console.log('=== SCRIPT SINKRONISASI SUPABASE <=> GOOGLE SHEETS ===');
@@ -346,9 +346,100 @@ async function runSync() {
     console.error('❌ Terjadi kesalahan pada sinkronisasi Surat Keluar:', err.message);
   }
 
-  // 5. SYNC TABUNGAN (Accounts, Transactions, Goals)
+  // 5. SYNC MUTASI SISWA
   try {
-    console.log('\n[5/5] Menyinkronkan Data Tabungan Siswa...');
+    console.log('\n[5/7] Menyinkronkan Data Mutasi Siswa...');
+    const sheetData = await callAppsScript('fetchRange', { range: 'MUTASI_SISWA!A1:N1000' });
+    const sheetRows = sheetData.values || [];
+    const sheetMutasiList: any[] = [];
+
+    if (sheetRows.length > 1) {
+      for (let i = 1; i < sheetRows.length; i++) {
+        const row = sheetRows[i];
+        if (!row || !row[0]) continue;
+        sheetMutasiList.push({
+          id: row[0].trim(),
+          tanggal_mutasi: row[1] || new Date().toISOString().split('T')[0],
+          tipe: (row[2] || 'MASUK').toUpperCase(),
+          nisn: row[3] || '',
+          nis: row[4] || '',
+          nama_siswa: row[5] || '',
+          jenis_kelamin: row[6] || 'L',
+          kelas: row[7] || '1',
+          sekolah_asal: row[8] || '',
+          sekolah_tujuan: row[8] || '',
+          alasan: row[9] || '',
+          no_surat: row[10] || '',
+          nama_wali: row[11] || '',
+          petugas: row[13] || 'Admin',
+          status: 'Selesai'
+        });
+      }
+    }
+    console.log(`-> Ditemukan ${sheetMutasiList.length} mutasi di Google Sheets.`);
+
+    if (sheetMutasiList.length > 0) {
+      const { error: mutasiErr } = await supabase
+        .from('mutasi_siswa')
+        .upsert(sheetMutasiList, { onConflict: 'id' });
+      if (mutasiErr) console.warn('⚠️ Gagal upsert Mutasi Siswa ke Supabase:', mutasiErr.message);
+      else console.log('✓ Sukses menyinkronkan Mutasi Siswa ke Supabase.');
+    }
+  } catch (err: any) {
+    console.warn('⚠️ Melewati sinkronisasi Mutasi Siswa:', err.message);
+  }
+
+  // 6. SYNC KEHADIRAN (12 KOLOM)
+  try {
+    console.log('\n[6/7] Menyinkronkan Data Kehadiran / Presensi (12 Kolom)...');
+    const sheetData = await callAppsScript('fetchRange', { range: 'Kehadiran!A1:L2000' });
+    const sheetRows = sheetData.values || [];
+    const sheetPresensiList: any[] = [];
+
+    if (sheetRows.length > 1) {
+      for (let i = 1; i < sheetRows.length; i++) {
+        const row = sheetRows[i];
+        if (!row || !row[0]) continue;
+        sheetPresensiList.push({
+          id_log: row[0].trim(),
+          npsn: row[1] || '20530923',
+          uid_nisn: row[2] || '',
+          nama: row[3] || '',
+          kelas: row[4] || '-',
+          waktu_timestamp: row[5] ? Number(row[5]) : Date.now(),
+          tanggal: row[6] || new Date().toISOString().split('T')[0],
+          bulan: row[7] || '',
+          tipe: row[8] || 'MASUK',
+          status: row[9] || 'Hadir',
+          sesi: row[10] || 'Pagi',
+          iddevice: row[11] || 'WEB_APP'
+        });
+      }
+    }
+    console.log(`-> Ditemukan ${sheetPresensiList.length} rekaman presensi di Google Sheets.`);
+
+    if (sheetPresensiList.length > 0) {
+      // Chunked upsert
+      const chunkSize = 200;
+      for (let i = 0; i < sheetPresensiList.length; i += chunkSize) {
+        const chunk = sheetPresensiList.slice(i, i + chunkSize);
+        const { error: presensiErr } = await supabase
+          .from('kehadiran')
+          .upsert(chunk, { onConflict: 'id_log' });
+        if (presensiErr) {
+          console.warn('⚠️ Gagal upsert Kehadiran ke Supabase:', presensiErr.message);
+          break;
+        }
+      }
+      console.log('✓ Sukses menyinkronkan data Kehadiran ke Supabase.');
+    }
+  } catch (err: any) {
+    console.warn('⚠️ Melewati sinkronisasi Kehadiran:', err.message);
+  }
+
+  // 7. SYNC TABUNGAN (Accounts, Transactions, Goals)
+  try {
+    console.log('\n[7/7] Menyinkronkan Data Tabungan Siswa...');
     
     // Get from Supabase
     const { data: dbAccounts } = await supabase.from('tabungan_accounts').select('*');

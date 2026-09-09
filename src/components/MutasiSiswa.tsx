@@ -49,7 +49,6 @@ interface MutasiSiswaProps {
   onAddAuditLog?: (action: string, detail: string) => void;
   isLoading?: boolean;
   accessToken?: string | null;
-  spreadsheetId?: string;
 }
 
 export default function MutasiSiswa({
@@ -68,7 +67,6 @@ export default function MutasiSiswa({
   onAddAuditLog,
   isLoading = false,
   accessToken,
-  spreadsheetId
 }: MutasiSiswaProps) {
   // State for mutation records (Synchronous Instant Offline First)
   const [internalMutasiList, setInternalMutasiList] = useState<MutasiSiswaType[]>(() => getOfflineStoreSync<MutasiSiswaType>('mutasi_siswa'));

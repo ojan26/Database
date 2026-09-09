@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { Siswa } from '../types';
-import { fetchSiswaDetail } from '../lib/sheets';
+import { Siswa, DAPODIK_FIELDS_META, DAPODIK_SISWA_HEADERS, DapodikFieldMeta } from '../types';
+import { buildSiswaRow } from '../utils/excelData';
 import {
   Search,
   Plus,
@@ -20,8 +20,22 @@ import {
   Copy,
   Check,
   ArrowRightLeft,
+  Upload,
+  MapPin,
+  Users,
+  Heart,
+  School,
+  CreditCard,
+  Scale,
+  Activity,
+  Phone,
+  Sparkles,
+  Home,
+  Layers,
+  X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import ImportSiswaModal from './ImportSiswaModal';
 
 // Helper to convert index to Excel/Google Sheets column letter
 function getColumnLetter(colIndex: number): string {
@@ -39,11 +53,11 @@ interface SiswaTableProps {
   onAdd: (s: Siswa) => Promise<void>;
   onUpdate: (s: Siswa) => Promise<void>;
   onDelete: (s: Siswa) => Promise<void>;
+  onBatchImport?: (importedStudents: Siswa[], mode: 'skip' | 'update') => Promise<void>;
   onMutasiKeluar?: (s: Siswa) => void;
   isLoading: boolean;
   currentUserRole?: string;
   accessToken?: string | null;
-  spreadsheetId?: string;
 }
 
 export default function SiswaTable({
@@ -51,11 +65,11 @@ export default function SiswaTable({
   onAdd,
   onUpdate,
   onDelete,
+  onBatchImport,
   onMutasiKeluar,
   isLoading,
   currentUserRole,
   accessToken,
-  spreadsheetId,
 }: SiswaTableProps) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -69,6 +83,7 @@ export default function SiswaTable({
 
   // Modal / Form state
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Siswa | null>(null);
 
   // Details (B-AQ) Modal State
@@ -93,6 +108,13 @@ export default function SiswaTable({
   const [tanggalLahir, setTanggalLahir] = useState('');
   const [alamat, setAlamat] = useState('');
   const [wali, setWali] = useState('');
+
+  // Full 66-Field Dapodik Form State
+  const [formActiveTab, setFormActiveTab] = useState<'identitas' | 'alamat' | 'kontak' | 'ayah' | 'ibu' | 'wali' | 'akademik' | 'bantuan' | 'periodik'>('identitas');
+  const [formData, setFormData] = useState<Record<string, string>>({});
+  const updateFormField = (field: string, value: string) => {
+    setFormData((prev) => ({ ...prev, [field]: value }));
+  };
 
   const [formError, setFormError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
@@ -175,11 +197,85 @@ export default function SiswaTable({
   // Open Add Modal
   const handleOpenAdd = () => {
     setEditingStudent(null);
+    setFormActiveTab('identitas');
+    const defaultKelas = uniqueClasses.find((c) => c !== 'Semua') || '1';
+    const initial: Record<string, string> = {
+      no: String(siswa.length + 1),
+      nama: '',
+      nipd: '',
+      nis: '',
+      jenisKelamin: 'L',
+      nisn: '',
+      tempatLahir: '',
+      tanggalLahir: '',
+      nik: '',
+      agama: 'Islam',
+      alamat: '',
+      rt: '',
+      rw: '',
+      dusun: '',
+      kelurahan: '',
+      kecamatan: '',
+      kodePos: '',
+      jenisTinggal: 'Bersama orang tua',
+      alatTransportasi: 'Jalan kaki',
+      telepon: '',
+      hp: '',
+      email: '',
+      skhun: '',
+      penerimaKps: 'Tidak',
+      noKps: '',
+      namaAyah: '',
+      tahunLahirAyah: '',
+      pendidikanAyah: '',
+      pekerjaanAyah: '',
+      penghasilanAyah: '',
+      nikAyah: '',
+      namaIbu: '',
+      tahunLahirIbu: '',
+      pendidikanIbu: '',
+      pekerjaanIbu: '',
+      penghasilanIbu: '',
+      nikIbu: '',
+      namaWali: '',
+      wali: '',
+      tahunLahirWali: '',
+      pendidikanWali: '',
+      pekerjaanWali: '',
+      penghasilanWali: '',
+      nikWali: '',
+      kelas: defaultKelas,
+      rombelSaatIni: defaultKelas,
+      noPesertaUn: '',
+      noSeriIjazah: '',
+      penerimaKip: 'Tidak',
+      nomorKip: '',
+      namaDiKip: '',
+      nomorKks: '',
+      noRegistrasiAktaLahir: '',
+      bank: '',
+      nomorRekeningBank: '',
+      rekeningAtasNama: '',
+      layakPip: 'Tidak',
+      alasanLayakPip: '',
+      kebutuhanKhusus: 'Tidak ada',
+      sekolahAsal: '',
+      anakKe: '1',
+      lintang: '',
+      bujur: '',
+      noKk: '',
+      beratBadan: '',
+      tinggiBadan: '',
+      lingkarKepala: '',
+      jmlSaudaraKandung: '0',
+      jarakRumahKm: '',
+    };
+    setFormData(initial);
     setNisn('');
     setNis('');
     setNama('');
     setJenisKelamin('L');
-    setKelas('');
+    setKelas(defaultKelas);
     setTempatLahir('');
     setTanggalLahir('');
     setAlamat('');
@@ -191,15 +287,39 @@ export default function SiswaTable({
   // Open Edit Modal
   const handleOpenEdit = (s: Siswa) => {
     setEditingStudent(s);
+    setFormActiveTab('identitas');
+    const initial: Record<string, string> = {};
+    const rawRow = loadedRawRows[s.rowNumber || 0] || s.rawRow || [];
+    DAPODIK_FIELDS_META.forEach((meta) => {
+      const studentVal = (s as any)[meta.propName];
+      const rawVal = rawRow[meta.index];
+      const val = studentVal !== undefined && studentVal !== '' ? String(studentVal) : (rawVal !== undefined ? String(rawVal) : '');
+      initial[meta.propName] = val;
+    });
+
+    // Ensure core fields
+    initial.nisn = s.nisn;
+    initial.nama = s.nama;
+    initial.nipd = s.nipd || s.nis || '';
+    initial.nis = s.nis || s.nipd || '';
+    initial.jenisKelamin = s.jenisKelamin || 'L';
+    initial.kelas = s.rombelSaatIni || s.kelas || '1';
+    initial.rombelSaatIni = s.rombelSaatIni || s.kelas || '1';
+    initial.tempatLahir = s.tempatLahir || '';
+    initial.tanggalLahir = s.tanggalLahir || '';
+    initial.alamat = s.alamat || '';
+    initial.wali = s.wali || s.namaWali || '';
+
+    setFormData(initial);
     setNisn(s.nisn);
-    setNis(s.nis);
+    setNis(initial.nis);
     setNama(s.nama);
     setJenisKelamin(s.jenisKelamin);
-    setKelas(s.kelas);
+    setKelas(initial.kelas);
     setTempatLahir(s.tempatLahir);
     setTanggalLahir(s.tanggalLahir);
     setAlamat(s.alamat);
-    setWali(s.wali);
+    setWali(initial.wali);
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -220,49 +340,54 @@ export default function SiswaTable({
       return;
     }
 
-    // Otherwise, fetch from Google Sheets dynamically
-    if (accessToken && spreadsheetId && s.rowNumber) {
-      setIsFetchingDetails(true);
-      setDetailsError(null);
-      fetchSiswaDetail(accessToken, spreadsheetId, s.rowNumber)
-        .then((fetchedRow) => {
-          if (fetchedRow && fetchedRow.length > 0) {
-            setLoadedRawRows((prev) => ({ ...prev, [s.rowNumber || 0]: fetchedRow }));
-          }
-          setIsFetchingDetails(false);
-        })
-        .catch((err) => {
-          console.error('Gagal memuat detail siswa:', err);
-          setDetailsError(err.message || 'Gagal memuat detail data dari Google Sheets');
-          setIsFetchingDetails(false);
-        });
-    } else {
-      // Offline fallback / mock demo mode
-      setIsFetchingDetails(false);
-      setDetailsError(null);
-    }
+    // Generate complete 66-column Dapodik details directly from student record
+    const fullRow = buildSiswaRow(s);
+    setLoadedRawRows((prev) => ({ ...prev, [s.rowNumber || 0]: fullRow }));
+    setIsFetchingDetails(false);
+    setDetailsError(null);
   };
 
-  // Process details fields B-AQ (indices 1 to 42)
+  // Process details fields based on standard 61 Dapodik columns from DAPODIK_FIELDS_META
   const detailFields = useMemo(() => {
     if (!selectedDetailStudent) return [];
-    const fields = [];
     const headers = selectedDetailStudent.headers || [];
     const rawRow = loadedRawRows[selectedDetailStudent.rowNumber || 0] || selectedDetailStudent.rawRow || [];
     
-    for (let c = 1; c <= 42; c++) {
-      const colLetter = getColumnLetter(c);
-      const rawHeader = headers[c] || '';
-      const headerLabel = rawHeader.trim() || `Kolom ${colLetter}`;
-      const val = rawRow[c] || '';
-      
-      fields.push({
-        colIndex: c,
-        colLetter,
-        header: headerLabel,
+    // Map all 61 Dapodik fields
+    const fields = DAPODIK_FIELDS_META.map((meta) => {
+      const studentVal = (selectedDetailStudent as any)[meta.propName];
+      const rawVal = rawRow[meta.index];
+      const val = studentVal !== undefined && studentVal !== '' ? String(studentVal) : (rawVal !== undefined ? String(rawVal) : '');
+      const dynamicHeader = headers[meta.index] && headers[meta.index].trim() !== '' ? headers[meta.index].trim() : meta.header;
+
+      return {
+        colIndex: meta.index,
+        colLetter: meta.colLetter,
+        header: dynamicHeader,
+        category: meta.category,
+        categoryTitle: meta.categoryTitle,
+        propName: meta.propName,
         value: val,
-      });
+      };
+    });
+
+    // If there are additional columns in raw spreadsheet row (beyond column index 60)
+    if (rawRow.length > 61) {
+      for (let c = 61; c < rawRow.length; c++) {
+        const colLetter = getColumnLetter(c);
+        const rawHeader = headers[c] || `Kolom ${colLetter}`;
+        fields.push({
+          colIndex: c,
+          colLetter,
+          header: rawHeader,
+          category: 'akademik' as any,
+          categoryTitle: 'Kolom Tambahan',
+          propName: `col_${c}` as any,
+          value: rawRow[c] || '',
+        });
+      }
     }
+
     return fields;
   }, [selectedDetailStudent, loadedRawRows]);
 
@@ -476,56 +601,109 @@ export default function SiswaTable({
     e.preventDefault();
     setFormError(null);
 
+    const finalNama = (formData.nama || nama || '').trim();
+    const finalNisn = (formData.nisn || nisn || '').trim();
+    const finalNis = (formData.nipd || formData.nis || nis || '').trim();
+    const finalKelas = (formData.rombelSaatIni || formData.kelas || kelas || '').trim();
+    const finalJk: 'L' | 'P' = (formData.jenisKelamin === 'P' || jenisKelamin === 'P') ? 'P' : 'L';
+
     // Form Validations
-    if (!nisn || !nis || !nama || !kelas) {
-      setFormError('Kolom wajib diisi: NISN, NIS, Nama, dan Kelas.');
+    if (!finalNama || !finalNisn || !finalNis || !finalKelas) {
+      setFormError('Kolom wajib diisi: Nama Lengkap, NISN, NIPD/NIS, dan Kelas/Rombel Saat Ini.');
       return;
     }
 
-    if (!/^\d{10}$/.test(nisn)) {
+    if (!/^\d{10}$/.test(finalNisn)) {
       setFormError('NISN harus berupa tepat 10 digit angka.');
       return;
     }
 
     setActionLoading(true);
-    const targetNisn = nisn;
+    const targetNisn = finalNisn;
     setRowSyncStates((prev) => ({ ...prev, [targetNisn]: 'saving' }));
     try {
-      if (editingStudent) {
-        // Update
-        const updated: Siswa = {
-          ...editingStudent,
-          nisn,
-          nis,
-          nama,
-          jenisKelamin,
-          kelas,
-          tempatLahir: tempatLahir || '-',
-          tanggalLahir: tanggalLahir || '',
-          alamat: alamat || '-',
-          wali: wali || '-',
-        };
-        await onUpdate(updated);
-      } else {
-        // Check for duplicate NISN
-        if (siswa.some((s) => s.nisn === nisn)) {
-          throw new Error(`Siswa dengan NISN ${nisn} sudah terdaftar.`);
-        }
+      const studentData: Siswa = {
+        ...(editingStudent || {}),
+        no: formData.no || (editingStudent?.no ?? String(siswa.length + 1)),
+        nama: finalNama,
+        nipd: finalNis,
+        nis: finalNis,
+        jenisKelamin: finalJk,
+        nisn: finalNisn,
+        tempatLahir: formData.tempatLahir || tempatLahir || '-',
+        tanggalLahir: formData.tanggalLahir || tanggalLahir || '',
+        nik: formData.nik || '',
+        agama: formData.agama || 'Islam',
+        alamat: formData.alamat || alamat || '-',
+        rt: formData.rt || '',
+        rw: formData.rw || '',
+        dusun: formData.dusun || '',
+        kelurahan: formData.kelurahan || '',
+        kecamatan: formData.kecamatan || '',
+        kodePos: formData.kodePos || '',
+        jenisTinggal: formData.jenisTinggal || '',
+        alatTransportasi: formData.alatTransportasi || '',
+        telepon: formData.telepon || '',
+        hp: formData.hp || '',
+        email: formData.email || '',
+        skhun: formData.skhun || '',
+        penerimaKps: formData.penerimaKps || 'Tidak',
+        noKps: formData.noKps || '',
+        namaAyah: formData.namaAyah || '',
+        tahunLahirAyah: formData.tahunLahirAyah || '',
+        pendidikanAyah: formData.pendidikanAyah || '',
+        pekerjaanAyah: formData.pekerjaanAyah || '',
+        penghasilanAyah: formData.penghasilanAyah || '',
+        nikAyah: formData.nikAyah || '',
+        namaIbu: formData.namaIbu || '',
+        tahunLahirIbu: formData.tahunLahirIbu || '',
+        pendidikanIbu: formData.pendidikanIbu || '',
+        pekerjaanIbu: formData.pekerjaanIbu || '',
+        penghasilanIbu: formData.penghasilanIbu || '',
+        nikIbu: formData.nikIbu || '',
+        namaWali: formData.namaWali || '',
+        wali: formData.namaWali || formData.wali || wali || formData.namaAyah || formData.namaIbu || '-',
+        tahunLahirWali: formData.tahunLahirWali || '',
+        pendidikanWali: formData.pendidikanWali || '',
+        pekerjaanWali: formData.pekerjaanWali || '',
+        penghasilanWali: formData.penghasilanWali || '',
+        nikWali: formData.nikWali || '',
+        kelas: finalKelas,
+        rombelSaatIni: finalKelas,
+        noPesertaUn: formData.noPesertaUn || '',
+        noSeriIjazah: formData.noSeriIjazah || '',
+        penerimaKip: formData.penerimaKip || 'Tidak',
+        nomorKip: formData.nomorKip || '',
+        namaDiKip: formData.namaDiKip || '',
+        nomorKks: formData.nomorKks || '',
+        noRegistrasiAktaLahir: formData.noRegistrasiAktaLahir || '',
+        bank: formData.bank || '',
+        nomorRekeningBank: formData.nomorRekeningBank || '',
+        rekeningAtasNama: formData.rekeningAtasNama || '',
+        layakPip: formData.layakPip || 'Tidak',
+        alasanLayakPip: formData.alasanLayakPip || '',
+        kebutuhanKhusus: formData.kebutuhanKhusus || 'Tidak ada',
+        sekolahAsal: formData.sekolahAsal || '',
+        anakKe: formData.anakKe || '1',
+        lintang: formData.lintang || '',
+        bujur: formData.bujur || '',
+        noKk: formData.noKk || '',
+        beratBadan: formData.beratBadan || '',
+        tinggiBadan: formData.tinggiBadan || '',
+        lingkarKepala: formData.lingkarKepala || '',
+        jmlSaudaraKandung: formData.jmlSaudaraKandung || '0',
+        jarakRumahKm: formData.jarakRumahKm || '',
+      };
 
-        // Add
-        const added: Siswa = {
-          nisn,
-          nis,
-          nama,
-          jenisKelamin,
-          kelas,
-          tempatLahir: tempatLahir || '-',
-          tanggalLahir: tanggalLahir || '',
-          alamat: alamat || '-',
-          wali: wali || '-',
-        };
-        await onAdd(added);
+      if (editingStudent) {
+        await onUpdate(studentData);
+      } else {
+        if (siswa.some((s) => s.nisn === finalNisn)) {
+          throw new Error(`Siswa dengan NISN ${finalNisn} sudah terdaftar.`);
+        }
+        await onAdd(studentData);
       }
+
       setRowSyncStates((prev) => ({ ...prev, [targetNisn]: 'saved' }));
       setTimeout(() => {
         setRowSyncStates((prev) => {
@@ -575,40 +753,55 @@ export default function SiswaTable({
     }
   };
 
-  // Export to Excel
+  // Export to Excel (Full 61 Dapodik Columns)
   const handleExportExcel = () => {
-    const dataToExport = filteredStudents.map((s, idx) => ({
-      No: idx + 1,
-      NISN: s.nisn,
-      NIS: s.nis,
-      Nama: s.nama,
-      Gender: s.jenisKelamin === 'L' ? 'Laki-laki' : 'Perempuan',
-      Kelas: s.kelas,
-      'Tempat Lahir': s.tempatLahir,
-      'Tanggal Lahir': s.tanggalLahir,
-      Alamat: s.alamat,
-      Wali: s.wali,
-    }));
+    const dataToExport = filteredStudents.map((s, idx) => {
+      const rowObj: Record<string, any> = {};
+      DAPODIK_FIELDS_META.forEach((meta) => {
+        let val = (s as any)[meta.propName] ?? '';
+        if (meta.propName === 'no' && !val) val = idx + 1;
+        if (meta.propName === 'jenisKelamin') val = val === 'P' ? 'P' : 'L';
+        rowObj[meta.header] = val;
+      });
+      return rowObj;
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Database Siswa');
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'DATA SISWA DAPODIK');
 
     // Auto-fit columns
     const maxLens = Object.keys(dataToExport[0] || {}).map((key) => {
       return Math.max(
         key.length,
-        ...dataToExport.map((row) => (row[key as keyof typeof row] || '').toString().length)
+        ...dataToExport.map((row) => (row[key] || '').toString().length)
       );
     });
-    worksheet['!cols'] = maxLens.map((w) => ({ wch: w + 2 }));
+    worksheet['!cols'] = maxLens.map((w) => ({ wch: Math.min(Math.max(w + 2, 10), 40) }));
 
-    XLSX.writeFile(workbook, `Database_Siswa_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(workbook, `Dapodik_Siswa_61_Kolom_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
   // Trigger Print Report PDF
   const handlePrintPdf = () => {
     window.print();
+  };
+
+  // Handle batch import callback from ImportSiswaModal
+  const handleImportSiswa = async (importedStudents: Siswa[], mode: 'skip' | 'update') => {
+    if (onBatchImport) {
+      await onBatchImport(importedStudents, mode);
+    } else {
+      // Direct fallback
+      for (const student of importedStudents) {
+        const exists = siswa.some((s) => s.nisn === student.nisn);
+        if (exists && mode === 'update') {
+          await onUpdate(student);
+        } else if (!exists) {
+          await onAdd(student);
+        }
+      }
+    }
   };
 
   return (
@@ -629,27 +822,38 @@ export default function SiswaTable({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={handlePrintPdf}
-              className="flex items-center gap-2 px-3.5 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl text-xs font-semibold transition-colors"
+              className="flex items-center gap-2 px-3.5 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
             >
               <Printer className="w-4 h-4" />
               Cetak PDF
             </button>
             <button
               onClick={handleExportExcel}
-              className="flex items-center gap-2 px-3.5 py-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-xl text-xs font-semibold transition-colors"
+              className="flex items-center gap-2 px-3.5 py-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4" />
               Ekspor Excel
             </button>
             {currentUserRole !== 'Guru' && (
-              <button
-                onClick={handleOpenAdd}
-                disabled={isLoading || actionLoading}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-100"
-              >
-                <Plus className="w-4 h-4" />
-                Tambah Siswa
-              </button>
+              <>
+                <button
+                  onClick={() => setIsImportModalOpen(true)}
+                  disabled={isLoading || actionLoading}
+                  className="flex items-center gap-2 px-3.5 py-2 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-xl text-xs font-semibold transition-colors cursor-pointer shadow-xs"
+                  title="Unggah berkas Excel untuk menambahkan banyak siswa sekaligus"
+                >
+                  <Upload className="w-4 h-4 text-indigo-600" />
+                  Impor Excel
+                </button>
+                <button
+                  onClick={handleOpenAdd}
+                  disabled={isLoading || actionLoading}
+                  className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-100 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Tambah Siswa
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -879,168 +1083,1255 @@ export default function SiswaTable({
         </div>
       )}
 
-      {/* ADD / EDIT STUDENT MODAL */}
+      {/* ADD / EDIT STUDENT MODAL - FULL 61 DAPODIK FIELDS */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden animate-fade-in">
-            <div className="p-5 border-b border-gray-100 bg-gray-50/50 flex items-center justify-between">
-              <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
-                <User className="w-5 h-5 text-blue-600" />
-                {editingStudent ? 'Ubah Biodata Siswa' : 'Tambah Data Siswa Baru'}
-              </h3>
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-fade-in border border-slate-100">
+            {/* Header */}
+            <div className="p-4 sm:p-5 border-b border-gray-100 bg-slate-50/70 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black shadow-md shadow-blue-200 shrink-0">
+                  <User className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-gray-800 text-base flex flex-wrap items-center gap-2">
+                    {editingStudent ? 'Ubah Biodata Siswa' : 'Tambah Siswa Baru'}
+                    <span className="text-[10px] font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full uppercase tracking-wider">
+                      Standar Dapodik 61 Kolom
+                    </span>
+                  </h3>
+                  <p className="text-xs text-gray-500 font-medium">
+                    {editingStudent ? `Memperbarui profil ${editingStudent.nama} (NISN: ${editingStudent.nisn})` : 'Lengkapi data siswa baru sesuai standar Dapodik Kemdikbud'}
+                  </p>
+                </div>
+              </div>
               <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 font-bold"
+                className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center font-bold transition-colors shrink-0"
               >
                 &times;
               </button>
             </div>
 
-            <form onSubmit={handleSubmitStudent} className="p-5 space-y-4">
-              {formError && (
-                <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                  {formError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                    NISN *
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={10}
-                    placeholder="Contoh: 0081234567"
-                    value={nisn}
-                    onChange={(e) => setNisn(e.target.value.replace(/\D/g, ''))}
-                    disabled={editingStudent !== null} // NISN is primary key
-                    className="w-full p-2.5 text-xs bg-gray-50/50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                    NIS *
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: 12455"
-                    value={nis}
-                    onChange={(e) => setNis(e.target.value)}
-                    className="w-full p-2.5 text-xs bg-gray-50/50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                  Nama Lengkap Siswa *
-                </label>
-                <input
-                  type="text"
-                  placeholder="Nama sesuai akte lahir"
-                  value={nama}
-                  onChange={(e) => setNama(e.target.value)}
-                  className="w-full p-2.5 text-xs bg-gray-50/50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                    Jenis Kelamin *
-                  </label>
-                  <select
-                    value={jenisKelamin}
-                    onChange={(e) => setJenisKelamin(e.target.value as 'L' | 'P')}
-                    className="w-full p-2.5 text-xs bg-gray-50/50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            {/* Category Tabs Bar */}
+            <div className="bg-white border-b border-gray-200 px-4 py-2 overflow-x-auto flex gap-1.5 shrink-0 scrollbar-thin">
+              {[
+                { id: 'identitas', label: '1. Identitas', icon: User, count: 14 },
+                { id: 'alamat', label: '2. Alamat & Domisili', icon: MapPin, count: 12 },
+                { id: 'kontak', label: '3. Kontak', icon: Phone, count: 3 },
+                { id: 'ayah', label: '4. Data Ayah', icon: Users, count: 6 },
+                { id: 'ibu', label: '5. Data Ibu', icon: Heart, count: 6 },
+                { id: 'wali', label: '6. Data Wali', icon: Users, count: 6 },
+                { id: 'akademik', label: '7. Rombel & Ijazah', icon: School, count: 5 },
+                { id: 'bantuan', label: '8. KIP & Bantuan', icon: CreditCard, count: 11 },
+                { id: 'periodik', label: '9. Data Fisik & KK', icon: Scale, count: 3 },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const isActive = formActiveTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFormActiveTab(tab.id as any)}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 shrink-0 ${
+                      isActive
+                        ? 'bg-blue-600 text-white shadow-sm shadow-blue-200'
+                        : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                    }`}
                   >
-                    <option value="L">Laki-laki (L)</option>
-                    <option value="P">Perempuan (P)</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                    Kelas *
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: X-MIPA-1"
-                    value={kelas}
-                    onChange={(e) => setKelas(e.target.value)}
-                    className="w-full p-2.5 text-xs bg-gray-50/50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{tab.label}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${
+                      isActive ? 'bg-white/25 text-white' : 'bg-gray-100 text-gray-500'
+                    }`}>
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Scrollable Form Body */}
+            <form onSubmit={handleSubmitStudent} className="flex-1 flex flex-col min-h-0 overflow-hidden">
+              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+                {formError && (
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2.5">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
+                {/* TAB 1: IDENTITAS SISWA (13 Kolom) */}
+                {formActiveTab === 'identitas' && (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="bg-blue-50/60 border border-blue-100 rounded-xl p-3 flex items-center justify-between text-xs text-blue-900">
+                      <span className="font-bold flex items-center gap-2">
+                        <User className="w-4 h-4 text-blue-600" />
+                        Identitas Pokok Siswa (Kolom A - M)
+                      </span>
+                      <span className="text-[11px] text-blue-700 font-semibold">* Kolom Wajib Diisi</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          No. Urut
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Contoh: 1"
+                          value={formData.no || ''}
+                          onChange={(e) => updateFormField('no', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nama Lengkap Siswa *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Nama lengkap sesuai akta lahir"
+                          value={formData.nama || ''}
+                          onChange={(e) => {
+                            updateFormField('nama', e.target.value);
+                            setNama(e.target.value);
+                          }}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-gray-800"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          NISN (10 Digit) *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={10}
+                          placeholder="0081234567"
+                          value={formData.nisn || ''}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/\D/g, '');
+                            updateFormField('nisn', val);
+                            setNisn(val);
+                          }}
+                          disabled={editingStudent !== null}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono disabled:opacity-60"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          NIPD / No Induk Siswa *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Contoh: 202401"
+                          value={formData.nipd || formData.nis || ''}
+                          onChange={(e) => {
+                            updateFormField('nipd', e.target.value);
+                            updateFormField('nis', e.target.value);
+                            setNis(e.target.value);
+                          }}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Jenis Kelamin (JK) *
+                        </label>
+                        <select
+                          value={formData.jenisKelamin || 'L'}
+                          onChange={(e) => {
+                            updateFormField('jenisKelamin', e.target.value);
+                            setJenisKelamin(e.target.value as 'L' | 'P');
+                          }}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
+                        >
+                          <option value="L">L - Laki-laki</option>
+                          <option value="P">P - Perempuan</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          NIK Siswa (16 Digit)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={16}
+                          placeholder="3201..."
+                          value={formData.nik || ''}
+                          onChange={(e) => updateFormField('nik', e.target.value.replace(/\D/g, ''))}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          No Kartu Keluarga (KK) - 16 Digit
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={16}
+                          placeholder="3201..."
+                          value={formData.noKk || ''}
+                          onChange={(e) => updateFormField('noKk', e.target.value.replace(/\D/g, ''))}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Tempat Lahir
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Kota / Kabupaten"
+                          value={formData.tempatLahir || ''}
+                          onChange={(e) => {
+                            updateFormField('tempatLahir', e.target.value);
+                            setTempatLahir(e.target.value);
+                          }}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Tanggal Lahir
+                        </label>
+                        <input
+                          type="date"
+                          value={formData.tanggalLahir || ''}
+                          onChange={(e) => {
+                            updateFormField('tanggalLahir', e.target.value);
+                            setTanggalLahir(e.target.value);
+                          }}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Agama
+                        </label>
+                        <select
+                          value={formData.agama || 'Islam'}
+                          onChange={(e) => updateFormField('agama', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <option value="Islam">Islam</option>
+                          <option value="Kristen Protestan">Kristen Protestan</option>
+                          <option value="Katolik">Katolik</option>
+                          <option value="Hindu">Hindu</option>
+                          <option value="Buddha">Buddha</option>
+                          <option value="Khonghucu">Khonghucu</option>
+                          <option value="Lainnya">Lainnya</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          No Registrasi Akta Lahir
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nomor Akta Kelahiran"
+                          value={formData.noRegistrasiAktaLahir || ''}
+                          onChange={(e) => updateFormField('noRegistrasiAktaLahir', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Anak ke-berapa
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          placeholder="1"
+                          value={formData.anakKe || ''}
+                          onChange={(e) => updateFormField('anakKe', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Jml. Saudara Kandung
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={20}
+                          placeholder="0"
+                          value={formData.jmlSaudaraKandung || ''}
+                          onChange={(e) => updateFormField('jmlSaudaraKandung', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Kebutuhan Khusus
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Tidak ada / Tuna Netra / etc."
+                          value={formData.kebutuhanKhusus || ''}
+                          onChange={(e) => updateFormField('kebutuhanKhusus', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: ALAMAT & DOMISILI (12 Kolom) */}
+                {formActiveTab === 'alamat' && (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="bg-emerald-50/60 border border-emerald-100 rounded-xl p-3 flex items-center gap-2 text-xs text-emerald-900 font-bold">
+                      <MapPin className="w-4 h-4 text-emerald-600 shrink-0" />
+                      Alamat, Wilayah Administratif & Titik Koordinat (Kolom J - R, BD - BE, BI)
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                        Alamat Lengkap / Jalan
+                      </label>
+                      <textarea
+                        rows={2}
+                        placeholder="Nama jalan, nomor rumah, gang, perumahan"
+                        value={formData.alamat || ''}
+                        onChange={(e) => {
+                          updateFormField('alamat', e.target.value);
+                          setAlamat(e.target.value);
+                        }}
+                        className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          RT
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="001"
+                          value={formData.rt || ''}
+                          onChange={(e) => updateFormField('rt', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          RW
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="002"
+                          value={formData.rw || ''}
+                          onChange={(e) => updateFormField('rw', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Dusun / Kampung
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nama Dusun / Lingkungan"
+                          value={formData.dusun || ''}
+                          onChange={(e) => updateFormField('dusun', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Kelurahan / Desa
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Kelurahan"
+                          value={formData.kelurahan || ''}
+                          onChange={(e) => updateFormField('kelurahan', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Kecamatan
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Kecamatan"
+                          value={formData.kecamatan || ''}
+                          onChange={(e) => updateFormField('kecamatan', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Kode Pos
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="40123"
+                          value={formData.kodePos || ''}
+                          onChange={(e) => updateFormField('kodePos', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Jenis Tinggal
+                        </label>
+                        <select
+                          value={formData.jenisTinggal || 'Bersama orang tua'}
+                          onChange={(e) => updateFormField('jenisTinggal', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        >
+                          <option value="Bersama orang tua">Bersama orang tua</option>
+                          <option value="Wali">Wali</option>
+                          <option value="Kos">Kos</option>
+                          <option value="Asrama">Asrama</option>
+                          <option value="Panti Asuhan">Panti Asuhan</option>
+                          <option value="Lainnya">Lainnya</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Alat Transportasi
+                        </label>
+                        <select
+                          value={formData.alatTransportasi || 'Jalan kaki'}
+                          onChange={(e) => updateFormField('alatTransportasi', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        >
+                          <option value="Jalan kaki">Jalan kaki</option>
+                          <option value="Sepeda motor">Sepeda motor</option>
+                          <option value="Angkutan umum">Angkutan umum / bus / pete-pete</option>
+                          <option value="Sepeda">Sepeda</option>
+                          <option value="Mobil pribadi">Mobil pribadi</option>
+                          <option value="Ojek">Ojek</option>
+                          <option value="Perahu penyebrangan">Perahu penyebrangan</option>
+                          <option value="Kereta api">Kereta api</option>
+                          <option value="Lainnya">Lainnya</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Jarak ke Sekolah (KM)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Contoh: 1.5"
+                          value={formData.jarakRumahKm || ''}
+                          onChange={(e) => updateFormField('jarakRumahKm', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Lintang / Latitude
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="-6.917464"
+                          value={formData.lintang || ''}
+                          onChange={(e) => updateFormField('lintang', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Bujur / Longitude
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="107.619122"
+                          value={formData.bujur || ''}
+                          onChange={(e) => updateFormField('bujur', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: KONTAK & KOMUNIKASI (3 Kolom) */}
+                {formActiveTab === 'kontak' && (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="bg-cyan-50/60 border border-cyan-100 rounded-xl p-3 flex items-center gap-2 text-xs text-cyan-900 font-bold">
+                      <Phone className="w-4 h-4 text-cyan-600 shrink-0" />
+                      Kontak & Komunikasi Siswa / Orang Tua (Kolom S - U)
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Telepon Rumah
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="0328-..."
+                          value={formData.telepon || ''}
+                          onChange={(e) => updateFormField('telepon', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-cyan-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nomor HP / WhatsApp
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="0812..."
+                          value={formData.hp || ''}
+                          onChange={(e) => updateFormField('hp', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-cyan-500 font-mono font-semibold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          E-Mail
+                        </label>
+                        <input
+                          type="email"
+                          placeholder="siswa@example.com"
+                          value={formData.email || ''}
+                          onChange={(e) => updateFormField('email', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 4: DATA AYAH KANDUNG (6 Kolom) */}
+                {formActiveTab === 'ayah' && (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="bg-amber-50/60 border border-amber-100 rounded-xl p-3 flex items-center gap-2 text-xs text-amber-900 font-bold">
+                      <Users className="w-4 h-4 text-amber-600 shrink-0" />
+                      Data Lengkap Ayah Kandung (Kolom Y - AD)
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nama Ayah Kandung
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nama lengkap ayah"
+                          value={formData.namaAyah || ''}
+                          onChange={(e) => updateFormField('namaAyah', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500 font-semibold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          NIK Ayah (16 Digit)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={16}
+                          placeholder="16 digit NIK Ayah"
+                          value={formData.nikAyah || ''}
+                          onChange={(e) => updateFormField('nikAyah', e.target.value.replace(/\D/g, ''))}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Tahun Lahir Ayah
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={4}
+                          placeholder="Contoh: 1980"
+                          value={formData.tahunLahirAyah || ''}
+                          onChange={(e) => updateFormField('tahunLahirAyah', e.target.value.replace(/\D/g, ''))}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Pendidikan Ayah
+                        </label>
+                        <select
+                          value={formData.pendidikanAyah || ''}
+                          onChange={(e) => updateFormField('pendidikanAyah', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        >
+                          <option value="">-- Pilih Pendidikan --</option>
+                          <option value="Tidak Sekolah">Tidak Sekolah</option>
+                          <option value="SD/MI / Sederajat">SD / Sederajat</option>
+                          <option value="SMP/MTs / Sederajat">SMP / Sederajat</option>
+                          <option value="SMA/SMK/MA / Sederajat">SMA / SMK / Sederajat</option>
+                          <option value="D1 / D2 / D3">D1 - D3</option>
+                          <option value="D4 / S1">D4 / S1</option>
+                          <option value="S2">S2</option>
+                          <option value="S3">S3</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Pekerjaan Ayah
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="PNS / Wiraswasta / Buruh / etc."
+                          value={formData.pekerjaanAyah || ''}
+                          onChange={(e) => updateFormField('pekerjaanAyah', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Penghasilan Bulanan Ayah
+                        </label>
+                        <select
+                          value={formData.penghasilanAyah || ''}
+                          onChange={(e) => updateFormField('penghasilanAyah', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        >
+                          <option value="">-- Pilih Rentang Penghasilan --</option>
+                          <option value="Kurang dari Rp 500.000">Kurang dari Rp 500.000</option>
+                          <option value="Rp 500.000 - Rp 999.999">Rp 500.000 - Rp 999.999</option>
+                          <option value="Rp 1.000.000 - Rp 1.999.999">Rp 1.000.000 - Rp 1.999.999</option>
+                          <option value="Rp 2.000.000 - Rp 4.999.999">Rp 2.000.000 - Rp 4.999.999</option>
+                          <option value="Rp 5.000.000 - Rp 20.000.000">Rp 5.000.000 - Rp 20.000.000</option>
+                          <option value="Lebih dari Rp 20.000.000">Lebih dari Rp 20.000.000</option>
+                          <option value="Tidak Berpenghasilan">Tidak Berpenghasilan</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 5: DATA IBU KANDUNG (6 Kolom) */}
+                {formActiveTab === 'ibu' && (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="bg-pink-50/60 border border-pink-100 rounded-xl p-3 flex items-center gap-2 text-xs text-pink-900 font-bold">
+                      <Heart className="w-4 h-4 text-pink-600 shrink-0" />
+                      Data Lengkap Ibu Kandung (Kolom AE - AJ)
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nama Ibu Kandung
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nama lengkap ibu"
+                          value={formData.namaIbu || ''}
+                          onChange={(e) => updateFormField('namaIbu', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500 font-semibold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          NIK Ibu (16 Digit)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={16}
+                          placeholder="16 digit NIK Ibu"
+                          value={formData.nikIbu || ''}
+                          onChange={(e) => updateFormField('nikIbu', e.target.value.replace(/\D/g, ''))}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500 font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Tahun Lahir Ibu
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={4}
+                          placeholder="Contoh: 1984"
+                          value={formData.tahunLahirIbu || ''}
+                          onChange={(e) => updateFormField('tahunLahirIbu', e.target.value.replace(/\D/g, ''))}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Pendidikan Ibu
+                        </label>
+                        <select
+                          value={formData.pendidikanIbu || ''}
+                          onChange={(e) => updateFormField('pendidikanIbu', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500"
+                        >
+                          <option value="">-- Pilih Pendidikan --</option>
+                          <option value="Tidak Sekolah">Tidak Sekolah</option>
+                          <option value="SD/MI / Sederajat">SD / Sederajat</option>
+                          <option value="SMP/MTs / Sederajat">SMP / Sederajat</option>
+                          <option value="SMA/SMK/MA / Sederajat">SMA / SMK / Sederajat</option>
+                          <option value="D1 / D2 / D3">D1 - D3</option>
+                          <option value="D4 / S1">D4 / S1</option>
+                          <option value="S2">S2</option>
+                          <option value="S3">S3</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Pekerjaan Ibu
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Ibu Rumah Tangga / PNS / Karyawan / etc."
+                          value={formData.pekerjaanIbu || ''}
+                          onChange={(e) => updateFormField('pekerjaanIbu', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Penghasilan Bulanan Ibu
+                        </label>
+                        <select
+                          value={formData.penghasilanIbu || ''}
+                          onChange={(e) => updateFormField('penghasilanIbu', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500"
+                        >
+                          <option value="">-- Pilih Rentang Penghasilan --</option>
+                          <option value="Tidak Berpenghasilan">Tidak Berpenghasilan</option>
+                          <option value="Kurang dari Rp 500.000">Kurang dari Rp 500.000</option>
+                          <option value="Rp 500.000 - Rp 999.999">Rp 500.000 - Rp 999.999</option>
+                          <option value="Rp 1.000.000 - Rp 1.999.999">Rp 1.000.000 - Rp 1.999.999</option>
+                          <option value="Rp 2.000.000 - Rp 4.999.999">Rp 2.000.000 - Rp 4.999.999</option>
+                          <option value="Rp 5.000.000 - Rp 20.000.000">Rp 5.000.000 - Rp 20.000.000</option>
+                          <option value="Lebih dari Rp 20.000.000">Lebih dari Rp 20.000.000</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 6: DATA WALI (6 Kolom) */}
+                {formActiveTab === 'wali' && (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="bg-indigo-50/60 border border-indigo-100 rounded-xl p-3 flex items-center gap-2 text-xs text-indigo-900 font-bold">
+                      <Users className="w-4 h-4 text-indigo-600 shrink-0" />
+                      Data Wali Murid (Kolom AK - AP) - Kosongkan jika tinggal dengan orang tua kandung
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nama Wali
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nama lengkap wali (jika ada)"
+                          value={formData.namaWali || ''}
+                          onChange={(e) => {
+                            updateFormField('namaWali', e.target.value);
+                            updateFormField('wali', e.target.value);
+                            setWali(e.target.value);
+                          }}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-semibold"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          NIK Wali (16 Digit)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={16}
+                          placeholder="16 digit NIK Wali"
+                          value={formData.nikWali || ''}
+                          onChange={(e) => updateFormField('nikWali', e.target.value.replace(/\D/g, ''))}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Tahun Lahir Wali
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={4}
+                          placeholder="Contoh: 1975"
+                          value={formData.tahunLahirWali || ''}
+                          onChange={(e) => updateFormField('tahunLahirWali', e.target.value.replace(/\D/g, ''))}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Pendidikan Wali
+                        </label>
+                        <select
+                          value={formData.pendidikanWali || ''}
+                          onChange={(e) => updateFormField('pendidikanWali', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          <option value="">-- Pilih Pendidikan --</option>
+                          <option value="Tidak Sekolah">Tidak Sekolah</option>
+                          <option value="SD/MI / Sederajat">SD / Sederajat</option>
+                          <option value="SMP/MTs / Sederajat">SMP / Sederajat</option>
+                          <option value="SMA/SMK/MA / Sederajat">SMA / SMK / Sederajat</option>
+                          <option value="D1 / D2 / D3">D1 - D3</option>
+                          <option value="D4 / S1">D4 / S1</option>
+                          <option value="S2">S2</option>
+                          <option value="S3">S3</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Pekerjaan Wali
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Pekerjaan wali"
+                          value={formData.pekerjaanWali || ''}
+                          onChange={(e) => updateFormField('pekerjaanWali', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Penghasilan Bulanan Wali
+                        </label>
+                        <select
+                          value={formData.penghasilanWali || ''}
+                          onChange={(e) => updateFormField('penghasilanWali', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          <option value="">-- Pilih Rentang Penghasilan --</option>
+                          <option value="Kurang dari Rp 500.000">Kurang dari Rp 500.000</option>
+                          <option value="Rp 500.000 - Rp 999.999">Rp 500.000 - Rp 999.999</option>
+                          <option value="Rp 1.000.000 - Rp 1.999.999">Rp 1.000.000 - Rp 1.999.999</option>
+                          <option value="Rp 2.000.000 - Rp 4.999.999">Rp 2.000.000 - Rp 4.999.999</option>
+                          <option value="Rp 5.000.000 - Rp 20.000.000">Rp 5.000.000 - Rp 20.000.000</option>
+                          <option value="Lebih dari Rp 20.000.000">Lebih dari Rp 20.000.000</option>
+                          <option value="Tidak Berpenghasilan">Tidak Berpenghasilan</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 7: ROMBEL & AKADEMIK (5 Kolom) */}
+                {formActiveTab === 'akademik' && (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="bg-purple-50/60 border border-purple-100 rounded-xl p-3 flex items-center gap-2 text-xs text-purple-900 font-bold">
+                      <School className="w-4 h-4 text-purple-600 shrink-0" />
+                      Rombel Saat Ini & Riwayat Akademik (Kolom V, AQ - AS, BE)
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Rombel / Kelas Saat Ini *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Contoh: 1 atau X-MIPA-1"
+                          value={formData.rombelSaatIni || formData.kelas || ''}
+                          onChange={(e) => {
+                            updateFormField('rombelSaatIni', e.target.value);
+                            updateFormField('kelas', e.target.value);
+                            setKelas(e.target.value);
+                          }}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 font-bold text-purple-900"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Sekolah Asal (SD / SMP / TK)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nama sekolah sebelumnya"
+                          value={formData.sekolahAsal || ''}
+                          onChange={(e) => updateFormField('sekolahAsal', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nomor SKHUN
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nomor SKHUN sebelumnya"
+                          value={formData.skhun || ''}
+                          onChange={(e) => updateFormField('skhun', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          No Peserta Ujian Nasional
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Contoh: 2-23-01-04-001-01"
+                          value={formData.noPesertaUn || ''}
+                          onChange={(e) => updateFormField('noPesertaUn', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          No Seri Ijazah Sebelumnya
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="DN-01/D-SD/13/0000001"
+                          value={formData.noSeriIjazah || ''}
+                          onChange={(e) => updateFormField('noSeriIjazah', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 8: BANTUAN SOSIAL & KIP / PIP (11 Kolom) */}
+                {formActiveTab === 'bantuan' && (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="bg-teal-50/60 border border-teal-100 rounded-xl p-3 flex items-center gap-2 text-xs text-teal-900 font-bold">
+                      <CreditCard className="w-4 h-4 text-teal-600 shrink-0" />
+                      Program Bantuan Sosial, KIP, KKS, dan Rekening Bank PIP (Kolom W, X, AT - BC)
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Penerima KPS / PKH
+                        </label>
+                        <select
+                          value={formData.penerimaKps || 'Tidak'}
+                          onChange={(e) => updateFormField('penerimaKps', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        >
+                          <option value="Tidak">Tidak</option>
+                          <option value="Ya">Ya</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          No. KPS
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nomor kartu KPS"
+                          value={formData.noKps || ''}
+                          onChange={(e) => updateFormField('noKps', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nomor KKS
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nomor kartu KKS"
+                          value={formData.nomorKks || ''}
+                          onChange={(e) => updateFormField('nomorKks', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Penerima KIP
+                        </label>
+                        <select
+                          value={formData.penerimaKip || 'Tidak'}
+                          onChange={(e) => updateFormField('penerimaKip', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        >
+                          <option value="Tidak">Tidak</option>
+                          <option value="Ya">Ya</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nomor KIP
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nomor pada kartu KIP"
+                          value={formData.nomorKip || ''}
+                          onChange={(e) => updateFormField('nomorKip', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nama Tertera di KIP
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nama lengkap di kartu KIP"
+                          value={formData.namaDiKip || ''}
+                          onChange={(e) => updateFormField('namaDiKip', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Layak PIP (Usulan Sekolah)
+                        </label>
+                        <select
+                          value={formData.layakPip || 'Tidak'}
+                          onChange={(e) => updateFormField('layakPip', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        >
+                          <option value="Tidak">Tidak</option>
+                          <option value="Ya">Ya</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Alasan Layak PIP
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Misal: Pemegang KPS/KIP / Yatim Piatu / Daerah Miskin"
+                          value={formData.alasanLayakPip || ''}
+                          onChange={(e) => updateFormField('alasanLayakPip', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Bank Penyalur
+                        </label>
+                        <select
+                          value={formData.bank || ''}
+                          onChange={(e) => updateFormField('bank', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        >
+                          <option value="">-- Pilih Bank --</option>
+                          <option value="BRI">BRI (Bank Rakyat Indonesia)</option>
+                          <option value="BNI">BNI (Bank Negara Indonesia)</option>
+                          <option value="Mandiri">Bank Mandiri</option>
+                          <option value="BSI">BSI (Bank Syariah Indonesia)</option>
+                          <option value="BTN">BTN</option>
+                          <option value="BCA">BCA</option>
+                          <option value="Bank Jatim">Bank Jatim</option>
+                          <option value="Bank Jabar">Bank BJB</option>
+                          <option value="Lainnya">Lainnya</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Nomor Rekening Bank
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nomor rekening PIP"
+                          value={formData.nomorRekeningBank || ''}
+                          onChange={(e) => updateFormField('nomorRekeningBank', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Rekening Atas Nama
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nama pemilik buku tabungan"
+                          value={formData.rekeningAtasNama || ''}
+                          onChange={(e) => updateFormField('rekeningAtasNama', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 9: DATA FISIK & KK (3 Kolom) */}
+                {formActiveTab === 'periodik' && (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="bg-rose-50/60 border border-rose-100 rounded-xl p-3 flex items-center gap-2 text-xs text-rose-900 font-bold">
+                      <Scale className="w-4 h-4 text-rose-600 shrink-0" />
+                      Catatan Fisik Periodik Siswa (Kolom BK - BM)
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Berat Badan (Kg)
+                        </label>
+                        <input
+                          type="number"
+                          min={10}
+                          max={200}
+                          placeholder="Contoh: 45"
+                          value={formData.beratBadan || ''}
+                          onChange={(e) => updateFormField('beratBadan', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Tinggi Badan (Cm)
+                        </label>
+                        <input
+                          type="number"
+                          min={50}
+                          max={250}
+                          placeholder="Contoh: 155"
+                          value={formData.tinggiBadan || ''}
+                          onChange={(e) => updateFormField('tinggiBadan', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500 font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+                          Lingkar Kepala (Cm)
+                        </label>
+                        <input
+                          type="number"
+                          min={20}
+                          max={100}
+                          placeholder="Contoh: 54"
+                          value={formData.lingkarKepala || ''}
+                          onChange={(e) => updateFormField('lingkarKepala', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500 font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                    Tempat Lahir
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Kota Lahir"
-                    value={tempatLahir}
-                    onChange={(e) => setTempatLahir(e.target.value)}
-                    className="w-full p-2.5 text-xs bg-gray-50/50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+              {/* Modal Footer with Tab Navigation and Action Buttons */}
+              <div className="p-4 border-t border-gray-200 bg-gray-50/70 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  {/* Tab Navigation Buttons */}
+                  {(() => {
+                    const tabsOrder: ('identitas' | 'alamat' | 'kontak' | 'ayah' | 'ibu' | 'wali' | 'akademik' | 'bantuan' | 'periodik')[] = [
+                      'identitas',
+                      'alamat',
+                      'kontak',
+                      'ayah',
+                      'ibu',
+                      'wali',
+                      'akademik',
+                      'bantuan',
+                      'periodik',
+                    ];
+                    const currentIndex = tabsOrder.indexOf(formActiveTab);
+                    return (
+                      <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                        <button
+                          type="button"
+                          disabled={currentIndex === 0}
+                          onClick={() => setFormActiveTab(tabsOrder[currentIndex - 1])}
+                          className="px-3 py-2 text-xs font-semibold text-gray-600 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl disabled:opacity-40 transition-colors flex items-center gap-1"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                          Sebelumnya
+                        </button>
+                        <button
+                          type="button"
+                          disabled={currentIndex === tabsOrder.length - 1}
+                          onClick={() => setFormActiveTab(tabsOrder[currentIndex + 1])}
+                          className="px-3 py-2 text-xs font-semibold text-gray-600 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl disabled:opacity-40 transition-colors flex items-center gap-1"
+                        >
+                          Selanjutnya
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="text-[11px] text-gray-400 font-mono px-2 hidden sm:inline">
+                          Langkah {currentIndex + 1} dari 9
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                    Tanggal Lahir
-                  </label>
-                  <input
-                    type="date"
-                    value={tanggalLahir}
-                    onChange={(e) => setTanggalLahir(e.target.value)}
-                    className="w-full p-2.5 text-xs bg-gray-50/50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+
+                <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setIsModalOpen(false)}
+                    className="px-4 py-2.5 text-xs font-semibold text-gray-500 hover:bg-gray-100 rounded-xl transition-all"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={actionLoading}
+                    className="px-6 py-2.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition-all shadow-md shadow-blue-200 flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {actionLoading ? (
+                      <>
+                        <div className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Simpan Data Siswa</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                  Nama Orang Tua / Wali
-                </label>
-                <input
-                  type="text"
-                  placeholder="Nama Ayah/Ibu/Wali"
-                  value={wali}
-                  onChange={(e) => setWali(e.target.value)}
-                  className="w-full p-2.5 text-xs bg-gray-50/50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                  Alamat Lengkap
-                </label>
-                <textarea
-                  placeholder="Alamat domisili"
-                  value={alamat}
-                  onChange={(e) => setAlamat(e.target.value)}
-                  rows={2}
-                  className="w-full p-2.5 text-xs bg-gray-50/50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-                />
-              </div>
-
-              <div className="pt-4 border-t border-gray-100 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2.5 text-xs font-semibold text-gray-500 hover:bg-gray-100 rounded-xl transition-all"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="px-5 py-2.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition-all shadow-md shadow-blue-100 flex items-center gap-1.5"
-                >
-                  {actionLoading ? 'Menyimpan...' : 'Simpan Data'}
-                </button>
               </div>
             </form>
           </div>
@@ -1134,25 +2425,15 @@ export default function SiswaTable({
                 <span>⚠️ {detailsError}</span>
                 <button 
                   onClick={() => {
-                    if (selectedDetailStudent && accessToken && spreadsheetId) {
-                      setIsFetchingDetails(true);
+                    if (selectedDetailStudent) {
+                      const fullRow = buildSiswaRow(selectedDetailStudent);
+                      setLoadedRawRows(prev => ({ ...prev, [selectedDetailStudent.rowNumber || 0]: fullRow }));
                       setDetailsError(null);
-                      fetchSiswaDetail(accessToken, spreadsheetId, selectedDetailStudent.rowNumber || 0)
-                        .then(fetchedRow => {
-                          if (fetchedRow && fetchedRow.length > 0) {
-                            setLoadedRawRows(prev => ({ ...prev, [selectedDetailStudent.rowNumber || 0]: fetchedRow }));
-                          }
-                          setIsFetchingDetails(false);
-                        })
-                        .catch(err => {
-                          setDetailsError(err.message || 'Gagal memuat detail data dari Google Sheets');
-                          setIsFetchingDetails(false);
-                        });
                     }
                   }}
                   className="underline hover:text-rose-900 ml-2 shrink-0"
                 >
-                  Coba lagi
+                  Segarkan
                 </button>
               </div>
             )}
@@ -1214,7 +2495,7 @@ export default function SiswaTable({
                   }`}
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                  Grid Seluruh Kolom (B-AQ)
+                  Grid Seluruh Kolom (66 Kolom Dapodik)
                 </button>
               </div>
 
@@ -1684,19 +2965,43 @@ export default function SiswaTable({
 
                   {/* Section Jumper / Fast Filtering */}
                   <div className="space-y-2.5">
-                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">Navigasi Kelompok Data</div>
+                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">Navigasi Kelompok Dapodik</div>
                     <div className="flex flex-col gap-1 text-xs">
-                      <a href="#section-biodata" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
+                      <a href="#section-identitas" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
                         <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
-                        👤 Biodata Diri (B - N)
+                        👤 1. Identitas Siswa
                       </a>
-                      <a href="#section-keluarga" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
+                      <a href="#section-alamat" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                        📍 2. Alamat & Domisili
+                      </a>
+                      <a href="#section-kontak" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
+                        <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0"></span>
+                        📞 3. Kontak & Komunikasi
+                      </a>
+                      <a href="#section-ayah" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
                         <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
-                        🏡 Keluarga & Wali (O - AC)
+                        👨 4. Data Ayah
                       </a>
-                      <a href="#section-sekolah" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
+                      <a href="#section-ibu" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
+                        <span className="w-2 h-2 rounded-full bg-pink-500 shrink-0"></span>
+                        👩 5. Data Ibu
+                      </a>
+                      <a href="#section-wali" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
+                        <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
+                        👥 6. Data Wali
+                      </a>
+                      <a href="#section-akademik" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
                         <span className="w-2 h-2 rounded-full bg-purple-500 shrink-0"></span>
-                        🎓 Sekolah & Akademik (AD - AQ)
+                        🎓 7. Rombel & Ijazah
+                      </a>
+                      <a href="#section-bantuan" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
+                        <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0"></span>
+                        💳 8. KIP & Bantuan
+                      </a>
+                      <a href="#section-periodik" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
+                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
+                        ⚖️ 9. Data Fisik & KK
                       </a>
                     </div>
                   </div>
@@ -1758,10 +3063,97 @@ export default function SiswaTable({
                   <div className="flex-1 overflow-y-auto p-5 space-y-6 scroll-smooth">
                     {/* Render helper */}
                     {(() => {
-                      // Filter and group fields
-                      const bioFields = filteredDetailFields.filter(f => f.colIndex >= 1 && f.colIndex <= 13);
-                      const familyFields = filteredDetailFields.filter(f => f.colIndex >= 14 && f.colIndex <= 28);
-                      const schoolFields = filteredDetailFields.filter(f => f.colIndex >= 29 && f.colIndex <= 42);
+                      const categoryDefinitions: {
+                        id: 'identitas' | 'alamat' | 'kontak' | 'ayah' | 'ibu' | 'wali' | 'akademik' | 'bantuan' | 'periodik';
+                        anchor: string;
+                        title: string;
+                        subtitle: string;
+                        icon: any;
+                        iconBg: string;
+                        iconColor: string;
+                      }[] = [
+                        {
+                          id: 'identitas',
+                          anchor: 'section-identitas',
+                          title: '👤 1. BIODATA & IDENTITAS SISWA',
+                          subtitle: 'Informasi pokok, NIPD, NISN, NIK, tempat/tgl lahir, agama, dan akta kelahiran',
+                          icon: User,
+                          iconBg: 'bg-blue-50',
+                          iconColor: 'text-blue-600',
+                        },
+                        {
+                          id: 'alamat',
+                          anchor: 'section-alamat',
+                          title: '📍 2. ALAMAT & WILAYAH DOMISILI',
+                          subtitle: 'Alamat tempat tinggal, RT/RW, Dusun, Kelurahan, Kecamatan, Kode Pos, Transportasi, dan Titik Koordinat',
+                          icon: MapPin,
+                          iconBg: 'bg-emerald-50',
+                          iconColor: 'text-emerald-600',
+                        },
+                        {
+                          id: 'kontak',
+                          anchor: 'section-kontak',
+                          title: '📞 3. KONTAK & KOMUNIKASI',
+                          subtitle: 'Nomor telepon rumah, nomor HP/WhatsApp, dan alamat surat elektronik (email)',
+                          icon: Phone,
+                          iconBg: 'bg-cyan-50',
+                          iconColor: 'text-cyan-600',
+                        },
+                        {
+                          id: 'ayah',
+                          anchor: 'section-ayah',
+                          title: '👨 4. DATA AYAH KANDUNG',
+                          subtitle: 'Nama ayah kandung, NIK, tahun lahir, pendidikan, pekerjaan, dan penghasilan',
+                          icon: Users,
+                          iconBg: 'bg-amber-50',
+                          iconColor: 'text-amber-600',
+                        },
+                        {
+                          id: 'ibu',
+                          anchor: 'section-ibu',
+                          title: '👩 5. DATA IBU KANDUNG',
+                          subtitle: 'Nama ibu kandung, NIK, tahun lahir, pendidikan, pekerjaan, dan penghasilan',
+                          icon: Heart,
+                          iconBg: 'bg-pink-50',
+                          iconColor: 'text-pink-600',
+                        },
+                        {
+                          id: 'wali',
+                          anchor: 'section-wali',
+                          title: '👥 6. DATA WALI MURID',
+                          subtitle: 'Nama wali murid, NIK, tahun lahir, pendidikan, pekerjaan, dan penghasilan',
+                          icon: Users,
+                          iconBg: 'bg-indigo-50',
+                          iconColor: 'text-indigo-600',
+                        },
+                        {
+                          id: 'akademik',
+                          anchor: 'section-akademik',
+                          title: '🎓 7. ROMBEL & RIWAYAT AKADEMIK',
+                          subtitle: 'Rombel/kelas saat ini, asal sekolah, nomor peserta ujian nasional, dan ijazah',
+                          icon: School,
+                          iconBg: 'bg-purple-50',
+                          iconColor: 'text-purple-600',
+                        },
+                        {
+                          id: 'bantuan',
+                          anchor: 'section-bantuan',
+                          title: '💳 8. PROGRAM BANTUAN SOSIAL & KIP/PIP',
+                          subtitle: 'KPS/PKH, KIP, kelayakan usulan PIP sekolah, serta nomor rekening tabungan bank penyalur',
+                          icon: CreditCard,
+                          iconBg: 'bg-teal-50',
+                          iconColor: 'text-teal-600',
+                        },
+                        {
+                          id: 'periodik',
+                          anchor: 'section-periodik',
+                          title: '⚖️ 9. DATA FISIK PERIODIK & KARTU KELUARGA',
+                          subtitle: 'Nomor Kartu Keluarga (KK), berat badan, tinggi badan, dan lingkar kepala',
+                          icon: Scale,
+                          iconBg: 'bg-rose-50',
+                          iconColor: 'text-rose-600',
+                        },
+                      ];
 
                       const renderFieldRow = (field: typeof detailFields[0]) => {
                         const isFilled = field.value.trim() !== '';
@@ -1806,7 +3198,7 @@ export default function SiswaTable({
                         );
                       };
 
-                      if (bioFields.length === 0 && familyFields.length === 0 && schoolFields.length === 0) {
+                      if (filteredDetailFields.length === 0) {
                         return (
                           <div className="py-16 text-center text-slate-400 text-xs font-semibold flex flex-col items-center justify-center gap-2 bg-white rounded-2xl border border-slate-100">
                             <div className="p-3 bg-slate-50 rounded-full text-slate-400 mb-1">
@@ -1819,59 +3211,28 @@ export default function SiswaTable({
 
                       return (
                         <>
-                          {/* Group 1: Biodata Diri */}
-                          {bioFields.length > 0 && (
-                            <div id="section-biodata" className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-xs scroll-mt-4">
-                              <div className="flex items-center gap-2 pb-4 border-b border-slate-100 mb-3">
-                                <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
-                                  <User className="w-4 h-4" />
-                                </div>
-                                <div>
-                                  <h4 className="font-black text-slate-800 text-sm">👤 BIODATA & DATA DIRI SISWA</h4>
-                                  <p className="text-[10px] text-slate-400 font-semibold">Berisi informasi pokok, kontak dasar, dan alamat siswa (Kolom B - N)</p>
-                                </div>
-                              </div>
-                              <div className="divide-y divide-slate-50">
-                                {bioFields.map(renderFieldRow)}
-                              </div>
-                            </div>
-                          )}
+                          {categoryDefinitions.map((cat) => {
+                            const groupFields = filteredDetailFields.filter(f => f.category === cat.id);
+                            if (groupFields.length === 0) return null;
+                            const IconComponent = cat.icon;
 
-                          {/* Group 2: Keluarga & Wali */}
-                          {familyFields.length > 0 && (
-                            <div id="section-keluarga" className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-xs scroll-mt-4">
-                              <div className="flex items-center gap-2 pb-4 border-b border-slate-100 mb-3">
-                                <div className="p-2 bg-amber-50 text-amber-600 rounded-xl">
-                                  <User className="w-4 h-4" />
+                            return (
+                              <div key={cat.id} id={cat.anchor} className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-xs scroll-mt-4">
+                                <div className="flex items-center gap-2 pb-4 border-b border-slate-100 mb-3">
+                                  <div className={`p-2 ${cat.iconBg} ${cat.iconColor} rounded-xl`}>
+                                    <IconComponent className="w-4 h-4" />
+                                  </div>
+                                  <div>
+                                    <h4 className="font-black text-slate-800 text-sm">{cat.title}</h4>
+                                    <p className="text-[10px] text-slate-400 font-semibold">{cat.subtitle}</p>
+                                  </div>
                                 </div>
-                                <div>
-                                  <h4 className="font-black text-slate-800 text-sm">🏡 INFORMASI ORANG TUA / WALI</h4>
-                                  <p className="text-[10px] text-slate-400 font-semibold">Berisi identitas ayah, ibu, wali, serta pekerjaannya (Kolom O - AC)</p>
-                                </div>
-                              </div>
-                              <div className="divide-y divide-slate-50">
-                                {familyFields.map(renderFieldRow)}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Group 3: Akademik & Sekolah */}
-                          {schoolFields.length > 0 && (
-                            <div id="section-sekolah" className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-xs scroll-mt-4">
-                              <div className="flex items-center gap-2 pb-4 border-b border-slate-100 mb-3">
-                                <div className="p-2 bg-purple-50 text-purple-600 rounded-xl">
-                                  <GraduationCap className="w-4 h-4" />
-                                </div>
-                                <div>
-                                  <h4 className="font-black text-slate-800 text-sm">🎓 AKADEMIK & RIWAYAT SEKOLAH</h4>
-                                  <p className="text-[10px] text-slate-400 font-semibold">Berisi riwayat sekolah asal, pendaftaran, dan absensi (Kolom AD - AQ)</p>
+                                <div className="divide-y divide-slate-50">
+                                  {groupFields.map(renderFieldRow)}
                                 </div>
                               </div>
-                              <div className="divide-y divide-slate-50">
-                                {schoolFields.map(renderFieldRow)}
-                              </div>
-                            </div>
-                          )}
+                            );
+                          })}
                         </>
                       );
                     })()}
@@ -2110,6 +3471,14 @@ export default function SiswaTable({
           </div>
         </div>
       )}
+
+      {/* MODAL IMPORT EXCEL DATA SISWA */}
+      <ImportSiswaModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        existingSiswa={siswa}
+        onImportSuccess={handleImportSiswa}
+      />
     </div>
   );
 }

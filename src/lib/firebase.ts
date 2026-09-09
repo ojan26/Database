@@ -8,11 +8,8 @@ export const auth = getAuth(app);
 export const db = getFirestore(app); /* CRITICAL: The app will break without this line */
 
 
-const getGoogleProvider = (withScopes: boolean) => {
+const getGoogleProvider = (_withScopes?: boolean) => {
   const prov = new GoogleAuthProvider();
-  if (withScopes) {
-    prov.addScope('https://www.googleapis.com/auth/spreadsheets');
-  }
   return prov;
 };
 
@@ -25,19 +22,10 @@ export const initAuth = (
   onAuthFailure?: () => void
 ) => {
   return onAuthStateChanged(auth, async (user: User | null) => {
-    const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
     if (user) {
-      if (cachedAccessToken) {
-        if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-      } else if (connectionMethod === 'apps_script') {
-        cachedAccessToken = 'apps_script_token';
-        if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        // If there's a user but no cached token (e.g. page refresh),
-        // we might need to sign in again to get a fresh token or trigger sign-in.
-        cachedAccessToken = null;
-        if (onAuthFailure) onAuthFailure();
-      }
+      const token = (await user.getIdToken().catch(() => null)) || 'auth_token';
+      cachedAccessToken = token;
+      if (onAuthSuccess) onAuthSuccess(user, token);
     } else {
       cachedAccessToken = null;
       if (onAuthFailure) onAuthFailure();
@@ -46,15 +34,14 @@ export const initAuth = (
 };
 
 // Must be called from a button click or user interaction
-export const googleSignIn = async (withScopes: boolean = true): Promise<{ user: User; accessToken: string } | null> => {
+export const googleSignIn = async (_withScopes: boolean = false): Promise<{ user: User; accessToken: string } | null> => {
   try {
     isSigningIn = true;
-    const providerWithScopes = getGoogleProvider(withScopes);
-    const result = await signInWithPopup(auth, providerWithScopes);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    
-    cachedAccessToken = credential?.accessToken || 'apps_script_token';
-    return { user: result.user, accessToken: cachedAccessToken };
+    const provider = getGoogleProvider();
+    const result = await signInWithPopup(auth, provider);
+    const token = (await result.user.getIdToken().catch(() => null)) || 'auth_token';
+    cachedAccessToken = token;
+    return { user: result.user, accessToken: token };
   } catch (error: any) {
     if (error?.code === 'auth/cancelled-popup-request' || error?.code === 'auth/popup-closed-by-user') {
       console.warn('Google sign-in popup was cancelled or closed by the user:', error.code);

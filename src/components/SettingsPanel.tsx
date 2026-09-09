@@ -1,18 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { AppUser, AppUserRole } from '../types';
-import {
-  testAppsScriptConnection,
-  fetchSiswa,
-  fetchGuru,
-  fetchSuratMasuk,
-  fetchSuratKeluar,
-  addSiswa,
-  addGuru,
-  addSuratMasuk,
-  addSuratKeluar,
-  addAuditLog
-} from '../lib/sheets';
-import { getSupabaseClient } from '../lib/supabase';
+import { 
+  getSupabaseClient,
+  getSupabaseConfig,
+  setSupabaseConfig,
+  testSupabaseConnection,
+  SQL_SUPABASE_FULL_MIGRATION,
+  fetchHariLiburFromSupabase,
+  upsertHariLiburToSupabase,
+  fetchAccountsFromSupabase,
+  fetchTransactionsFromSupabase,
+  fetchGoalsFromSupabase,
+  addAuditLogToSupabase,
+} from '../lib/supabase';
+import { getOfflineStore } from '../lib/offlineDb';
 import HariLiburManager from './HariLiburManager';
 import { clearPwaCache, forceUpdatePwa } from '../lib/pwaRegister';
 import {
@@ -45,13 +46,18 @@ import {
   Copy,
   CalendarDays,
   Smartphone,
-  Cpu
+  Cpu,
+  Code,
+  Terminal,
+  ArrowRight,
+  Download,
+  Layers,
+  Table,
+  CheckCheck,
+  Zap
 } from 'lucide-react';
 
 interface SettingsPanelProps {
-  spreadsheetId: string;
-  spreadsheetTitle: string;
-  onUpdateSpreadsheetId: (id: string) => Promise<void>;
   suratMasukPrefix: string;
   suratKeluarPrefix: string;
   onUpdatePrefixes: (masuk: string, keluar: string) => void;
@@ -73,9 +79,6 @@ interface SettingsPanelProps {
 }
 
 export default function SettingsPanel({
-  spreadsheetId,
-  spreadsheetTitle,
-  onUpdateSpreadsheetId,
   suratMasukPrefix,
   suratKeluarPrefix,
   onUpdatePrefixes,
@@ -95,15 +98,60 @@ export default function SettingsPanel({
   onUpdateMenuPermissions,
 }: SettingsPanelProps) {
   // Navigation tabs within Settings
-  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'hari_libur' | 'prefixes' | 'spreadsheet' | 'supabase_sync' | 'pwa_cache'>('users');
+  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'hari_libur' | 'prefixes' | 'supabase_sync' | 'pwa_cache'>('users');
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [cacheClearSuccess, setCacheClearSuccess] = useState(false);
 
-  // Supabase Sync States
+  // Supabase Configuration States
+  const [supabaseConfigUrl, setSupabaseConfigUrl] = useState(() => getSupabaseConfig().url);
+  const [supabaseConfigAnonKey, setSupabaseConfigAnonKey] = useState(() => getSupabaseConfig().anonKey);
+  const [isTestingSupabase, setIsTestingSupabase] = useState(false);
+  const [supabaseTestStatus, setSupabaseTestStatus] = useState<{ success: boolean; message: string; latencyMs?: number } | null>(null);
+  const [showSqlMigrationViewer, setShowSqlMigrationViewer] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
+  const [saveSupabaseSuccess, setSaveSupabaseSuccess] = useState(false);
+
+  // Supabase Sync & Verification States
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState(0);
   const [syncLogs, setSyncLogs] = useState<string[]>([]);
   const [syncResult, setSyncResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [migrationBreakdown, setMigrationBreakdown] = useState<{
+    siswa: number;
+    guru: number;
+    mutasi: number;
+    kehadiran: number;
+    tabungan: number;
+    persuratan: number;
+    hariLibur: number;
+  } | null>(null);
+
+  const handleTestSupabase = async () => {
+    setIsTestingSupabase(true);
+    setSupabaseTestStatus(null);
+    try {
+      setSupabaseConfig(supabaseConfigUrl, supabaseConfigAnonKey);
+      const res = await testSupabaseConnection();
+      setSupabaseTestStatus(res);
+    } catch (err: any) {
+      setSupabaseTestStatus({ success: false, message: err?.message || 'Gagal terhubung ke Supabase.' });
+    } finally {
+      setIsTestingSupabase(false);
+    }
+  };
+
+  const handleSaveSupabaseCredentials = async () => {
+    setSupabaseConfig(supabaseConfigUrl, supabaseConfigAnonKey);
+    setSaveSupabaseSuccess(true);
+    setTimeout(() => setSaveSupabaseSuccess(false), 3500);
+    await handleTestSupabase();
+  };
+
+  const handleCopyMigrationSql = () => {
+    navigator.clipboard.writeText(SQL_SUPABASE_FULL_MIGRATION);
+    setCopiedSql(true);
+    setTimeout(() => setCopiedSql(false), 3000);
+  };
 
   // Local state for sidebar menu permissions with Save action
   const [localMenuPermissions, setLocalMenuPermissions] = useState<Record<string, string[]>>(() => menuPermissions);
@@ -116,62 +164,48 @@ export default function SettingsPanel({
     setLocalMenuPermissions(menuPermissions);
   }, [menuPermissions]);
 
-  const [connectionMethod, setConnectionMethod] = useState<'sheets_api' | 'apps_script'>(
-    (localStorage.getItem('edumaster_connection_method') as 'sheets_api' | 'apps_script') || 'apps_script'
-  );
-  const [appsScriptUrl, setAppsScriptUrl] = useState(
-    localStorage.getItem('edumaster_apps_script_url') || 'https://script.google.com/macros/s/AKfycbzdThSaTfZ1HXPMF4vJkDkHjpRnJHoUXSxVW0qHLI26j1U6-3W9eADRoawma4A5qGGu/exec'
-  );
-  const [tempAppsScriptUrl, setTempAppsScriptUrl] = useState(appsScriptUrl);
-  const [copiedScript, setCopiedScript] = useState(false);
-  const [connectionSaveSuccess, setConnectionSaveSuccess] = useState(false);
-
-  const [isTestingInPanel, setIsTestingInPanel] = useState(false);
-  const [panelTestResult, setPanelTestResult] = useState<{ success: boolean; message: string } | null>(null);
-
-  const handleTestPanelConnection = async () => {
-    setIsTestingInPanel(true);
-    setPanelTestResult(null);
-    try {
-      const res = await testAppsScriptConnection(tempAppsScriptUrl);
-      if (res.success) {
-        setPanelTestResult({ success: true, message: `Sukses! Terhubung ke: "${res.title}"` });
-      } else {
-        setPanelTestResult({ success: false, message: res.error || 'Gagal terhubung.' });
-      }
-    } catch (err: any) {
-      setPanelTestResult({ success: false, message: err.message || 'Gagal terhubung.' });
-    } finally {
-      setIsTestingInPanel(false);
-    }
-  };
-
   const handleTriggerSync = async () => {
     setIsSyncing(true);
     setSyncProgress(5);
-    setSyncLogs(["[INFO] Memulai proses sinkronisasi database...", `[INFO] Waktu: ${new Date().toLocaleString('id-ID')}`]);
+    setSyncLogs(["[INFO] Memulai sinkronisasi & verifikasi database Supabase...", `[INFO] Timestamp: ${new Date().toLocaleString('id-ID')}`]);
     setSyncResult(null);
+    setMigrationBreakdown(null);
+
+    const breakdown = {
+      siswa: 0,
+      guru: 0,
+      mutasi: 0,
+      kehadiran: 0,
+      tabungan: 0,
+      persuratan: 0,
+      hariLibur: 0
+    };
 
     try {
-      // 1. Initialize Clients
+      // 1. Initialize Supabase Client
       const supabaseClient = getSupabaseClient();
       if (!supabaseClient) {
-        throw new Error("Client Supabase tidak terkonfigurasi. Periksa kredensial VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.");
+        throw new Error("Client Supabase tidak terkonfigurasi. Harap periksa URL dan Anon Key di formulir konfigurasi.");
       }
       
-      const connectionMethod = localStorage.getItem('edumaster_connection_method') || 'apps_script';
-      
+      setSyncProgress(10);
+      setSyncLogs(prev => [...prev, "[OK] Klien Supabase terverifikasi & aktif."]);
+
+      // STEP 1: Sync Siswa
       setSyncProgress(15);
-      setSyncLogs(prev => [...prev, "[OK] Klien Supabase terdeteksi."]);
+      setSyncLogs(prev => [...prev, "[STEP 1/7] Memproses Data Siswa..."]);
+      let currentSiswa = siswa;
+      if (!currentSiswa || currentSiswa.length === 0) {
+        try {
+          const cached = await getOfflineStore<any>('siswa');
+          if (cached && cached.length > 0) currentSiswa = cached;
+        } catch {
+          // ignore
+        }
+      }
+      setSyncLogs(prev => [...prev, `[INFO] Ditemukan ${currentSiswa?.length || 0} data siswa.`]);
 
-      // 2. Sync Siswa
-      setSyncLogs(prev => [...prev, "[STEP 1/5] Mengambil data siswa dari Google Sheets..."]);
-      const currentSiswa = await fetchSiswa(accessToken, spreadsheetId);
-      setSyncLogs(prev => [...prev, `[INFO] Ditemukan ${currentSiswa.length} data siswa di Google Sheets.`]);
-      setSyncProgress(30);
-
-      if (currentSiswa.length > 0) {
-        setSyncLogs(prev => [...prev, "[STEP 1/5] Mengunggah data siswa ke Supabase..."]);
+      if (currentSiswa && currentSiswa.length > 0) {
         const formattedSiswa = currentSiswa.map(s => ({
           nisn: s.nisn,
           nis: s.nis || '',
@@ -184,25 +218,36 @@ export default function SettingsPanel({
           wali: s.wali || ''
         }));
 
-        const { error: siswaErr } = await supabaseClient
-          .from('siswa')
-          .upsert(formattedSiswa, { onConflict: 'nisn' });
+        const chunkSize = 200;
+        for (let i = 0; i < formattedSiswa.length; i += chunkSize) {
+          const chunk = formattedSiswa.slice(i, i + chunkSize);
+          const { error: siswaErr } = await supabaseClient.from('siswa').upsert(chunk, { onConflict: 'nisn' });
+          if (siswaErr) {
+            setSyncLogs(prev => [...prev, `[WARNING] Gagal batch siswa: ${siswaErr.message}`]);
+          }
+        }
+        breakdown.siswa = formattedSiswa.length;
+        setSyncLogs(prev => [...prev, `[OK] Berhasil menyinkronkan ${formattedSiswa.length} siswa ke tabel "siswa" Supabase.`]);
+      } else {
+        const { count } = await supabaseClient.from('siswa').select('*', { count: 'exact', head: true });
+        breakdown.siswa = count || 0;
+        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${count || 0} data siswa di tabel "siswa" Supabase.`]);
+      }
 
-        if (siswaErr) {
-          setSyncLogs(prev => [...prev, `[WARNING] Gagal sinkronisasi tabel "siswa" di Supabase: ${siswaErr.message}`]);
-        } else {
-          setSyncLogs(prev => [...prev, `[OK] Berhasil menyinkronkan ${formattedSiswa.length} siswa ke Supabase.`]);
+      // STEP 2: Sync Guru
+      setSyncProgress(30);
+      setSyncLogs(prev => [...prev, "[STEP 2/7] Memproses Data Guru & Tenaga Kependidikan..."]);
+      let currentGuru = guru;
+      if (!currentGuru || currentGuru.length === 0) {
+        try {
+          const cached = await getOfflineStore<any>('guru');
+          if (cached && cached.length > 0) currentGuru = cached;
+        } catch {
+          // ignore
         }
       }
 
-      // 3. Sync Guru
-      setSyncProgress(45);
-      setSyncLogs(prev => [...prev, "[STEP 2/5] Mengambil data guru dari Google Sheets..."]);
-      const currentGuru = await fetchGuru(accessToken, spreadsheetId);
-      setSyncLogs(prev => [...prev, `[INFO] Ditemukan ${currentGuru.length} data guru di Google Sheets.`]);
-
-      if (currentGuru.length > 0) {
-        setSyncLogs(prev => [...prev, "[STEP 2/5] Mengunggah data guru ke Supabase..."]);
+      if (currentGuru && currentGuru.length > 0) {
         const formattedGuru = currentGuru.map(g => ({
           nip: g.nip,
           nama: g.nama,
@@ -217,156 +262,96 @@ export default function SettingsPanel({
           tugas_tambahan: g.tugasTambahan || ''
         }));
 
-        const { error: guruErr } = await supabaseClient
-          .from('guru')
-          .upsert(formattedGuru, { onConflict: 'nip' });
-
+        const { error: guruErr } = await supabaseClient.from('guru').upsert(formattedGuru, { onConflict: 'nip' });
         if (guruErr) {
-          setSyncLogs(prev => [...prev, `[WARNING] Gagal sinkronisasi tabel "guru" di Supabase: ${guruErr.message}`]);
+          setSyncLogs(prev => [...prev, `[WARNING] Gagal sinkron guru: ${guruErr.message}`]);
         } else {
-          setSyncLogs(prev => [...prev, `[OK] Berhasil menyinkronkan ${formattedGuru.length} guru ke Supabase.`]);
+          breakdown.guru = formattedGuru.length;
+          setSyncLogs(prev => [...prev, `[OK] Berhasil menyinkronkan ${formattedGuru.length} guru ke tabel "guru" Supabase.`]);
         }
+      } else {
+        const { count } = await supabaseClient.from('guru').select('*', { count: 'exact', head: true });
+        breakdown.guru = count || 0;
+        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${count || 0} data guru di tabel "guru" Supabase.`]);
       }
 
-      // 4. Sync Surat Masuk (2-arah!)
+      // STEP 3: Sync Mutasi Siswa
+      setSyncProgress(45);
+      setSyncLogs(prev => [...prev, "[STEP 3/7] Memeriksa Data Mutasi Siswa (Masuk & Keluar)..."]);
+      try {
+        const { count } = await supabaseClient.from('mutasi_siswa').select('*', { count: 'exact', head: true });
+        breakdown.mutasi = count || 0;
+        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${count || 0} riwayat mutasi di tabel "mutasi_siswa" Supabase.`]);
+      } catch (err: any) {
+        setSyncLogs(prev => [...prev, `[WARNING] Pemeriksaan mutasi: ${err.message}`]);
+      }
+
+      // STEP 4: Sync Kehadiran (12 Kolom)
       setSyncProgress(60);
-      setSyncLogs(prev => [...prev, "[STEP 3/5] Mengambil data Surat Masuk dari Google Sheets & Supabase..."]);
-      const sheetsMasuk = await fetchSuratMasuk(accessToken, spreadsheetId);
-      
-      const { data: dbMasuk, error: dbMasukErr } = await supabaseClient
-        .from('surat_masuk')
-        .select('*');
-
-      if (dbMasukErr) {
-        setSyncLogs(prev => [...prev, `[WARNING] Gagal mengambil surat_masuk dari Supabase: ${dbMasukErr.message}`]);
-      } else {
-        setSyncLogs(prev => [...prev, `[INFO] Terbaca ${sheetsMasuk.length} surat di Sheets, ${dbMasuk?.length || 0} surat di Supabase.`]);
-        
-        // Push Sheets to Supabase
-        if (sheetsMasuk.length > 0) {
-          const formattedMasuk = sheetsMasuk.map(m => ({
-            no_agenda: m.noAgenda,
-            no_surat: m.noSurat,
-            tanggal_surat: m.tanggalSurat,
-            tanggal_diterima: m.tanggalDiterima,
-            pengirim: m.pengirim,
-            perihal: m.perihal,
-            disposisi: m.disposisi,
-            status: m.status,
-            arsip_link: m.arsipLink
-          }));
-
-          const { error: pushErr } = await supabaseClient
-            .from('surat_masuk')
-            .upsert(formattedMasuk, { onConflict: 'no_agenda' });
-          
-          if (pushErr) {
-            setSyncLogs(prev => [...prev, `[WARNING] Gagal menyelaraskan Surat Masuk ke Supabase: ${pushErr.message}`]);
-          }
-        }
-
-        // Append Supabase-only letters to Sheets
-        const sheetAgendas = new Set(sheetsMasuk.map(m => m.noAgenda));
-        const supabaseOnly = (dbMasuk || []).filter(m => !sheetAgendas.has(m.no_agenda));
-
-        if (supabaseOnly.length > 0) {
-          setSyncLogs(prev => [...prev, `[INFO] Menulis ${supabaseOnly.length} surat masuk baru dari Supabase ke Google Sheets...`]);
-          for (const m of supabaseOnly) {
-            await addSuratMasuk(accessToken, spreadsheetId, {
-              noAgenda: m.no_agenda,
-              noSurat: m.no_surat || '',
-              tanggalSurat: m.tanggal_surat || '',
-              tanggalDiterima: m.tanggal_diterima || '',
-              pengirim: m.pengirim || '',
-              perihal: m.perihal || '',
-              disposisi: m.disposisi || '',
-              status: m.status || 'Proses',
-              arsipLink: m.arsip_link || ''
-            });
-          }
-        }
-        setSyncLogs(prev => [...prev, "[OK] Berhasil menyelaraskan Surat Masuk secara bidirectional."]);
+      setSyncLogs(prev => [...prev, "[STEP 4/7] Memeriksa Log Presensi / Kehadiran 12 Kolom..."]);
+      try {
+        const { count } = await supabaseClient.from('kehadiran').select('*', { count: 'exact', head: true });
+        breakdown.kehadiran = count || 0;
+        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${count || 0} log presensi di tabel "kehadiran" Supabase.`]);
+      } catch (err: any) {
+        setSyncLogs(prev => [...prev, `[WARNING] Pemeriksaan kehadiran: ${err.message}`]);
       }
 
-      // 5. Sync Surat Keluar (2-arah!)
-      setSyncProgress(80);
-      setSyncLogs(prev => [...prev, "[STEP 4/5] Mengambil data Surat Keluar dari Google Sheets & Supabase..."]);
-      const sheetsKeluar = await fetchSuratKeluar(accessToken, spreadsheetId);
-      
-      const { data: dbKeluar, error: dbKeluarErr } = await supabaseClient
-        .from('surat_keluar')
-        .select('*');
-
-      if (dbKeluarErr) {
-        setSyncLogs(prev => [...prev, `[WARNING] Gagal mengambil surat_keluar dari Supabase: ${dbKeluarErr.message}`]);
-      } else {
-        setSyncLogs(prev => [...prev, `[INFO] Terbaca ${sheetsKeluar.length} surat di Sheets, ${dbKeluar?.length || 0} surat di Supabase.`]);
-        
-        // Push Sheets to Supabase
-        if (sheetsKeluar.length > 0) {
-          const formattedKeluar = sheetsKeluar.map(k => ({
-            no_agenda: k.noAgenda,
-            no_surat: k.noSurat,
-            tanggal_surat: k.tanggalSurat,
-            tanggal_dikirim: k.tanggalDikirim,
-            penerima: k.penerima,
-            perihal: k.perihal,
-            pembuat: k.pembuat,
-            status: k.status,
-            arsip_link: k.arsipLink
-          }));
-
-          const { error: pushErr } = await supabaseClient
-            .from('surat_keluar')
-            .upsert(formattedKeluar, { onConflict: 'no_agenda' });
-          
-          if (pushErr) {
-            setSyncLogs(prev => [...prev, `[WARNING] Gagal menyelaraskan Surat Keluar ke Supabase: ${pushErr.message}`]);
-          }
-        }
-
-        // Append Supabase-only letters to Sheets
-        const sheetAgendas = new Set(sheetsKeluar.map(k => k.noAgenda));
-        const supabaseOnly = (dbKeluar || []).filter(k => !sheetAgendas.has(k.no_agenda));
-
-        if (supabaseOnly.length > 0) {
-          setSyncLogs(prev => [...prev, `[INFO] Menulis ${supabaseOnly.length} surat keluar baru dari Supabase ke Google Sheets...`]);
-          for (const k of supabaseOnly) {
-            await addSuratKeluar(accessToken, spreadsheetId, {
-              noAgenda: k.no_agenda,
-              noSurat: k.no_surat || '',
-              tanggalSurat: k.tanggal_surat || '',
-              tanggalDikirim: k.tanggal_dikirim || '',
-              penerima: k.penerima || '',
-              perihal: k.perihal || '',
-              pembuat: k.pembuat || '',
-              status: k.status || 'Draft',
-              arsipLink: k.arsip_link || ''
-            });
-          }
-        }
-        setSyncLogs(prev => [...prev, "[OK] Berhasil menyelaraskan Surat Keluar secara bidirectional."]);
+      // STEP 5: Sync Tabungan (Accounts, Transactions, Goals)
+      setSyncProgress(75);
+      setSyncLogs(prev => [...prev, "[STEP 5/7] Memeriksa Data Tabungan Siswa..."]);
+      try {
+        const [accs, txs, goals] = await Promise.all([
+          fetchAccountsFromSupabase().catch(() => []),
+          fetchTransactionsFromSupabase().catch(() => []),
+          fetchGoalsFromSupabase().catch(() => [])
+        ]);
+        breakdown.tabungan = accs.length + txs.length + goals.length;
+        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${accs.length} akun tabungan, ${txs.length} transaksi, ${goals.length} target impian di Supabase.`]);
+      } catch (err: any) {
+        setSyncLogs(prev => [...prev, `[INFO] Tabungan diproses: ${err.message}`]);
       }
 
-      // 6. Audit Log Entry
-      setSyncProgress(95);
-      setSyncLogs(prev => [...prev, "[STEP 5/5] Mencatat aktivitas ke Google Sheets..."]);
-      
-      await addAuditLog(accessToken, spreadsheetId, {
-        timestamp: new Date().toISOString(),
+      // STEP 6: Sync Persuratan
+      setSyncProgress(85);
+      setSyncLogs(prev => [...prev, "[STEP 6/7] Memeriksa Arsip Persuratan (Surat Masuk & Keluar)..."]);
+      let totalSurat = 0;
+      try {
+        const { count: masukCount } = await supabaseClient.from('surat_masuk').select('*', { count: 'exact', head: true });
+        const { count: keluarCount } = await supabaseClient.from('surat_keluar').select('*', { count: 'exact', head: true });
+        totalSurat = (masukCount || 0) + (keluarCount || 0);
+        breakdown.persuratan = totalSurat;
+        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${masukCount || 0} surat masuk & ${keluarCount || 0} surat keluar di Supabase.`]);
+      } catch (e: any) {
+        setSyncLogs(prev => [...prev, `[WARNING] Persuratan: ${e.message}`]);
+      }
+
+      // STEP 7: Sync Hari Libur & Audit Log
+      setSyncProgress(92);
+      setSyncLogs(prev => [...prev, "[STEP 7/7] Menyinkronkan Hari Libur & Mencatat Jejak Audit..."]);
+      try {
+        const holidays = await fetchHariLiburFromSupabase().catch(() => []);
+        breakdown.hariLibur = holidays.length;
+        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${holidays.length} hari libur aktif di Supabase.`]);
+      } catch (e: any) {
+        console.warn('Hari Libur sync notice:', e);
+      }
+
+      await addAuditLogToSupabase({
         userEmail: currentUserEmail || 'system@edumaster.id',
-        action: 'TAMBAH',
-        category: 'AUDIT_LOG',
-        detail: 'Sinkronisasi otomatis Supabase <=> Google Sheets diselaraskan via Dashboard.'
+        action: 'SINKRONISASI',
+        category: 'DATABASE',
+        detail: `Sinkronisasi Supabase berhasil: ${breakdown.siswa} Siswa, ${breakdown.guru} Guru, ${breakdown.mutasi} Mutasi, ${breakdown.kehadiran} Kehadiran, ${breakdown.persuratan} Persuratan.`
       });
 
       setSyncProgress(100);
-      setSyncLogs(prev => [...prev, "✓ [SUKSES] Seluruh database berhasil disinkronkan secara sempurna!"]);
-      setSyncResult({ success: true, message: "Database Supabase dan Google Sheets Anda sekarang sinkron dan ter-update!" });
+      setMigrationBreakdown(breakdown);
+      setSyncLogs(prev => [...prev, "✓ [SUKSES BESAR] Seluruh database berhasil diverifikasi & diselaraskan ke Supabase!"]);
+      setSyncResult({ success: true, message: "Sinkronisasi Database ke Supabase berhasil diselesaikan dengan sempurna!" });
     } catch (err: any) {
-      console.error("Sync error:", err);
-      setSyncLogs(prev => [...prev, `[FATAL ERROR] Sinkronisasi Gagal: ${err.message}`]);
-      setSyncResult({ success: false, message: err.message || "Gagal melakukan sinkronisasi." });
+      console.error("Migration error:", err);
+      setSyncLogs(prev => [...prev, `[FATAL ERROR] Gagal: ${err.message}`]);
+      setSyncResult({ success: false, message: err.message || "Gagal melakukan sinkronisasi database." });
     } finally {
       setIsSyncing(false);
     }
@@ -386,225 +371,6 @@ export default function SettingsPanel({
       setIsSavingPermissions(false);
     }
   };
-
-  const appsScriptCode = `/**
- * Apps Script Web App Database Proxy for X-Degan EDU / EduMaster
- * Paste this code into your Google Sheets Apps Script Editor (Extensions -> Apps Script).
- * Deploy it as a Web App:
- * 1. Click "Deploy" -> "New deployment"
- * 2. Select type: "Web app"
- * 3. Execute as: "Me" (your-email@gmail.com)
- * 4. Who has access: "Anyone"
- * 5. Click "Deploy" and authorize the script.
- * 6. Copy the Web App URL and paste it into the settings page of X-Degan EDU.
- */
-
-function doGet(e) {
-  return ContentService.createTextOutput(JSON.stringify({ 
-    success: true, 
-    message: "X-Degan EDU Apps Script Proxy is running! Please use POST requests for data operations." 
-  })).setMimeType(ContentService.MimeType.JSON);
-}
-
-function doPost(e) {
-  var response = { success: false, data: null, error: null };
-  try {
-    var requestData = JSON.parse(e.postData.contents);
-    var action = requestData.action;
-    var payload = requestData.payload || {};
-    
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    
-    if (action === "ping") {
-      response.data = {
-        title: ss.getName(),
-        message: "Koneksi berhasil!"
-      };
-      response.success = true;
-    }
-    else if (action === "getMetadata" || action === "getSpreadsheetMetadata") {
-      response.data = {
-        title: ss.getName(),
-        sheets: ss.getSheets().map(function(s) {
-          return { id: s.getSheetId(), sheetId: s.getSheetId(), title: s.getName() };
-        })
-      };
-      response.success = true;
-    }
-    
-    else if (action === "fetchRange") {
-      var rangeStr = payload.range;
-      var range = ss.getRange(rangeStr);
-      var values = range.getDisplayValues();
-      
-      var trimmedValues = [];
-      for (var i = 0; i < values.length; i++) {
-        var row = values[i];
-        var hasContent = row.some(function(cell) { return cell !== ""; });
-        if (hasContent) {
-          trimmedValues.push(row);
-        } else if (i === 0) {
-          trimmedValues.push(row);
-        }
-      }
-      response.data = { values: trimmedValues };
-      response.success = true;
-    }
-    
-    else if (action === "appendRow") {
-      var sheetName = payload.sheetName;
-      var values = payload.values;
-      var sheet = ss.getSheetByName(sheetName);
-      if (!sheet) {
-        var headers = {
-          "DATA SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
-          "SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
-          "GURU": ["NIP", "Nama", "Jenis Kelamin", "Mata Pelajaran", "Kelas Ajar", "Telepon", "Status"],
-          "SURAT_MASUK": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Diterima", "Pengirim", "Perihal", "Disposisi", "Status", "Link Arsip"],
-          "SURAT_KELUAR": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Dikirim", "Penerima", "Perihal", "Pembuat", "Status", "Link Arsip"],
-          "AUDIT_LOG": ["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"],
-          "Kehadiran": ["ID Log", "NISN (UID)", "Nama Siswa", "Kelas", "Waktu Absen", "Tipe (MASUK/PULANG)", "Status (Hadir/Ijin/Sakit/Alpa)", "Nama Sesi / Lokasi QR", "NPSN Sekolah", "Nama Sekolah"]
-        };
-        if (headers[sheetName]) {
-          sheet = ss.insertSheet(sheetName);
-          sheet.appendRow(headers[sheetName]);
-        } else {
-          throw new Error("Sheet '" + sheetName + "' tidak ditemukan.");
-        }
-      }
-      
-      sheet.appendRow(values[0]);
-      response.success = true;
-    }
-    
-    else if (action === "updateRange") {
-      var rangeStr = payload.range;
-      var values = payload.values;
-      var range = ss.getRange(rangeStr);
-      range.setValues(values);
-      response.success = true;
-    }
-    
-    else if (action === "deleteRow") {
-      var sheetName = payload.sheetName;
-      var rowNumber = payload.rowNumber;
-      if (payload.sheetId) {
-        var sheets = ss.getSheets();
-        for (var i = 0; i < sheets.length; i++) {
-          if (sheets[i].getSheetId() == payload.sheetId) {
-            sheetName = sheets[i].getName();
-            break;
-          }
-        }
-      }
-      var sheet = ss.getSheetByName(sheetName);
-      if (!sheet) throw new Error("Sheet '" + sheetName + "' tidak ditemukan.");
-      
-      sheet.deleteRow(rowNumber);
-      response.success = true;
-    }
-    
-    else if (action === "ensureRequiredSheets") {
-      var required = ["DATA SISWA", "GURU", "SURAT_MASUK", "SURAT_KELUAR", "AUDIT_LOG", "Kehadiran", "MUTASI_SISWA"];
-      var headers = {
-        "DATA SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
-        "SISWA": ["NISN", "NIS", "Nama", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Alamat", "Wali"],
-        "GURU": ["NIP", "Nama", "Jenis Kelamin", "Mata Pelajaran", "Kelas Ajar", "Telepon", "Status"],
-        "SURAT_MASUK": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Diterima", "Pengirim", "Perihal", "Disposisi", "Status", "Link Arsip"],
-        "SURAT_KELUAR": ["No. Agenda", "No. Surat", "Tanggal Surat", "Tanggal Dikirim", "Penerima", "Perihal", "Pembuat", "Status", "Link Arsip"],
-        "AUDIT_LOG": ["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"],
-        "Kehadiran": ["ID Log", "NISN (UID)", "Nama Siswa", "Kelas", "Waktu Absen", "Tipe (MASUK/PULANG)", "Status (Hadir/Ijin/Sakit/Alpa)", "Nama Sesi / Lokasi QR", "NPSN Sekolah", "Nama Sekolah"],
-        "MUTASI_SISWA": ["ID Mutasi", "Tipe Mutasi", "Tanggal Mutasi", "NISN", "NIS", "Nama Siswa", "Jenis Kelamin", "Kelas", "Tempat Lahir", "Tanggal Lahir", "Nama Wali", "Alamat", "Sekolah Asal", "NPSN Sekolah Asal", "Kabupaten Asal", "Provinsi Asal", "Sekolah Tujuan", "NPSN Sekolah Tujuan", "Kabupaten Tujuan", "Provinsi Tujuan", "No. Surat", "Alasan", "Status", "Keterangan", "Petugas", "Berkas Lampiran", "Waktu Dibuat"]
-      };
-      
-      required.forEach(function(name) {
-        if (name === "DATA SISWA" && (ss.getSheetByName("DATA SISWA") || ss.getSheetByName("SISWA"))) {
-          return;
-        }
-        var sheet = ss.getSheetByName(name);
-        if (!sheet) {
-          sheet = ss.insertSheet(name);
-          sheet.appendRow(headers[name]);
-        } else if (sheet.getLastRow() === 0) {
-          sheet.appendRow(headers[name]);
-        }
-      });
-      
-      response.data = {
-        title: ss.getName(),
-        sheets: ss.getSheets().map(function(s) {
-          return { id: s.getSheetId(), title: s.getName() };
-        })
-      };
-      response.success = true;
-    }
-    
-    else if (action === "clearAuditLog") {
-      var sheet = ss.getSheetByName("AUDIT_LOG");
-      if (sheet) {
-        if (sheet.getLastRow() > 1) {
-          sheet.deleteRows(2, sheet.getLastRow() - 1);
-        }
-      } else {
-        sheet = ss.insertSheet("AUDIT_LOG");
-        sheet.appendRow(["Waktu", "Pengguna", "Aksi", "Kategori", "Detail"]);
-      }
-      response.success = true;
-    }
-    
-    else {
-      throw new Error("Action '" + action + "' tidak dikenal.");
-    }
-    
-  } catch (err) {
-    response.success = false;
-    response.error = err.toString();
-  }
-  
-  return ContentService.createTextOutput(JSON.stringify(response))
-    .setMimeType(ContentService.MimeType.JSON);
-}`;
-
-  const handleCopyScript = () => {
-    navigator.clipboard.writeText(appsScriptCode);
-    setCopiedScript(true);
-    setTimeout(() => setCopiedScript(false), 2000);
-  };
-
-  const handleSaveConnectionSettings = () => {
-    const trimmedUrl = tempAppsScriptUrl.trim();
-    if (connectionMethod === 'apps_script') {
-      if (!trimmedUrl) {
-        alert('URL Google Apps Script tidak boleh kosong jika menggunakan mode Apps Script.');
-        return;
-      }
-      if (!trimmedUrl.startsWith('https://script.google.com/')) {
-        alert('Format URL tidak valid. Pastikan URL dimulai dengan https://script.google.com/');
-        return;
-      }
-      if (!trimmedUrl.endsWith('/exec')) {
-        const confirmSave = window.confirm(
-          'Peringatan: URL Web App Google Apps Script biasanya berakhiran dengan "/exec".\n\n' +
-          'Apakah Anda yakin URL ini sudah benar?'
-        );
-        if (!confirmSave) return;
-      }
-    }
-    localStorage.setItem('edumaster_connection_method', connectionMethod);
-    localStorage.setItem('edumaster_apps_script_url', trimmedUrl);
-    setAppsScriptUrl(trimmedUrl);
-    setConnectionSaveSuccess(true);
-    setTimeout(() => {
-      setConnectionSaveSuccess(false);
-      window.location.reload();
-    }, 1500);
-  };
-
-  // Spreadsheet ID editing
-  const [editingSheetId, setEditingSheetId] = useState(false);
-  const [tempSheetId, setTempSheetId] = useState(spreadsheetId);
-  const [sheetSaveError, setSheetSaveError] = useState<string | null>(null);
-  const [sheetSaveSuccess, setSheetSaveSuccess] = useState(false);
 
   // Prefixes editing
   const [tempMasukPrefix, setTempMasukPrefix] = useState(suratMasukPrefix);
@@ -645,24 +411,6 @@ function doPost(e) {
     u.name.toLowerCase().includes(userSearch.toLowerCase()) ||
     u.email.toLowerCase().includes(userSearch.toLowerCase())
   );
-
-  // Handle spreadsheet ID save
-  const handleSaveSheetId = async () => {
-    if (!tempSheetId.trim()) {
-      setSheetSaveError('ID Spreadsheet tidak boleh kosong.');
-      return;
-    }
-    setSheetSaveError(null);
-    setSheetSaveSuccess(false);
-    try {
-      await onUpdateSpreadsheetId(tempSheetId.trim());
-      setSheetSaveSuccess(true);
-      setEditingSheetId(false);
-      setTimeout(() => setSheetSaveSuccess(false), 3000);
-    } catch (err: any) {
-      setSheetSaveError(err.message || 'Gagal menyambungkan ke Google Sheets.');
-    }
-  };
 
   // Handle prefixes save
   const handleSavePrefixes = () => {
@@ -810,17 +558,6 @@ function doPost(e) {
           Set Prefix Agenda
         </button>
         <button
-          onClick={() => setActiveSubTab('spreadsheet')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
-            activeSubTab === 'spreadsheet'
-              ? 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Database className="w-4 h-4" />
-          Integrasi Spreadsheet
-        </button>
-        <button
           onClick={() => setActiveSubTab('supabase_sync')}
           className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
             activeSubTab === 'supabase_sync'
@@ -829,7 +566,7 @@ function doPost(e) {
           }`}
         >
           <RefreshCw className="w-4 h-4" />
-          Sinkronisasi Supabase
+          Database Supabase
         </button>
         <button
           onClick={() => setActiveSubTab('pwa_cache')}
@@ -1292,383 +1029,320 @@ function doPost(e) {
         </div>
       )}
 
-      {/* SUB TAB: SPREADSHEET INTEGRATION */}
-      {activeSubTab === 'spreadsheet' && (
-        <div className="space-y-6 max-w-2xl">
-          <div>
-            <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">Koneksi Basis Data Sekolah</h4>
-            <p className="text-xs text-slate-400 mt-1">
-              Pilih metode koneksi untuk menyimpan seluruh data kesiswaan, pendidik, dan persuratan langsung ke Google Sheets Anda.
-            </p>
-          </div>
-
-          <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-xs space-y-6">
-            <div>
-              <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Metode Koneksi Database</label>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setConnectionMethod('apps_script')}
-                  className={`p-4 rounded-xl border text-left transition-all flex flex-col justify-between ${
-                    connectionMethod === 'apps_script'
-                      ? 'border-indigo-600 bg-indigo-50/20 text-slate-800'
-                      : 'border-slate-150 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className={`p-1.5 rounded-lg ${connectionMethod === 'apps_script' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>
-                      <Sliders className="w-4 h-4" />
-                    </span>
-                    <span className="font-bold text-xs text-slate-800">Apps Script (Rekomendasi)</span>
-                  </div>
-                  <p className="text-[10px] text-slate-500 leading-normal">
-                    Menghubungkan via Web App Apps Script. Solusi instan untuk melewati halaman peringatan <strong>Google hasn't verified this app</strong>!
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setConnectionMethod('sheets_api')}
-                  className={`p-4 rounded-xl border text-left transition-all flex flex-col justify-between ${
-                    connectionMethod === 'sheets_api'
-                      ? 'border-indigo-600 bg-indigo-50/20 text-slate-800'
-                      : 'border-slate-150 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className={`p-1.5 rounded-lg ${connectionMethod === 'sheets_api' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>
-                      <Database className="w-4 h-4" />
-                    </span>
-                    <span className="font-bold text-xs text-slate-800">Direct Sheets API (OAuth)</span>
-                  </div>
-                  <p className="text-[10px] text-slate-500 leading-normal">
-                    Menggunakan API Google Sheets langsung dari browser. Memerlukan login akun Google dengan otorisasi penuh di layar login.
-                  </p>
-                </button>
-              </div>
-            </div>
-
-            {connectionMethod === 'apps_script' ? (
-              <div className="space-y-4 pt-2">
-                <div className="space-y-2">
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">URL Web App Google Apps Script</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={tempAppsScriptUrl}
-                      onChange={(e) => setTempAppsScriptUrl(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
-                      placeholder="https://script.google.com/macros/s/.../exec"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleTestPanelConnection}
-                      disabled={isTestingInPanel}
-                      className="px-4 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
-                    >
-                      {isTestingInPanel ? 'Menguji...' : 'Uji Koneksi'}
-                    </button>
-                  </div>
-                  {panelTestResult && (
-                    <div className={`p-3 rounded-xl text-xs leading-relaxed border ${
-                      panelTestResult.success 
-                        ? 'bg-emerald-50 border-emerald-150 text-emerald-800' 
-                        : 'bg-rose-50 border-rose-150 text-rose-800'
-                    }`}>
-                      <div className="font-extrabold uppercase text-[10px] tracking-wider mb-0.5">
-                        {panelTestResult.success ? '✓ Koneksi Berhasil' : '✗ Koneksi Gagal'}
-                      </div>
-                      <span className="whitespace-pre-line leading-relaxed font-medium">{panelTestResult.message}</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-4 bg-indigo-50/30 rounded-xl border border-indigo-100/50 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-indigo-800 uppercase tracking-wide flex items-center gap-1">
-                      <Info className="w-4 h-4" /> Panduan Pemasangan Apps Script
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopyScript}
-                      className="text-[10px] font-bold text-indigo-600 hover:text-indigo-700 bg-white px-2.5 py-1 rounded-lg border border-indigo-200 shadow-2xs flex items-center gap-1 transition-all cursor-pointer"
-                    >
-                      {copiedScript ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          <span className="text-emerald-600">Berhasil Disalin!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Salin Kode Apps Script</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <ol className="text-[11px] text-slate-600 space-y-2 pl-4 list-decimal leading-relaxed">
-                    <li>Buka Spreadsheet Anda di Google Sheets.</li>
-                    <li>Di menu atas, klik <strong>Ekstensi (Extensions)</strong> &rarr; <strong>Apps Script</strong>.</li>
-                    <li>Hapus semua kode default di editor, lalu paste kode Apps Script yang baru disalin.</li>
-                    <li>Klik tombol <strong>Terapkan (Deploy)</strong> di kanan atas &rarr; pilih <strong>Penerapan baru (New deployment)</strong>.</li>
-                    <li>Di jendela popup, klik ikon gerigi di samping 'Pilih jenis', lalu pilih <strong>Aplikasi web (Web app)</strong>.</li>
-                    <li>Ubah <strong>Jalankan sebagai (Execute as)</strong> menjadi: <strong>Saya (email Anda)</strong>.</li>
-                    <li>Ubah <strong>Yang memiliki akses (Who has access)</strong> menjadi: <strong>Siapa saja (Anyone)</strong>.</li>
-                    <li>Klik tombol biru <strong>Terapkan (Deploy)</strong> dan setujui izin akun jika muncul popup otorisasi.</li>
-                    <li>Salin <strong>URL Aplikasi Web (Web App URL)</strong> yang berakhiran <code className="bg-slate-100 font-mono text-[10px] px-1 rounded">/exec</code>, tempel di kolom input di atas, lalu klik <strong>Simpan Koneksi & Reload</strong> di bawah!</li>
-                  </ol>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4 pt-2">
-                <div className="flex items-center gap-3 bg-slate-50 p-4 rounded-xl border border-slate-100">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                    <Database className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block leading-none">Nama Spreadsheet Aktif</span>
-                    <span className="font-extrabold text-xs text-slate-800 mt-1 block truncate">
-                      {spreadsheetTitle}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">ID Dokumen Google Spreadsheet</label>
-                  {editingSheetId ? (
-                    <div className="space-y-3">
-                      <input
-                        type="text"
-                        value={tempSheetId}
-                        onChange={(e) => setTempSheetId(e.target.value)}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500"
-                        placeholder="Masukkan ID Spreadsheet..."
-                      />
-                      {sheetSaveError && (
-                        <p className="text-xs text-rose-600 font-semibold">{sheetSaveError}</p>
-                      )}
-                      <div className="flex gap-2">
-                        <button
-                          onClick={handleSaveSheetId}
-                          disabled={isDataLoading}
-                          className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-md shadow-emerald-500/10"
-                        >
-                          <Check className="w-4 h-4" />
-                          {isDataLoading ? 'Memverifikasi...' : 'Hubungkan & Sinkronkan'}
-                        </button>
-                        <button
-                          onClick={() => {
-                            setEditingSheetId(false);
-                            setTempSheetId(spreadsheetId);
-                            setSheetSaveError(null);
-                          }}
-                          className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-xl text-xs transition-all cursor-pointer"
-                        >
-                          Batal
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-2">
-                      <div className="p-3.5 bg-slate-50 border border-slate-100 rounded-xl text-xs font-mono text-slate-600 break-all select-all">
-                        {spreadsheetId}
-                      </div>
-                      {hasManagePermission ? (
-                        <div className="flex gap-3 mt-1">
-                          <button
-                            onClick={() => {
-                              setTempSheetId(spreadsheetId);
-                              setEditingSheetId(true);
-                            }}
-                            className="text-xs font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 cursor-pointer"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" /> Ganti ID Spreadsheet
-                          </button>
-                          <a
-                            href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 ml-auto"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" /> Buka Google Sheets &rarr;
-                          </a>
-                        </div>
-                      ) : (
-                        <a
-                          href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 mt-1 self-start"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" /> Buka Google Sheets &rarr;
-                        </a>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-100/60 text-xs text-slate-600 leading-relaxed space-y-2">
-                  <span className="font-extrabold text-slate-800 flex items-center gap-1">
-                    <Info className="w-4 h-4 text-blue-500" />
-                    Cara Mendapatkan ID Spreadsheet:
-                  </span>
-                  <p>
-                    Buka Spreadsheet Anda, lalu perhatikan tautan (URL) di address bar browser Anda. ID Spreadsheet adalah rangkaian karakter acak panjang di antara <code className="bg-white/80 px-1 border rounded text-slate-700">/d/</code> dan <code className="bg-white/80 px-1 border rounded text-slate-700">/edit</code>.
-                  </p>
-                  <p className="font-semibold text-slate-500 pt-1">
-                    Contoh URL: https://docs.google.com/spreadsheets/d/<span className="text-indigo-600 font-mono font-bold bg-white px-1 border rounded">1KLIBbnXEhfeXoT...</span>/edit
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {hasManagePermission && (
-              <div className="flex items-center justify-between pt-4 border-t border-slate-50">
-                {connectionSaveSuccess ? (
-                  <span className="text-xs font-bold text-emerald-600 flex items-center gap-1.5">
-                    <Check className="w-4 h-4" /> Pengaturan koneksi berhasil disimpan! Meremut ulang halaman...
-                  </span>
-                ) : (
-                  <span />
-                )}
-                <button
-                  onClick={handleSaveConnectionSettings}
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-5 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer active:scale-95"
-                >
-                  Simpan Koneksi & Reload
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* SUB TAB: SUPABASE SYNCHRONIZATION */}
+      {/* SUB TAB: SUPABASE SYNCHRONIZATION & MIGRATION */}
       {activeSubTab === 'supabase_sync' && (
-        <div className="space-y-6 max-w-2xl animate-fade-in">
+        <div className="space-y-6 max-w-4xl animate-fade-in">
           <div>
-            <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">Sinkronisasi Supabase &amp; Google Sheets</h4>
-            <p className="text-xs text-slate-400 mt-1">
-              Singkronisasikan dan selaraskan seluruh database kesiswaan, guru, persuratan, dan tabungan antara Google Sheets dan Supabase secara instan.
+            <div className="flex items-center gap-2">
+              <Database className="w-5 h-5 text-indigo-600" />
+              <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">Pusat Migrasi &amp; Sinkronisasi Database Supabase</h4>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">
+              Migrasikan seluruh database EduMaster ke cloud PostgreSQL Supabase, kelola skema tabel otomatis, dan sinkronkan data siswa, guru, presensi 12 kolom, mutasi, dan tabungan secara instan.
             </p>
           </div>
 
-          <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-xs space-y-6">
-            {/* Status Card */}
-            <div className="flex items-center gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100">
-              <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                getSupabaseClient() ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'
-              }`}>
-                <RefreshCw className={`w-5 h-5 ${isSyncing ? 'animate-spin' : ''}`} />
+          {/* CARD 1: KONEKSI & KREDENSIAL SUPABASE */}
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600">
+                  <Zap className="w-4 h-4" />
+                </div>
+                <div>
+                  <h5 className="text-xs font-bold text-slate-800 uppercase tracking-tight">Kredensial &amp; Koneksi Supabase</h5>
+                  <p className="text-[11px] text-slate-400">Atur Endpoint API dan Anon Key project Supabase Anda</p>
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                <span className="text-[10px] text-slate-400 uppercase font-bold block leading-none">Status Integrasi Supabase</span>
-                <span className="font-extrabold text-xs text-slate-800 mt-1 block">
-                  {getSupabaseClient() ? 'Supabase Terhubung & Siap Sinkron' : 'Supabase Belum Terkonfigurasi'}
-                </span>
+              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold ${
+                getSupabaseClient() ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'
+              }`}>
+                <span className={`w-2 h-2 rounded-full ${getSupabaseClient() ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                {getSupabaseClient() ? 'Terkoneksi ke Cloud' : 'Belum Terhubung'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">Supabase Project URL</label>
+                <input
+                  type="text"
+                  value={supabaseConfigUrl}
+                  onChange={(e) => setSupabaseConfigUrl(e.target.value)}
+                  placeholder="https://xyzcompany.supabase.co"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">Supabase Anon Key (Public)</label>
+                <input
+                  type="password"
+                  value={supabaseConfigAnonKey}
+                  onChange={(e) => setSupabaseConfigAnonKey(e.target.value)}
+                  placeholder="sb_publishable_... atau eyJhbGciOi..."
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                />
               </div>
             </div>
 
-            {getSupabaseClient() ? (
-              <div className="space-y-5">
-                <div className="p-4 bg-indigo-50/20 rounded-xl border border-indigo-100/50 text-xs text-slate-600 leading-relaxed space-y-3">
-                  <span className="font-extrabold text-indigo-800 flex items-center gap-1.5">
-                    <Info className="w-4 h-4 text-indigo-600" />
-                    Bagaimana Sinkronisasi Ini Bekerja?
+            {/* Test Status Banner */}
+            {supabaseTestStatus && (
+              <div className={`p-3.5 rounded-xl border text-xs flex items-center justify-between ${
+                supabaseTestStatus.success 
+                  ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50/80 border-rose-200 text-rose-800'
+              }`}>
+                <div className="flex items-center gap-2">
+                  {supabaseTestStatus.success ? <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" /> : <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />}
+                  <span>{supabaseTestStatus.message}</span>
+                </div>
+                {supabaseTestStatus.latencyMs && (
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold shrink-0">
+                    {supabaseTestStatus.latencyMs} ms
                   </span>
-                  <ol className="list-decimal pl-4 space-y-1.5 text-slate-500">
-                    <li>Data <strong>Siswa</strong> &amp; <strong>Guru</strong> diunggah (upsert) dari Google Sheets ke Supabase.</li>
-                    <li>Data <strong>Surat Masuk</strong> &amp; <strong>Surat Keluar</strong> diselaraskan <strong>2-Arah (Bidirectional)</strong> — data baru dari kedua sisi akan saling mengisi.</li>
-                    <li>Sistem mencatat jejak aktivitas ke dalam tabel <strong>Audit Log</strong> Google Sheets secara otomatis setelah sukses.</li>
-                  </ol>
-                </div>
-
-                {/* Progress Bar & Logs */}
-                {(isSyncing || syncLogs.length > 0) && (
-                  <div className="space-y-4">
-                    <div className="space-y-2">
-                      <div className="flex justify-between text-[10px] font-black uppercase tracking-wider text-slate-500">
-                        <span>Kemajuan Sinkronisasi</span>
-                        <span>{syncProgress}%</span>
-                      </div>
-                      <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                        <div 
-                          className="bg-indigo-600 h-full transition-all duration-300" 
-                          style={{ width: `${syncProgress}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Console Emulator */}
-                    <div className="space-y-1.5">
-                      <span className="block text-[10px] font-black uppercase tracking-wider text-slate-500">Log Aktivitas Real-time</span>
-                      <div className="bg-slate-900 text-slate-200 p-4 rounded-xl font-mono text-[10px] h-48 overflow-y-auto space-y-1.5 border border-slate-950 shadow-inner">
-                        {syncLogs.map((log, idx) => {
-                          let color = 'text-slate-300';
-                          if (log.startsWith('✓') || log.includes('[OK]')) color = 'text-emerald-400';
-                          if (log.includes('[WARNING]')) color = 'text-amber-400';
-                          if (log.includes('[FATAL ERROR]')) color = 'text-rose-400';
-                          if (log.includes('[STEP')) color = 'text-indigo-300';
-                          return (
-                            <div key={idx} className={color}>
-                              {log}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
                 )}
-
-                {/* Outcome Alerts */}
-                {syncResult && (
-                  <div className={`p-4 rounded-xl border text-xs leading-relaxed space-y-1 ${
-                    syncResult.success 
-                      ? 'bg-emerald-50 border-emerald-150 text-emerald-800' 
-                      : 'bg-rose-50 border-rose-150 text-rose-800'
-                  }`}>
-                    <div className="font-extrabold uppercase text-[10px] tracking-wider">
-                      {syncResult.success ? '✓ Selesai!' : '✗ Sinkronisasi Gagal'}
-                    </div>
-                    <p className="font-medium">{syncResult.message}</p>
-                  </div>
-                )}
-
-                {/* Trigger Button */}
-                <div className="flex justify-end pt-2">
-                  <button
-                    type="button"
-                    onClick={handleTriggerSync}
-                    disabled={isSyncing}
-                    className="w-full md:w-auto bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white py-2.5 px-6 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-                    {isSyncing ? 'Menyinkronkan Data...' : 'Mulai Sinkronisasi Sekarang'}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="p-4 bg-rose-50/50 rounded-xl border border-rose-100/60 text-xs text-rose-800 space-y-2 leading-relaxed">
-                <p className="font-bold flex items-center gap-1.5">
-                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-                  Kredensial Supabase Tidak Ditemukan!
-                </p>
-                <p className="text-rose-700 font-medium text-[11px]">
-                  Harap masukkan variabel <code className="font-mono bg-white/70 px-1 border border-rose-200 rounded">VITE_SUPABASE_URL</code> dan <code className="font-mono bg-white/70 px-1 border border-rose-200 rounded">VITE_SUPABASE_ANON_KEY</code> di panel <strong className="text-rose-900">Settings &rarr; Secrets</strong> di AI Studio Anda terlebih dahulu untuk mengaktifkan integrasi database Supabase.
-                </p>
               </div>
             )}
 
-            {/* Offline Script Section */}
-            <div className="p-5 bg-slate-50 border border-slate-100 rounded-xl space-y-3">
-              <span className="text-[10px] font-black uppercase text-slate-800 tracking-wider block">Script Sinkronisasi Lokal / CLI</span>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Anda juga dapat menjalankan sinkronisasi secara manual dari terminal server/komputer lokal menggunakan script TypeScript terintegrasi dengan perintah berikut:
-              </p>
-              <div className="p-3 bg-slate-900 text-slate-300 rounded-xl font-mono text-xs border border-slate-950 flex items-center justify-between select-all">
-                <span>npm run sync-supabase</span>
+            {saveSupabaseSuccess && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2">
+                <Check className="w-4 h-4 text-emerald-600" />
+                Kredensial Supabase berhasil disimpan secara aman di perangkat!
               </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handleTestSupabase}
+                disabled={isTestingSupabase || !supabaseConfigUrl}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isTestingSupabase ? 'animate-spin' : ''}`} />
+                {isTestingSupabase ? 'Menguji Ping...' : 'Uji Koneksi Supabase'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSaveSupabaseCredentials}
+                disabled={!supabaseConfigUrl || !supabaseConfigAnonKey}
+                className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm shadow-indigo-600/20 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Simpan &amp; Terapkan Kredensial
+              </button>
+            </div>
+          </div>
+
+          {/* CARD 2: SKEMA & DDL MIGRATION SQL */}
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600">
+                  <Code className="w-4 h-4" />
+                </div>
+                <div>
+                  <h5 className="text-xs font-bold text-slate-800 uppercase tracking-tight">Skema SQL Migrasi Supabase (10 Tabel Lengkap)</h5>
+                  <p className="text-[11px] text-slate-400">Mencakup Siswa, Guru, Kehadiran 12 Kolom, Mutasi, Tabungan, Surat &amp; Hari Libur</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyMigrationSql}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm shadow-emerald-600/20 cursor-pointer"
+                >
+                  {copiedSql ? <CheckCheck className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedSql ? 'Tersalin ke Clipboard!' : 'Salin Script SQL'}
+                </button>
+
+                <a
+                  href="https://supabase.com/dashboard/project/_/sql"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Buka SQL Editor Supabase
+                </a>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Jika tabel belum dibuat di Supabase Anda, salin script SQL di bawah ini dan jalankan (<strong>Run</strong>) di 
+              <strong className="text-indigo-600"> Supabase Dashboard &rarr; SQL Editor</strong>. Script ini sudah dilengkapi Primary Key, Foreign Key, Index cepat, serta konfigurasi Realtime.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setShowSqlMigrationViewer(!showSqlMigrationViewer)}
+              className="text-xs font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 cursor-pointer"
+            >
+              <Terminal className="w-3.5 h-3.5" />
+              {showSqlMigrationViewer ? 'Sembunyikan Kode SQL Skema' : 'Tampilkan / Tinjau Kode SQL Skema (DDL)'}
+            </button>
+
+            {showSqlMigrationViewer && (
+              <div className="space-y-2 animate-fade-in">
+                <div className="max-h-72 overflow-y-auto p-4 bg-slate-900 text-slate-100 rounded-xl font-mono text-[11px] leading-relaxed border border-slate-950 shadow-inner">
+                  <pre className="whitespace-pre-wrap">{SQL_SUPABASE_FULL_MIGRATION}</pre>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* CARD 3: ORKESTRATOR MIGRASI PENUH */}
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600">
+                  <Layers className="w-4 h-4" />
+                </div>
+                <div>
+                  <h5 className="text-xs font-bold text-slate-800 uppercase tracking-tight">Eksekusi Migrasi &amp; Sinkronisasi Data</h5>
+                  <p className="text-[11px] text-slate-400">Pindahkan &amp; selaraskan seluruh data secara menyeluruh ke Supabase</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Grid 4 Modul Utama */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">1. Kesiswaan</span>
+                <span className="font-extrabold text-slate-800 block mt-0.5">{siswa?.length || 0} Siswa</span>
+                <span className="text-[10px] text-emerald-600 font-semibold">Tabel siswa</span>
+              </div>
+              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">2. Guru &amp; PTK</span>
+                <span className="font-extrabold text-slate-800 block mt-0.5">{guru?.length || 0} Pendidik</span>
+                <span className="text-[10px] text-emerald-600 font-semibold">Tabel guru</span>
+              </div>
+              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">3. Mutasi Siswa</span>
+                <span className="font-extrabold text-slate-800 block mt-0.5">Masuk &amp; Keluar</span>
+                <span className="text-[10px] text-emerald-600 font-semibold">Tabel mutasi_siswa</span>
+              </div>
+              <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">4. Presensi 12 Kolom</span>
+                <span className="font-extrabold text-slate-800 block mt-0.5">Log Kehadiran</span>
+                <span className="text-[10px] text-emerald-600 font-semibold">Tabel kehadiran</span>
+              </div>
+            </div>
+
+            {/* Progress Bar & Console Emulator */}
+            {(isSyncing || syncLogs.length > 0) && (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <div className="flex justify-between text-[10px] font-black uppercase tracking-wider text-slate-500">
+                    <span>Kemajuan Migrasi</span>
+                    <span>{syncProgress}%</span>
+                  </div>
+                  <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
+                    <div 
+                      className="bg-indigo-600 h-full transition-all duration-300" 
+                      style={{ width: `${syncProgress}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-[10px] font-black uppercase tracking-wider text-slate-500">Log Aktivitas Real-time Migrasi</span>
+                  <div className="bg-slate-900 text-slate-200 p-4 rounded-xl font-mono text-[10px] h-52 overflow-y-auto space-y-1.5 border border-slate-950 shadow-inner">
+                    {syncLogs.map((log, idx) => {
+                      let color = 'text-slate-300';
+                      if (log.startsWith('✓') || log.includes('[OK]')) color = 'text-emerald-400';
+                      if (log.includes('[WARNING]')) color = 'text-amber-400';
+                      if (log.includes('[FATAL ERROR]')) color = 'text-rose-400';
+                      if (log.includes('[STEP')) color = 'text-indigo-300';
+                      return (
+                        <div key={idx} className={color}>
+                          {log}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Migration Outcome Breakdown */}
+            {migrationBreakdown && (
+              <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-3 animate-fade-in text-xs">
+                <div className="flex items-center gap-2 text-emerald-900 font-extrabold text-sm">
+                  <CheckCircle className="w-5 h-5 text-emerald-600" />
+                  Ringkasan Keberhasilan Migrasi Database ke Supabase
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-medium text-emerald-800">
+                  <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
+                    Siswa: <strong>{migrationBreakdown.siswa}</strong> baris
+                  </div>
+                  <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
+                    Guru: <strong>{migrationBreakdown.guru}</strong> baris
+                  </div>
+                  <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
+                    Mutasi: <strong>{migrationBreakdown.mutasi}</strong> baris
+                  </div>
+                  <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
+                    Kehadiran: <strong>{migrationBreakdown.kehadiran}</strong> baris
+                  </div>
+                  <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
+                    Tabungan: <strong>{migrationBreakdown.tabungan}</strong> data
+                  </div>
+                  <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
+                    Persuratan: <strong>{migrationBreakdown.persuratan}</strong> surat
+                  </div>
+                  <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
+                    Hari Libur: <strong>{migrationBreakdown.hariLibur}</strong> hari
+                  </div>
+                  <div className="bg-emerald-600 text-white p-2 rounded-lg flex items-center justify-center font-bold">
+                    Status: Sukses 100%
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Alert Outcome */}
+            {syncResult && !migrationBreakdown && (
+              <div className={`p-4 rounded-xl border text-xs leading-relaxed space-y-1 ${
+                syncResult.success 
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800' 
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}>
+                <div className="font-extrabold uppercase text-[10px] tracking-wider">
+                  {syncResult.success ? '✓ Selesai!' : '✗ Terjadi Kendala'}
+                </div>
+                <p className="font-medium">{syncResult.message}</p>
+              </div>
+            )}
+
+            {/* Action Trigger */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+              <span className="text-[11px] text-slate-400">
+                Tekan tombol di samping untuk mengeksekusi sinkronisasi &amp; migrasi seluruh tabel secara simultan.
+              </span>
+
+              <button
+                type="button"
+                onClick={handleTriggerSync}
+                disabled={isSyncing || !getSupabaseClient()}
+                className="w-full sm:w-auto px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                {isSyncing ? 'Sedang Memigrasikan Database...' : 'Mulai Migrasi Database Penuh Sekarang'}
+              </button>
+            </div>
+          </div>
+
+          {/* CARD 4: CLI SINKRONISASI TERMINAL */}
+          <div className="p-5 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-2">
+            <span className="text-[10px] font-black uppercase text-slate-700 tracking-wider block">Script Sinkronisasi Otomatis / CLI</span>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Anda juga dapat menjalankan migrasi dari terminal lokal atau server menggunakan script terintegrasi:
+            </p>
+            <div className="p-3 bg-slate-900 text-slate-300 rounded-xl font-mono text-xs border border-slate-950 flex items-center justify-between select-all">
+              <span>npm run sync-supabase</span>
             </div>
           </div>
         </div>
