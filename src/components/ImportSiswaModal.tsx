@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { Siswa, DAPODIK_SISWA_HEADERS } from '../types';
-import { mapRowToSiswa } from '../utils/excelData';
+import { mapRowToSiswa, cleanExcelNis, cleanExcelYear, cleanExcelNumericField, reverseDateCode } from '../utils/excelData';
 import * as XLSX from 'xlsx';
 import {
   FileSpreadsheet,
@@ -348,7 +348,7 @@ export default function ImportSiswaModal({
     reader.onload = (evt) => {
       try {
         const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: 'binary', cellDates: true });
+        const wb = XLSX.read(bstr, { type: 'binary' });
         const firstSheetName = wb.SheetNames[0];
         const ws = wb.Sheets[firstSheetName];
 
@@ -366,17 +366,56 @@ export default function ImportSiswaModal({
 
         const existingNisnSet = new Set(existingSiswa.map((s) => String(s.nisn).trim()));
 
+        // Pre-classify column types based on header keywords or standard Dapodik column positions
+        const colTypes = rawHeaderRow.map((h, colIdx) => {
+          const norm = cleanHeader(h);
+          if (norm.includes('tahun') || norm.includes('thn') || norm.includes('year')) {
+            return 'year';
+          }
+          if ((norm.includes('tanggal') || norm.includes('tgl') || norm.includes('date')) && !norm.includes('tahun') && !norm.includes('thn')) {
+            return 'date';
+          }
+          if (norm.includes('nipd') || norm.includes('nis') || norm.includes('noinduk')) {
+            return 'nis';
+          }
+          if (norm.includes('kodepos') || norm.includes('berat') || norm.includes('tinggi') || norm.includes('lingkar') || norm.includes('anakke') || norm.includes('saudara') || norm.includes('jarak')) {
+            return 'numeric';
+          }
+          // Default column position fallback for standard 66-column Dapodik export
+          if (colIdx === 6) return 'date'; // Tanggal Lahir is index 6
+          if (colIdx === 2) return 'nis'; // NIPD is index 2
+          if (colIdx === 25 || colIdx === 31 || colIdx === 37) return 'year'; // Tahun Lahir Ayah, Ibu, Wali
+          return 'text';
+        });
+
         const rows: ParsedSiswaRow[] = dataRows
           .map((rowArr: any[], idx: number): ParsedSiswaRow | null => {
-            const rowStrings: string[] = rowArr.map((val: any) => {
+            const rowStrings: string[] = rowArr.map((val: any, colIdx: number) => {
+              const type = colTypes[colIdx] || 'text';
+              if (type === 'date') {
+                return formatExcelDate(val);
+              }
+              if (type === 'year') {
+                return cleanExcelYear(val);
+              }
+              if (type === 'nis') {
+                return cleanExcelNis(val);
+              }
+              if (type === 'numeric') {
+                return cleanExcelNumericField(val);
+              }
+              // Normal text or numbers (NIK, HP, RT, RW, etc.) - keep as string, NEVER convert to date!
+              if (typeof val === 'number') {
+                return String(val);
+              }
               if (val instanceof Date) {
                 const y = val.getFullYear();
+                if (y >= 1900 && y <= 1920) {
+                  return String(reverseDateCode(y, val.getMonth() + 1, val.getDate()));
+                }
                 const m = String(val.getMonth() + 1).padStart(2, '0');
                 const d = String(val.getDate()).padStart(2, '0');
                 return `${y}-${m}-${d}`;
-              }
-              if (typeof val === 'number') {
-                return formatExcelDate(val);
               }
               return String(val ?? '').trim();
             });
@@ -389,7 +428,8 @@ export default function ImportSiswaModal({
 
             const cleanNama = siswaObj.nama.trim().toUpperCase();
             const cleanNisn = (siswaObj.nisn || '').replace(/\s+/g, '');
-            const cleanNis = siswaObj.nipd || siswaObj.nis || (cleanNisn ? `NIS-${cleanNisn.slice(-4)}` : '');
+            const rawNis = siswaObj.nipd || siswaObj.nis || (cleanNisn ? `NIS-${cleanNisn.slice(-4)}` : '');
+            const cleanNis = cleanExcelNis(rawNis);
 
             const isDuplicate = existingNisnSet.has(cleanNisn);
             let isValid = true;
@@ -424,6 +464,9 @@ export default function ImportSiswaModal({
                 nisn: cleanNisn,
                 nis: cleanNis,
                 nipd: cleanNis,
+                tahunLahirAyah: cleanExcelYear(siswaObj.tahunLahirAyah),
+                tahunLahirIbu: cleanExcelYear(siswaObj.tahunLahirIbu),
+                tahunLahirWali: cleanExcelYear(siswaObj.tahunLahirWali),
                 kelas: siswaObj.rombelSaatIni || siswaObj.kelas || '1',
                 rombelSaatIni: siswaObj.rombelSaatIni || siswaObj.kelas || '1',
               },

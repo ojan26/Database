@@ -50,6 +50,113 @@ export function getColumnLetter(colIndex: number): string {
 }
 
 /**
+ * Reverses Excel date code back to original serial number.
+ * Fixes issues where Excel serial numbers (like NIS or years or weights) were turned into dates like 1904-05-24 or 1905-06-03.
+ */
+export function reverseDateCode(y: number, m: number, d: number): number {
+  if (y === 1900 && m < 3) {
+    const dt = Date.UTC(y, m - 1, d);
+    const epoch = Date.UTC(1899, 11, 31);
+    return Math.round((dt - epoch) / 86400000);
+  }
+  const dt = Date.UTC(y, m - 1, d);
+  const epoch = Date.UTC(1899, 11, 30);
+  return Math.round((dt - epoch) / 86400000);
+}
+
+/**
+ * Cleans and recovers student NIS / NIPD.
+ * If an NIS like 1606 was converted by Excel into a date like 1904-05-24, recovers 1606.
+ */
+export function cleanExcelNis(val: any): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') return String(Math.round(val));
+  if (val instanceof Date) {
+    const y = val.getFullYear();
+    const m = val.getMonth() + 1;
+    const d = val.getDate();
+    return String(reverseDateCode(y, m, d));
+  }
+  const str = String(val).trim();
+  const mIso = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (mIso) {
+    const y = parseInt(mIso[1], 10);
+    const m = parseInt(mIso[2], 10);
+    const d = parseInt(mIso[3], 10);
+    if ((y >= 1900 && y <= 1920) || (y >= 2080 && y <= 2100)) {
+      return String(reverseDateCode(y, m, d));
+    }
+  }
+  return str;
+}
+
+/**
+ * Cleans and recovers 4-digit birth year (Tahun Lahir Ayah, Tahun Lahir Ibu, Tahun Lahir Wali).
+ * If a year like 1981 was converted by Excel into 1905-06-03, recovers 1981.
+ * If a full date like 1981-05-20 was entered, extracts 1981.
+ */
+export function cleanExcelYear(val: any): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') {
+    if (val >= 1900 && val <= 2100) return String(Math.round(val));
+    if (val > 0 && val < 1900) return String(Math.round(val));
+    return '';
+  }
+  if (val instanceof Date) {
+    const y = val.getFullYear();
+    if (y >= 1930 && y <= 2030) return String(y);
+    if (y >= 1900 && y <= 1920) {
+      return String(reverseDateCode(y, val.getMonth() + 1, val.getDate()));
+    }
+    return String(y);
+  }
+  const str = String(val).trim();
+  if (/^\d{4}$/.test(str)) return str;
+  const mIso = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (mIso) {
+    const y = parseInt(mIso[1], 10);
+    const m = parseInt(mIso[2], 10);
+    const d = parseInt(mIso[3], 10);
+    if (y >= 1930) {
+      return String(y);
+    }
+    if (y >= 1900 && y <= 1920) {
+      return String(reverseDateCode(y, m, d));
+    }
+  }
+  const mDmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (mDmy) {
+    return mDmy[3];
+  }
+  return str;
+}
+
+/**
+ * Cleans and recovers numeric fields that might have been mangled into dates (Kode Pos, BB, TB, LK, Anak Ke, dll.)
+ */
+export function cleanExcelNumericField(val: any): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') return String(val);
+  if (val instanceof Date) {
+    const y = val.getFullYear();
+    const m = val.getMonth() + 1;
+    const d = val.getDate();
+    return String(reverseDateCode(y, m, d));
+  }
+  const str = String(val).trim();
+  const mIso = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (mIso) {
+    const y = parseInt(mIso[1], 10);
+    const m = parseInt(mIso[2], 10);
+    const d = parseInt(mIso[3], 10);
+    if ((y >= 1900 && y <= 1920) || (y >= 2080 && y <= 2100)) {
+      return String(reverseDateCode(y, m, d));
+    }
+  }
+  return str;
+}
+
+/**
  * Map raw row values into a typed Siswa record supporting full 66 Dapodik columns.
  */
 export function mapRowToSiswa(row: string[], rowIndex: number, rawHeaders: string[] = []): Siswa {
@@ -142,7 +249,8 @@ export function mapRowToSiswa(row: string[], rowIndex: number, rawHeaders: strin
 
   const nama = getValue(idxNama, `Siswa ${rowIndex}`);
   const nisn = getValue(idxNisn, `S-${rowIndex}`);
-  const nipd = getValue(idxNipd, `NIS-${rowIndex}`);
+  const rawNipd = getValue(idxNipd, `NIS-${rowIndex}`);
+  const nipd = cleanExcelNis(rawNipd);
   const jkRaw = getValue(idxJk, 'L').toUpperCase();
   const jenisKelamin: 'L' | 'P' = jkRaw.startsWith('P') ? 'P' : 'L';
   const kelas = getValue(idxRombel, 'Belum Ditentukan');
@@ -166,12 +274,12 @@ export function mapRowToSiswa(row: string[], rowIndex: number, rawHeaders: strin
     nik: getValue(idxNik, ''),
     agama: getValue(idxAgama, ''),
     alamat,
-    rt: getValue(idxRt, ''),
-    rw: getValue(idxRw, ''),
+    rt: cleanExcelNumericField(getValue(idxRt, '')),
+    rw: cleanExcelNumericField(getValue(idxRw, '')),
     dusun: getValue(idxDusun, ''),
     kelurahan: getValue(idxKelurahan, ''),
     kecamatan: getValue(idxKecamatan, ''),
-    kodePos: getValue(idxKodePos, ''),
+    kodePos: cleanExcelNumericField(getValue(idxKodePos, '')),
     jenisTinggal: getValue(idxJenisTinggal, ''),
     alatTransportasi: getValue(idxAlatTransportasi, ''),
     telepon: getValue(idxTelepon, ''),
@@ -181,20 +289,20 @@ export function mapRowToSiswa(row: string[], rowIndex: number, rawHeaders: strin
     penerimaKps: getValue(idxPenerimaKps, ''),
     noKps: getValue(idxNoKps, ''),
     namaAyah,
-    tahunLahirAyah: getValue(idxTahunAyah, ''),
+    tahunLahirAyah: cleanExcelYear(getValue(idxTahunAyah, '')),
     pendidikanAyah: getValue(idxPendidikanAyah, ''),
     pekerjaanAyah: getValue(idxPekerjaanAyah, ''),
     penghasilanAyah: getValue(idxPenghasilanAyah, ''),
     nikAyah: getValue(idxNikAyah, ''),
     namaIbu,
-    tahunLahirIbu: getValue(idxTahunIbu, ''),
+    tahunLahirIbu: cleanExcelYear(getValue(idxTahunIbu, '')),
     pendidikanIbu: getValue(idxPendidikanIbu, ''),
     pekerjaanIbu: getValue(idxPekerjaanIbu, ''),
     penghasilanIbu: getValue(idxPenghasilanIbu, ''),
     nikIbu: getValue(idxNikIbu, ''),
     namaWali,
     wali,
-    tahunLahirWali: getValue(idxTahunWali, ''),
+    tahunLahirWali: cleanExcelYear(getValue(idxTahunWali, '')),
     pendidikanWali: getValue(idxPendidikanWali, ''),
     pekerjaanWali: getValue(idxPekerjaanWali, ''),
     penghasilanWali: getValue(idxPenghasilanWali, ''),
@@ -215,15 +323,15 @@ export function mapRowToSiswa(row: string[], rowIndex: number, rawHeaders: strin
     alasanLayakPip: getValue(idxAlasanPip, ''),
     kebutuhanKhusus: getValue(idxKebutuhanKhusus, ''),
     sekolahAsal: getValue(idxSekolahAsal, ''),
-    anakKe: getValue(idxAnakKe, ''),
+    anakKe: cleanExcelNumericField(getValue(idxAnakKe, '')),
     lintang: getValue(idxLintang, ''),
     bujur: getValue(idxBujur, ''),
     noKk: getValue(idxNoKk, ''),
-    beratBadan: getValue(idxBeratBadan, ''),
-    tinggiBadan: getValue(idxTinggiBadan, ''),
-    lingkarKepala: getValue(idxLingkarKepala, ''),
-    jmlSaudaraKandung: getValue(idxJmlSaudara, ''),
-    jarakRumahKm: getValue(idxJarakRumah, ''),
+    beratBadan: cleanExcelNumericField(getValue(idxBeratBadan, '')),
+    tinggiBadan: cleanExcelNumericField(getValue(idxTinggiBadan, '')),
+    lingkarKepala: cleanExcelNumericField(getValue(idxLingkarKepala, '')),
+    jmlSaudaraKandung: cleanExcelNumericField(getValue(idxJmlSaudara, '')),
+    jarakRumahKm: cleanExcelNumericField(getValue(idxJarakRumah, '')),
     rowNumber: rowIndex + 1,
     rawRow: row,
     headers: rawHeaders,

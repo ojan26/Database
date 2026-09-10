@@ -12,6 +12,7 @@ import {
   MutasiSiswa,
   AuditLog
 } from '../types';
+import { cleanExcelNis, cleanExcelYear, cleanExcelNumericField } from '../utils/excelData';
 
 let supabaseInstance: SupabaseClient | null = null;
 
@@ -1085,11 +1086,16 @@ export async function fetchSiswaFromSupabase(): Promise<Siswa[]> {
 
   return (data || []).map(r => {
     const extra = r.data_lengkap || {};
+    const rawNis = r.nis || extra.nis || '';
+    const cleanNis = cleanExcelNis(rawNis);
+    const rawNipd = r.nipd || r.nis || extra.nipd || '';
+    const cleanNipd = cleanExcelNis(rawNipd);
+
     return {
       no: r.no ?? extra.no,
       nisn: r.nisn,
-      nis: r.nis || extra.nis || '',
-      nipd: r.nipd || r.nis || extra.nipd || '',
+      nis: cleanNis,
+      nipd: cleanNipd || cleanNis,
       nama: r.nama,
       jenisKelamin: (r.jenis_kelamin || extra.jenisKelamin || 'L') as 'L' | 'P',
       kelas: r.rombel_saat_ini || r.kelas || extra.kelas || '1',
@@ -1099,12 +1105,12 @@ export async function fetchSiswaFromSupabase(): Promise<Siswa[]> {
       nik: r.nik || extra.nik || '',
       agama: r.agama || extra.agama || '',
       alamat: r.alamat || extra.alamat || '',
-      rt: r.rt || extra.rt || '',
-      rw: r.rw || extra.rw || '',
+      rt: cleanExcelNumericField(r.rt || extra.rt || ''),
+      rw: cleanExcelNumericField(r.rw || extra.rw || ''),
       dusun: r.dusun || extra.dusun || '',
       kelurahan: r.kelurahan || extra.kelurahan || '',
       kecamatan: r.kecamatan || extra.kecamatan || '',
-      kodePos: r.kode_pos || extra.kodePos || '',
+      kodePos: cleanExcelNumericField(r.kode_pos || extra.kodePos || ''),
       jenisTinggal: r.jenis_tinggal || extra.jenisTinggal || '',
       alatTransportasi: r.alat_transportasi || extra.alatTransportasi || '',
       telepon: r.telepon || extra.telepon || '',
@@ -1114,20 +1120,20 @@ export async function fetchSiswaFromSupabase(): Promise<Siswa[]> {
       penerimaKps: r.penerima_kps || extra.penerimaKps || '',
       noKps: r.no_kps || extra.noKps || '',
       namaAyah: r.nama_ayah || extra.namaAyah || '',
-      tahunLahirAyah: r.tahun_lahir_ayah || extra.tahunLahirAyah || '',
+      tahunLahirAyah: cleanExcelYear(r.tahun_lahir_ayah || extra.tahunLahirAyah || ''),
       pendidikanAyah: r.pendidikan_ayah || extra.pendidikanAyah || '',
       pekerjaanAyah: r.pekerjaan_ayah || extra.pekerjaanAyah || '',
       penghasilanAyah: r.penghasilan_ayah || extra.penghasilanAyah || '',
       nikAyah: r.nik_ayah || extra.nikAyah || '',
       namaIbu: r.nama_ibu || extra.namaIbu || '',
-      tahunLahirIbu: r.tahun_lahir_ibu || extra.tahunLahirIbu || '',
+      tahunLahirIbu: cleanExcelYear(r.tahun_lahir_ibu || extra.tahunLahirIbu || ''),
       pendidikanIbu: r.pendidikan_ibu || extra.pendidikanIbu || '',
       pekerjaanIbu: r.pekerjaan_ibu || extra.pekerjaanIbu || '',
       penghasilanIbu: r.penghasilan_ibu || extra.penghasilanIbu || '',
       nikIbu: r.nik_ibu || extra.nikIbu || '',
       wali: r.nama_wali || r.wali || extra.wali || '',
       namaWali: r.nama_wali || r.wali || extra.namaWali || '',
-      tahunLahirWali: r.tahun_lahir_wali || extra.tahunLahirWali || '',
+      tahunLahirWali: cleanExcelYear(r.tahun_lahir_wali || extra.tahunLahirWali || ''),
       pendidikanWali: r.pendidikan_wali || extra.pendidikanWali || '',
       pekerjaanWali: r.pekerjaan_wali || extra.pekerjaanWali || '',
       penghasilanWali: r.penghasilan_wali || extra.penghasilanWali || '',
@@ -1146,24 +1152,25 @@ export async function fetchSiswaFromSupabase(): Promise<Siswa[]> {
       alasanLayakPip: r.alasan_layak_pip || extra.alasanLayakPip || '',
       kebutuhanKhusus: r.kebutuhan_khusus || extra.kebutuhanKhusus || '',
       sekolahAsal: r.sekolah_asal || extra.sekolahAsal || '',
-      anakKe: r.anak_ke || extra.anakKe || '',
+      anakKe: cleanExcelNumericField(r.anak_ke || extra.anakKe || ''),
       lintang: r.lintang || extra.lintang || '',
       bujur: r.bujur || extra.bujur || '',
       noKk: r.no_kk || extra.noKk || '',
-      beratBadan: r.berat_badan || extra.beratBadan || '',
-      tinggiBadan: r.tinggi_badan || extra.tinggiBadan || '',
-      lingkarKepala: r.lingkar_kepala || extra.lingkarKepala || '',
-      jmlSaudaraKandung: r.jml_saudara_kandung || extra.jmlSaudaraKandung || '',
-      jarakRumahKm: r.jarak_rumah_km || extra.jarakRumahKm || '',
+      beratBadan: cleanExcelNumericField(r.berat_badan || extra.beratBadan || ''),
+      tinggiBadan: cleanExcelNumericField(r.tinggi_badan || extra.tinggiBadan || ''),
+      lingkarKepala: cleanExcelNumericField(r.lingkar_kepala || extra.lingkarKepala || ''),
+      jmlSaudaraKandung: cleanExcelNumericField(r.jml_saudara_kandung || extra.jmlSaudaraKandung || ''),
+      jarakRumahKm: cleanExcelNumericField(r.jarak_rumah_km || extra.jarakRumahKm || ''),
       rawRow: extra.rawRow || r.raw_row,
     };
   });
 }
 
 function buildSupabaseSiswaPayload(siswa: Siswa, includeAdvanced = true): Record<string, any> {
+  const cleanNis = cleanExcelNis(siswa.nipd || siswa.nis || '');
   const base: Record<string, any> = {
     nisn: siswa.nisn,
-    nis: siswa.nipd || siswa.nis || '',
+    nis: cleanNis,
     nama: siswa.nama,
     jenis_kelamin: siswa.jenisKelamin || 'L',
     kelas: siswa.rombelSaatIni || siswa.kelas || '1',
@@ -1176,12 +1183,12 @@ function buildSupabaseSiswaPayload(siswa: Siswa, includeAdvanced = true): Record
   if (includeAdvanced) {
     base.nik = siswa.nik || '';
     base.agama = siswa.agama || '';
-    base.rt = siswa.rt || '';
-    base.rw = siswa.rw || '';
+    base.rt = cleanExcelNumericField(siswa.rt || '');
+    base.rw = cleanExcelNumericField(siswa.rw || '');
     base.dusun = siswa.dusun || '';
     base.kelurahan = siswa.kelurahan || '';
     base.kecamatan = siswa.kecamatan || '';
-    base.kode_pos = siswa.kodePos || '';
+    base.kode_pos = cleanExcelNumericField(siswa.kodePos || '');
     base.jenis_tinggal = siswa.jenisTinggal || '';
     base.alat_transportasi = siswa.alatTransportasi || '';
     base.telepon = siswa.telepon || '';
@@ -1191,19 +1198,19 @@ function buildSupabaseSiswaPayload(siswa: Siswa, includeAdvanced = true): Record
     base.penerima_kps = siswa.penerimaKps || '';
     base.no_kps = siswa.noKps || '';
     base.nama_ayah = siswa.namaAyah || '';
-    base.tahun_lahir_ayah = siswa.tahunLahirAyah || '';
+    base.tahun_lahir_ayah = cleanExcelYear(siswa.tahunLahirAyah || '');
     base.pendidikan_ayah = siswa.pendidikanAyah || '';
     base.pekerjaan_ayah = siswa.pekerjaanAyah || '';
     base.penghasilan_ayah = siswa.penghasilanAyah || '';
     base.nik_ayah = siswa.nikAyah || '';
     base.nama_ibu = siswa.namaIbu || '';
-    base.tahun_lahir_ibu = siswa.tahunLahirIbu || '';
+    base.tahun_lahir_ibu = cleanExcelYear(siswa.tahunLahirIbu || '');
     base.pendidikan_ibu = siswa.pendidikanIbu || '';
     base.pekerjaan_ibu = siswa.pekerjaanIbu || '';
     base.penghasilan_ibu = siswa.penghasilanIbu || '';
     base.nik_ibu = siswa.nikIbu || '';
     base.nama_wali = siswa.namaWali || siswa.wali || '';
-    base.tahun_lahir_wali = siswa.tahunLahirWali || '';
+    base.tahun_lahir_wali = cleanExcelYear(siswa.tahunLahirWali || '');
     base.pendidikan_wali = siswa.pendidikanWali || '';
     base.pekerjaan_wali = siswa.pekerjaanWali || '';
     base.penghasilan_wali = siswa.penghasilanWali || '';
@@ -1223,15 +1230,15 @@ function buildSupabaseSiswaPayload(siswa: Siswa, includeAdvanced = true): Record
     base.alasan_layak_pip = siswa.alasanLayakPip || '';
     base.kebutuhan_khusus = siswa.kebutuhanKhusus || '';
     base.sekolah_asal = siswa.sekolahAsal || '';
-    base.anak_ke = siswa.anakKe || '';
+    base.anak_ke = cleanExcelNumericField(siswa.anakKe || '');
     base.lintang = siswa.lintang || '';
     base.bujur = siswa.bujur || '';
     base.no_kk = siswa.noKk || '';
-    base.berat_badan = siswa.beratBadan || '';
-    base.tinggi_badan = siswa.tinggiBadan || '';
-    base.lingkar_kepala = siswa.lingkarKepala || '';
-    base.jml_saudara_kandung = siswa.jmlSaudaraKandung || '';
-    base.jarak_rumah_km = siswa.jarakRumahKm || '';
+    base.berat_badan = cleanExcelNumericField(siswa.beratBadan || '');
+    base.tinggi_badan = cleanExcelNumericField(siswa.tinggiBadan || '');
+    base.lingkar_kepala = cleanExcelNumericField(siswa.lingkarKepala || '');
+    base.jml_saudara_kandung = cleanExcelNumericField(siswa.jmlSaudaraKandung || '');
+    base.jarak_rumah_km = cleanExcelNumericField(siswa.jarakRumahKm || '');
     base.data_lengkap = siswa;
   }
 
