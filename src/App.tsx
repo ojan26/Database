@@ -26,6 +26,9 @@ import {
   deleteSuratKeluarFromSupabase,
   subscribeSuratMasukRealtime,
   subscribeSuratKeluarRealtime,
+  subscribeSiswaRealtime,
+  subscribeGuruRealtime,
+  subscribeMutasiSiswaRealtime,
   batchUpsertSiswaToSupabase,
   batchUpsertGuruToSupabase,
   fetchSiswaFromSupabase,
@@ -882,7 +885,7 @@ export default function App() {
     initOfflineStorage();
   }, []);
 
-  // 1.6. Realtime Subscriptions for Surat Masuk & Surat Keluar (Supabase Realtime Engine)
+  // 1.6. Realtime Subscriptions for Master Data & Surat (Supabase Realtime Engine)
   useEffect(() => {
     if (!isSupabaseConfigured()) return;
 
@@ -938,11 +941,104 @@ export default function App() {
       }
     );
 
+    const channelSiswa = subscribeSiswaRealtime(
+      (newSiswa) => {
+        setSiswa((prev) => {
+          const exists = prev.some((s) => s.nisn === newSiswa.nisn);
+          const next = exists
+            ? prev.map((s) => (s.nisn === newSiswa.nisn ? { ...s, ...newSiswa } : s))
+            : [...prev, { ...newSiswa, rowNumber: prev.length + 2 }];
+          saveOfflineStore('siswa', next, 'nisn').catch(() => {});
+          return next;
+        });
+      },
+      (updatedSiswa) => {
+        setSiswa((prev) => {
+          const exists = prev.some((s) => s.nisn === updatedSiswa.nisn);
+          const next = exists
+            ? prev.map((s) => (s.nisn === updatedSiswa.nisn ? { ...s, ...updatedSiswa } : s))
+            : [...prev, { ...updatedSiswa, rowNumber: prev.length + 2 }];
+          saveOfflineStore('siswa', next, 'nisn').catch(() => {});
+          return next;
+        });
+      },
+      (deletedNisn) => {
+        setSiswa((prev) => {
+          const next = prev.filter((s) => s.nisn !== deletedNisn);
+          saveOfflineStore('siswa', next, 'nisn').catch(() => {});
+          return next;
+        });
+      }
+    );
+
+    const channelGuru = subscribeGuruRealtime(
+      (newGuru) => {
+        setGuru((prev) => {
+          const exists = prev.some((g) => (g.nip && g.nip === newGuru.nip) || (g.nuptk && g.nuptk === newGuru.nuptk));
+          const next = exists
+            ? prev.map((g) => ((g.nip && g.nip === newGuru.nip) || (g.nuptk && g.nuptk === newGuru.nuptk)) ? { ...g, ...newGuru } : g)
+            : [...prev, newGuru];
+          saveOfflineStore('guru', next, 'nip').catch(() => {});
+          return next;
+        });
+      },
+      (updatedGuru) => {
+        setGuru((prev) => {
+          const exists = prev.some((g) => (g.nip && g.nip === updatedGuru.nip) || (g.nuptk && g.nuptk === updatedGuru.nuptk));
+          const next = exists
+            ? prev.map((g) => ((g.nip && g.nip === updatedGuru.nip) || (g.nuptk && g.nuptk === updatedGuru.nuptk)) ? { ...g, ...updatedGuru } : g)
+            : [...prev, updatedGuru];
+          saveOfflineStore('guru', next, 'nip').catch(() => {});
+          return next;
+        });
+      },
+      (deletedNip) => {
+        setGuru((prev) => {
+          const next = prev.filter((g) => g.nip !== deletedNip && g.nuptk !== deletedNip);
+          saveOfflineStore('guru', next, 'nip').catch(() => {});
+          return next;
+        });
+      }
+    );
+
+    const channelMutasi = subscribeMutasiSiswaRealtime(
+      (newMutasi) => {
+        setMutasi((prev) => {
+          const exists = prev.some((m) => m.id === newMutasi.id);
+          const next = exists
+            ? prev.map((m) => (m.id === newMutasi.id ? newMutasi : m))
+            : [newMutasi, ...prev];
+          saveOfflineStore('mutasi_siswa', next, 'id').catch(() => {});
+          return next;
+        });
+      },
+      (updatedMutasi) => {
+        setMutasi((prev) => {
+          const exists = prev.some((m) => m.id === updatedMutasi.id);
+          const next = exists
+            ? prev.map((m) => (m.id === updatedMutasi.id ? updatedMutasi : m))
+            : [updatedMutasi, ...prev];
+          saveOfflineStore('mutasi_siswa', next, 'id').catch(() => {});
+          return next;
+        });
+      },
+      (deletedId) => {
+        setMutasi((prev) => {
+          const next = prev.filter((m) => m.id !== deletedId);
+          saveOfflineStore('mutasi_siswa', next, 'id').catch(() => {});
+          return next;
+        });
+      }
+    );
+
     return () => {
       const client = getSupabaseClient();
       if (client) {
         if (channelMasuk) client.removeChannel(channelMasuk);
         if (channelKeluar) client.removeChannel(channelKeluar);
+        if (channelSiswa) client.removeChannel(channelSiswa);
+        if (channelGuru) client.removeChannel(channelGuru);
+        if (channelMutasi) client.removeChannel(channelMutasi);
       }
     };
   }, []);
@@ -3117,6 +3213,7 @@ export default function App() {
                     isLoading={isDataLoading}
                     currentUserRole={currentUserRole}
                     accessToken={token}
+                    isRealtimeActive={isSupabaseConfigured()}
                   />
                 </motion.div>
               )}
@@ -3144,6 +3241,7 @@ export default function App() {
                     currentUserRole={currentUserRole}
                     isLoading={isDataLoading}
                     accessToken={token}
+                    isRealtimeActive={isSupabaseConfigured()}
                     onAddAuditLog={(action, detail) => {
                       addAuditLogToSupabase({
                         timestamp: new Date().toISOString(),
@@ -3173,6 +3271,7 @@ export default function App() {
                     onBatchImport={handleBatchImportGuru}
                     isLoading={isDataLoading}
                     currentUserRole={currentUserRole}
+                    isRealtimeActive={isSupabaseConfigured()}
                   />
                 </motion.div>
               )}

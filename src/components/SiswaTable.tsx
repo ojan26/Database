@@ -58,6 +58,7 @@ interface SiswaTableProps {
   isLoading: boolean;
   currentUserRole?: string;
   accessToken?: string | null;
+  isRealtimeActive?: boolean;
 }
 
 export default function SiswaTable({
@@ -70,6 +71,7 @@ export default function SiswaTable({
   isLoading,
   currentUserRole,
   accessToken,
+  isRealtimeActive = true,
 }: SiswaTableProps) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -810,10 +812,18 @@ export default function SiswaTable({
       <div className="p-5 border-b border-gray-100 space-y-4 print:hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <h3 className="font-bold text-gray-800 text-lg flex items-center gap-2">
-              <GraduationCap className="w-5 h-5 text-blue-600" />
-              Database Siswa
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="font-bold text-gray-800 text-lg flex items-center gap-2">
+                <GraduationCap className="w-5 h-5 text-blue-600" />
+                Database Siswa
+              </h3>
+              {isRealtimeActive && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>Realtime Sync</span>
+                </span>
+              )}
+            </div>
             <p className="text-xs text-gray-400">
               Kelola NISN, NIS, dan biodata lengkap siswa
             </p>

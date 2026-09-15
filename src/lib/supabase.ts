@@ -885,6 +885,127 @@ export function subscribeSuratKeluarRealtime(
   }
 }
 
+// ==============================================================================
+// REALTIME SUBSCRIPTIONS: SISWA, GURU, MUTASI SISWA
+// ==============================================================================
+
+/**
+ * Subscribe to real-time changes on public.siswa (INSERT, UPDATE, DELETE)
+ */
+export function subscribeSiswaRealtime(
+  onInsert: (item: Siswa) => void,
+  onUpdate: (item: Siswa) => void,
+  onDelete: (nisn: string) => void
+) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const channel = client
+      .channel('realtime:siswa')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'siswa' },
+        (payload: any) => {
+          if (payload.eventType === 'INSERT' && payload.new) {
+            onInsert(mapSupabaseRowToSiswa(payload.new));
+          } else if (payload.eventType === 'UPDATE' && payload.new) {
+            onUpdate(mapSupabaseRowToSiswa(payload.new));
+          } else if (payload.eventType === 'DELETE' && payload.old) {
+            const nisn = payload.old.nisn;
+            if (nisn) {
+              onDelete(String(nisn).trim());
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return channel;
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener siswa:', err);
+    return null;
+  }
+}
+
+/**
+ * Subscribe to real-time changes on public.guru (INSERT, UPDATE, DELETE)
+ */
+export function subscribeGuruRealtime(
+  onInsert: (item: Guru) => void,
+  onUpdate: (item: Guru) => void,
+  onDelete: (nipOrNuptk: string) => void
+) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const channel = client
+      .channel('realtime:guru')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'guru' },
+        (payload: any) => {
+          if (payload.eventType === 'INSERT' && payload.new) {
+            onInsert(mapSupabaseRowToGuru(payload.new));
+          } else if (payload.eventType === 'UPDATE' && payload.new) {
+            onUpdate(mapSupabaseRowToGuru(payload.new));
+          } else if (payload.eventType === 'DELETE' && payload.old) {
+            const nip = payload.old.nip || payload.old.nuptk;
+            if (nip) {
+              onDelete(String(nip).trim());
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return channel;
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener guru:', err);
+    return null;
+  }
+}
+
+/**
+ * Subscribe to real-time changes on public.mutasi_siswa (INSERT, UPDATE, DELETE)
+ */
+export function subscribeMutasiSiswaRealtime(
+  onInsert: (item: MutasiSiswa) => void,
+  onUpdate: (item: MutasiSiswa) => void,
+  onDelete: (id: string) => void
+) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const channel = client
+      .channel('realtime:mutasi_siswa')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'mutasi_siswa' },
+        (payload: any) => {
+          if (payload.eventType === 'INSERT' && payload.new) {
+            onInsert(mapSupabaseRowToMutasi(payload.new));
+          } else if (payload.eventType === 'UPDATE' && payload.new) {
+            onUpdate(mapSupabaseRowToMutasi(payload.new));
+          } else if (payload.eventType === 'DELETE' && payload.old) {
+            const id = payload.old.id;
+            if (id) {
+              onDelete(String(id).trim());
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return channel;
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener mutasi_siswa:', err);
+    return null;
+  }
+}
+
 // ==========================================
 // HARI LIBUR SUPABASE & LOCAL STORAGE ENGINE
 // ==========================================
@@ -1065,6 +1186,87 @@ export async function deleteHariLiburFromSupabase(id: string): Promise<void> {
 // ==============================================================================
 // MODUL SISWA SUPABASE (Mendukung 61 Kolom Dapodik & Metadata)
 // ==============================================================================
+export function mapSupabaseRowToSiswa(r: any): Siswa {
+  const extra = r.data_lengkap || {};
+  const rawNis = r.nis || extra.nis || '';
+  const cleanNis = cleanExcelNis(rawNis);
+  const rawNipd = r.nipd || r.nis || extra.nipd || '';
+  const cleanNipd = cleanExcelNis(rawNipd);
+
+  return {
+    no: r.no ?? extra.no,
+    nisn: r.nisn,
+    nis: cleanNis,
+    nipd: cleanNipd || cleanNis,
+    nama: r.nama,
+    jenisKelamin: (r.jenis_kelamin || extra.jenisKelamin || 'L') as 'L' | 'P',
+    kelas: r.rombel_saat_ini || r.kelas || extra.kelas || '1',
+    rombelSaatIni: r.rombel_saat_ini || r.kelas || extra.rombelSaatIni || '1',
+    tempatLahir: r.tempat_lahir || extra.tempatLahir || '',
+    tanggalLahir: r.tanggal_lahir || extra.tanggalLahir || '',
+    nik: r.nik || extra.nik || '',
+    agama: r.agama || extra.agama || '',
+    alamat: r.alamat || extra.alamat || '',
+    rt: cleanExcelNumericField(r.rt || extra.rt || ''),
+    rw: cleanExcelNumericField(r.rw || extra.rw || ''),
+    dusun: r.dusun || extra.dusun || '',
+    kelurahan: r.kelurahan || extra.kelurahan || '',
+    kecamatan: r.kecamatan || extra.kecamatan || '',
+    kodePos: cleanExcelNumericField(r.kode_pos || extra.kodePos || ''),
+    jenisTinggal: r.jenis_tinggal || extra.jenisTinggal || '',
+    alatTransportasi: r.alat_transportasi || extra.alatTransportasi || '',
+    telepon: r.telepon || extra.telepon || '',
+    hp: r.hp || extra.hp || '',
+    email: r.email || extra.email || '',
+    skhun: r.skhun || extra.skhun || '',
+    penerimaKps: r.penerima_kps || extra.penerimaKps || '',
+    noKps: r.no_kps || extra.noKps || '',
+    namaAyah: r.nama_ayah || extra.namaAyah || '',
+    tahunLahirAyah: cleanExcelYear(r.tahun_lahir_ayah || extra.tahunLahirAyah || ''),
+    pendidikanAyah: r.pendidikan_ayah || extra.pendidikanAyah || '',
+    pekerjaanAyah: r.pekerjaan_ayah || extra.pekerjaanAyah || '',
+    penghasilanAyah: r.penghasilan_ayah || extra.penghasilanAyah || '',
+    nikAyah: r.nik_ayah || extra.nikAyah || '',
+    namaIbu: r.nama_ibu || extra.namaIbu || '',
+    tahunLahirIbu: cleanExcelYear(r.tahun_lahir_ibu || extra.tahunLahirIbu || ''),
+    pendidikanIbu: r.pendidikan_ibu || extra.pendidikanIbu || '',
+    pekerjaanIbu: r.pekerjaan_ibu || extra.pekerjaanIbu || '',
+    penghasilanIbu: r.penghasilan_ibu || extra.penghasilanIbu || '',
+    nikIbu: r.nik_ibu || extra.nikIbu || '',
+    wali: r.nama_wali || r.wali || extra.wali || '',
+    namaWali: r.nama_wali || r.wali || extra.namaWali || '',
+    tahunLahirWali: cleanExcelYear(r.tahun_lahir_wali || extra.tahunLahirWali || ''),
+    pendidikanWali: r.pendidikan_wali || extra.pendidikanWali || '',
+    pekerjaanWali: r.pekerjaan_wali || extra.pekerjaanWali || '',
+    penghasilanWali: r.penghasilan_wali || extra.penghasilanWali || '',
+    nikWali: r.nik_wali || extra.nikWali || '',
+    noPesertaUn: r.no_peserta_un || extra.noPesertaUn || '',
+    noSeriIjazah: r.no_seri_ijazah || extra.noSeriIjazah || '',
+    penerimaKip: r.penerima_kip || extra.penerimaKip || '',
+    nomorKip: r.nomor_kip || extra.nomorKip || '',
+    namaDiKip: r.nama_di_kip || extra.namaDiKip || '',
+    nomorKks: r.nomor_kks || extra.nomorKks || '',
+    noRegistrasiAktaLahir: r.no_registrasi_akta_lahir || extra.noRegistrasiAktaLahir || '',
+    bank: r.bank || extra.bank || '',
+    nomorRekeningBank: r.nomor_rekening_bank || extra.nomorRekeningBank || '',
+    rekeningAtasNama: r.rekening_atas_nama || extra.rekeningAtasNama || '',
+    layakPip: r.layak_pip || extra.layakPip || '',
+    alasanLayakPip: r.alasan_layak_pip || extra.alasanLayakPip || '',
+    kebutuhanKhusus: r.kebutuhan_khusus || extra.kebutuhanKhusus || '',
+    sekolahAsal: r.sekolah_asal || extra.sekolahAsal || '',
+    anakKe: cleanExcelNumericField(r.anak_ke || extra.anakKe || ''),
+    lintang: r.lintang || extra.lintang || '',
+    bujur: r.bujur || extra.bujur || '',
+    noKk: r.no_kk || extra.noKk || '',
+    beratBadan: cleanExcelNumericField(r.berat_badan || extra.beratBadan || ''),
+    tinggiBadan: cleanExcelNumericField(r.tinggi_badan || extra.tinggiBadan || ''),
+    lingkarKepala: cleanExcelNumericField(r.lingkar_kepala || extra.lingkarKepala || ''),
+    jmlSaudaraKandung: cleanExcelNumericField(r.jml_saudara_kandung || extra.jmlSaudaraKandung || ''),
+    jarakRumahKm: cleanExcelNumericField(r.jarak_rumah_km || extra.jarakRumahKm || ''),
+    rawRow: extra.rawRow || r.raw_row,
+  };
+}
+
 export async function fetchSiswaFromSupabase(): Promise<Siswa[]> {
   const client = getSupabaseClient();
   if (!client) return [];
@@ -1084,86 +1286,7 @@ export async function fetchSiswaFromSupabase(): Promise<Siswa[]> {
     throw error;
   }
 
-  return (data || []).map(r => {
-    const extra = r.data_lengkap || {};
-    const rawNis = r.nis || extra.nis || '';
-    const cleanNis = cleanExcelNis(rawNis);
-    const rawNipd = r.nipd || r.nis || extra.nipd || '';
-    const cleanNipd = cleanExcelNis(rawNipd);
-
-    return {
-      no: r.no ?? extra.no,
-      nisn: r.nisn,
-      nis: cleanNis,
-      nipd: cleanNipd || cleanNis,
-      nama: r.nama,
-      jenisKelamin: (r.jenis_kelamin || extra.jenisKelamin || 'L') as 'L' | 'P',
-      kelas: r.rombel_saat_ini || r.kelas || extra.kelas || '1',
-      rombelSaatIni: r.rombel_saat_ini || r.kelas || extra.rombelSaatIni || '1',
-      tempatLahir: r.tempat_lahir || extra.tempatLahir || '',
-      tanggalLahir: r.tanggal_lahir || extra.tanggalLahir || '',
-      nik: r.nik || extra.nik || '',
-      agama: r.agama || extra.agama || '',
-      alamat: r.alamat || extra.alamat || '',
-      rt: cleanExcelNumericField(r.rt || extra.rt || ''),
-      rw: cleanExcelNumericField(r.rw || extra.rw || ''),
-      dusun: r.dusun || extra.dusun || '',
-      kelurahan: r.kelurahan || extra.kelurahan || '',
-      kecamatan: r.kecamatan || extra.kecamatan || '',
-      kodePos: cleanExcelNumericField(r.kode_pos || extra.kodePos || ''),
-      jenisTinggal: r.jenis_tinggal || extra.jenisTinggal || '',
-      alatTransportasi: r.alat_transportasi || extra.alatTransportasi || '',
-      telepon: r.telepon || extra.telepon || '',
-      hp: r.hp || extra.hp || '',
-      email: r.email || extra.email || '',
-      skhun: r.skhun || extra.skhun || '',
-      penerimaKps: r.penerima_kps || extra.penerimaKps || '',
-      noKps: r.no_kps || extra.noKps || '',
-      namaAyah: r.nama_ayah || extra.namaAyah || '',
-      tahunLahirAyah: cleanExcelYear(r.tahun_lahir_ayah || extra.tahunLahirAyah || ''),
-      pendidikanAyah: r.pendidikan_ayah || extra.pendidikanAyah || '',
-      pekerjaanAyah: r.pekerjaan_ayah || extra.pekerjaanAyah || '',
-      penghasilanAyah: r.penghasilan_ayah || extra.penghasilanAyah || '',
-      nikAyah: r.nik_ayah || extra.nikAyah || '',
-      namaIbu: r.nama_ibu || extra.namaIbu || '',
-      tahunLahirIbu: cleanExcelYear(r.tahun_lahir_ibu || extra.tahunLahirIbu || ''),
-      pendidikanIbu: r.pendidikan_ibu || extra.pendidikanIbu || '',
-      pekerjaanIbu: r.pekerjaan_ibu || extra.pekerjaanIbu || '',
-      penghasilanIbu: r.penghasilan_ibu || extra.penghasilanIbu || '',
-      nikIbu: r.nik_ibu || extra.nikIbu || '',
-      wali: r.nama_wali || r.wali || extra.wali || '',
-      namaWali: r.nama_wali || r.wali || extra.namaWali || '',
-      tahunLahirWali: cleanExcelYear(r.tahun_lahir_wali || extra.tahunLahirWali || ''),
-      pendidikanWali: r.pendidikan_wali || extra.pendidikanWali || '',
-      pekerjaanWali: r.pekerjaan_wali || extra.pekerjaanWali || '',
-      penghasilanWali: r.penghasilan_wali || extra.penghasilanWali || '',
-      nikWali: r.nik_wali || extra.nikWali || '',
-      noPesertaUn: r.no_peserta_un || extra.noPesertaUn || '',
-      noSeriIjazah: r.no_seri_ijazah || extra.noSeriIjazah || '',
-      penerimaKip: r.penerima_kip || extra.penerimaKip || '',
-      nomorKip: r.nomor_kip || extra.nomorKip || '',
-      namaDiKip: r.nama_di_kip || extra.namaDiKip || '',
-      nomorKks: r.nomor_kks || extra.nomorKks || '',
-      noRegistrasiAktaLahir: r.no_registrasi_akta_lahir || extra.noRegistrasiAktaLahir || '',
-      bank: r.bank || extra.bank || '',
-      nomorRekeningBank: r.nomor_rekening_bank || extra.nomorRekeningBank || '',
-      rekeningAtasNama: r.rekening_atas_nama || extra.rekeningAtasNama || '',
-      layakPip: r.layak_pip || extra.layakPip || '',
-      alasanLayakPip: r.alasan_layak_pip || extra.alasanLayakPip || '',
-      kebutuhanKhusus: r.kebutuhan_khusus || extra.kebutuhanKhusus || '',
-      sekolahAsal: r.sekolah_asal || extra.sekolahAsal || '',
-      anakKe: cleanExcelNumericField(r.anak_ke || extra.anakKe || ''),
-      lintang: r.lintang || extra.lintang || '',
-      bujur: r.bujur || extra.bujur || '',
-      noKk: r.no_kk || extra.noKk || '',
-      beratBadan: cleanExcelNumericField(r.berat_badan || extra.beratBadan || ''),
-      tinggiBadan: cleanExcelNumericField(r.tinggi_badan || extra.tinggiBadan || ''),
-      lingkarKepala: cleanExcelNumericField(r.lingkar_kepala || extra.lingkarKepala || ''),
-      jmlSaudaraKandung: cleanExcelNumericField(r.jml_saudara_kandung || extra.jmlSaudaraKandung || ''),
-      jarakRumahKm: cleanExcelNumericField(r.jarak_rumah_km || extra.jarakRumahKm || ''),
-      rawRow: extra.rawRow || r.raw_row,
-    };
-  });
+  return (data || []).map(mapSupabaseRowToSiswa);
 }
 
 function buildSupabaseSiswaPayload(siswa: Siswa, includeAdvanced = true): Record<string, any> {
@@ -1299,6 +1422,22 @@ export async function deleteSiswaFromSupabase(nisn: string): Promise<void> {
 // ==============================================================================
 // MODUL GURU & PTK SUPABASE
 // ==============================================================================
+export function mapSupabaseRowToGuru(r: any): Guru {
+  return {
+    nip: r.nip,
+    nama: r.nama,
+    jenisKelamin: (r.jenis_kelamin || 'L') as 'L' | 'P',
+    jenisPtk: r.jenis_ptk || '',
+    golongan: r.golongan || '',
+    telepon: r.telepon || '',
+    status: r.status || '',
+    tempatLahir: r.tempat_lahir || '',
+    tanggalLahir: r.tanggal_lahir || '',
+    nuptk: r.nuptk || '',
+    tugasTambahan: r.tugas_tambahan || ''
+  };
+}
+
 export async function fetchGuruFromSupabase(): Promise<Guru[]> {
   const client = getSupabaseClient();
   if (!client) return [];
@@ -1317,19 +1456,7 @@ export async function fetchGuruFromSupabase(): Promise<Guru[]> {
     throw error;
   }
 
-  return (data || []).map(r => ({
-    nip: r.nip,
-    nama: r.nama,
-    jenisKelamin: (r.jenis_kelamin || 'L') as 'L' | 'P',
-    jenisPtk: r.jenis_ptk || '',
-    golongan: r.golongan || '',
-    telepon: r.telepon || '',
-    status: r.status || '',
-    tempatLahir: r.tempat_lahir || '',
-    tanggalLahir: r.tanggal_lahir || '',
-    nuptk: r.nuptk || '',
-    tugasTambahan: r.tugas_tambahan || ''
-  }));
+  return (data || []).map(mapSupabaseRowToGuru);
 }
 
 export async function upsertGuruToSupabase(guru: Guru): Promise<void> {
@@ -1505,25 +1632,8 @@ export async function deleteKehadiranFromSupabase(idLog: string): Promise<void> 
 // ==============================================================================
 // MODUL MUTASI SISWA SUPABASE
 // ==============================================================================
-export async function fetchMutasiSiswaFromSupabase(): Promise<MutasiSiswa[]> {
-  const client = getSupabaseClient();
-  if (!client) return [];
-
-  const { data, error } = await client
-    .from('mutasi_siswa')
-    .select('*')
-    .order('tanggal_mutasi', { ascending: false });
-
-  if (error) {
-    if (error.code === '42P01') {
-      const dbErr = new Error('Tabel mutasi_siswa belum dibuat di Supabase.');
-      (dbErr as any).code = 'TABLE_NOT_FOUND';
-      throw dbErr;
-    }
-    throw error;
-  }
-
-  return (data || []).map(r => ({
+export function mapSupabaseRowToMutasi(r: any): MutasiSiswa {
+  return {
     id: r.id,
     tipe: r.tipe,
     tanggalMutasi: r.tanggal_mutasi,
@@ -1546,7 +1656,28 @@ export async function fetchMutasiSiswaFromSupabase(): Promise<MutasiSiswa[]> {
     keterangan: r.keterangan || '',
     petugas: r.petugas || 'Admin',
     createdAt: r.created_at || ''
-  }));
+  };
+}
+
+export async function fetchMutasiSiswaFromSupabase(): Promise<MutasiSiswa[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  const { data, error } = await client
+    .from('mutasi_siswa')
+    .select('*')
+    .order('tanggal_mutasi', { ascending: false });
+
+  if (error) {
+    if (error.code === '42P01') {
+      const dbErr = new Error('Tabel mutasi_siswa belum dibuat di Supabase.');
+      (dbErr as any).code = 'TABLE_NOT_FOUND';
+      throw dbErr;
+    }
+    throw error;
+  }
+
+  return (data || []).map(mapSupabaseRowToMutasi);
 }
 
 export async function upsertMutasiSiswaToSupabase(mutasi: MutasiSiswa): Promise<void> {

@@ -49,6 +49,7 @@ interface MutasiSiswaProps {
   onAddAuditLog?: (action: string, detail: string) => void;
   isLoading?: boolean;
   accessToken?: string | null;
+  isRealtimeActive?: boolean;
 }
 
 export default function MutasiSiswa({
@@ -67,6 +68,7 @@ export default function MutasiSiswa({
   onAddAuditLog,
   isLoading = false,
   accessToken,
+  isRealtimeActive = true,
 }: MutasiSiswaProps) {
   // State for mutation records (Synchronous Instant Offline First)
   const [internalMutasiList, setInternalMutasiList] = useState<MutasiSiswaType[]>(() => getOfflineStoreSync<MutasiSiswaType>('mutasi_siswa'));
@@ -567,7 +569,15 @@ export default function MutasiSiswa({
             <ArrowLeftRight className="w-4 h-4" />
             <span>Manajemen Mutasi & Administrasi Siswa</span>
           </div>
-          <h2 className="text-2xl font-black text-slate-800 tracking-tight">Buku Mutasi Masuk & Keluar Siswa</h2>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-2xl font-black text-slate-800 tracking-tight">Buku Mutasi Masuk & Keluar Siswa</h2>
+            {isRealtimeActive && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span>Realtime Sync</span>
+              </span>
+            )}
+          </div>
           <p className="text-slate-500 text-xs mt-1">
             Pencatatan resmi siswa pindah masuk, pindah keluar, cetak Surat Keterangan Pindah resmi, dan sinkronisasi data master.
           </p>
