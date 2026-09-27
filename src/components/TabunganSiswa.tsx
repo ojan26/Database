@@ -530,15 +530,17 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
     })).sort((a, b) => b.Saldo - a.Saldo);
   }, [accounts]);
 
-  // Filter accounts
+  // Filter accounts (Sorted Alphabetically by Nama Siswa)
   const filteredAccounts = useMemo(() => {
-    return accounts.filter(acc => {
-      const matchesSearch = acc.namaSiswa.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                            acc.nisn.includes(searchTerm) || 
-                            acc.kelas.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchesClass = selectedClassFilter === 'Semua Kelas' || acc.kelas === selectedClassFilter;
-      return matchesSearch && matchesClass;
-    });
+    return accounts
+      .filter(acc => {
+        const matchesSearch = acc.namaSiswa.toLowerCase().includes(searchTerm.toLowerCase()) || 
+                              acc.nisn.includes(searchTerm) || 
+                              acc.kelas.toLowerCase().includes(searchTerm.toLowerCase());
+        const matchesClass = selectedClassFilter === 'Semua Kelas' || acc.kelas === selectedClassFilter;
+        return matchesSearch && matchesClass;
+      })
+      .sort((a, b) => (a.namaSiswa || '').localeCompare(b.namaSiswa || '', 'id', { sensitivity: 'base' }));
   }, [accounts, searchTerm, selectedClassFilter]);
 
   // Filter transactions

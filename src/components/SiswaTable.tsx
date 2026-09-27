@@ -33,6 +33,7 @@ import {
   Home,
   Layers,
   X,
+  ArrowUpDown,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import ImportSiswaModal from './ImportSiswaModal';
@@ -77,6 +78,7 @@ export default function SiswaTable({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedKelas, setSelectedKelas] = useState('Semua');
   const [selectedGender, setSelectedGender] = useState('Semua');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   // Smart Sync & Dynamic Loader states
   const [loadedRawRows, setLoadedRawRows] = useState<Record<number, string[]>>({});
@@ -172,21 +174,28 @@ export default function SiswaTable({
     return ['Semua', ...sortedClasses];
   }, [siswa]);
 
-  // Filtering Logic
+  // Filtering & Alphabetical Sorting Logic (Urut Abjad)
   const filteredStudents = useMemo(() => {
-    return siswa.filter((s) => {
-      const matchSearch =
-        s.nama.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        s.nisn.includes(searchTerm) ||
-        s.nis.includes(searchTerm) ||
-        s.kelas.toLowerCase().includes(searchTerm.toLowerCase());
+    return siswa
+      .filter((s) => {
+        const matchSearch =
+          (s.nama || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+          (s.nisn || '').includes(searchTerm) ||
+          (s.nis || '').includes(searchTerm) ||
+          (s.kelas || '').toLowerCase().includes(searchTerm.toLowerCase());
 
-      const matchKelas = selectedKelas === 'Semua' || s.kelas === selectedKelas;
-      const matchGender = selectedGender === 'Semua' || s.jenisKelamin === selectedGender;
+        const matchKelas = selectedKelas === 'Semua' || s.kelas === selectedKelas;
+        const matchGender = selectedGender === 'Semua' || s.jenisKelamin === selectedGender;
 
-      return matchSearch && matchKelas && matchGender;
-    });
-  }, [siswa, searchTerm, selectedKelas, selectedGender]);
+        return matchSearch && matchKelas && matchGender;
+      })
+      .sort((a, b) => {
+        const nameA = (a.nama || '').trim();
+        const nameB = (b.nama || '').trim();
+        const cmp = nameA.localeCompare(nameB, 'id', { sensitivity: 'base', numeric: true });
+        return sortOrder === 'asc' ? cmp : -cmp;
+      });
+  }, [siswa, searchTerm, selectedKelas, selectedGender, sortOrder]);
 
   // Pagination Logic
   const paginatedStudents = useMemo(() => {
@@ -812,11 +821,15 @@ export default function SiswaTable({
       <div className="p-5 border-b border-gray-100 space-y-4 print:hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-bold text-gray-800 text-lg flex items-center gap-2">
                 <GraduationCap className="w-5 h-5 text-blue-600" />
                 Database Siswa
               </h3>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 shadow-xs">
+                <ArrowUpDown className="w-3 h-3 text-blue-600" />
+                <span>Urut Abjad: {sortOrder === 'asc' ? 'A → Z' : 'Z → A'}</span>
+              </span>
               {isRealtimeActive && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -868,9 +881,9 @@ export default function SiswaTable({
           </div>
         </div>
 
-        {/* Search, Filter bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <div className="relative sm:col-span-2">
+        {/* Search, Filter & Sort bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div className="relative sm:col-span-2 md:col-span-1 lg:col-span-2">
             <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
             <input
               type="text"
@@ -917,6 +930,22 @@ export default function SiswaTable({
               <option value="P">Perempuan (P)</option>
             </select>
           </div>
+
+          <div className="flex items-center gap-1">
+            <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <select
+              value={sortOrder}
+              onChange={(e) => {
+                setSortOrder(e.target.value as 'asc' | 'desc');
+                setCurrentPage(1);
+              }}
+              className="w-full p-2 text-xs border border-blue-200 rounded-xl bg-blue-50/40 text-blue-900 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
+              title="Urutan tampilan abjad siswa"
+            >
+              <option value="asc">Abjad (A → Z)</option>
+              <option value="desc">Abjad (Z → A)</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -926,7 +955,22 @@ export default function SiswaTable({
           <thead>
             <tr className="bg-gray-50 text-[11px] font-bold text-gray-400 uppercase tracking-wider border-b border-gray-100">
               <th className="py-3.5 px-4 text-center w-12">No</th>
-              <th className="py-3.5 px-3">Siswa</th>
+              <th
+                className="py-3.5 px-3 cursor-pointer select-none hover:text-blue-600 transition-colors group"
+                onClick={() => {
+                  setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                  setCurrentPage(1);
+                }}
+                title="Klik untuk mengubah urutan abjad siswa (A-Z / Z-A)"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span>Siswa</span>
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-50 text-blue-700 border border-blue-100 group-hover:bg-blue-100 transition-colors">
+                    {sortOrder === 'asc' ? 'A → Z' : 'Z → A'}
+                    <ArrowUpDown className="w-2.5 h-2.5 text-blue-600" />
+                  </span>
+                </div>
+              </th>
               <th className="py-3.5 px-3">NISN / NIS</th>
               <th className="py-3.5 px-3 text-center">JK</th>
               <th className="py-3.5 px-3">Kelas</th>

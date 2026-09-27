@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
-const logoIcon = "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEheTwzGKOzjL2O1el2HWEhrH8aZTtycnxHOXzXn5u5KDPeRYbLTJK36cJCVRWuQT77K-OJNEDJzRZ0T6eycIaO9gr10z2OVCv9JUYjZWTK1LC5h6q_kTt4lKpqsuOufATIuOH9XNc2N3eVn3H6TToFuzggWfwA9Fzp1Q8McslleXvuqHZZQrA6rUUQKS0Y/s354/ICON.webp";
+const logoIcon = "/ICON.png";
 import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser, AuditLog, AppUserRole, MutasiSiswa as MutasiSiswaType } from './types';
 import {
   initAuth,
@@ -113,9 +113,15 @@ export default function App() {
   const [isFetchingAllowedUsers, setIsFetchingAllowedUsers] = useState(false);
   const [showAndroidLogin, setShowAndroidLogin] = useState(false);
 
-  // Core Master Data (Synchronous Instant Offline First)
-  const [siswa, setSiswa] = useState<Siswa[]>(() => getOfflineStoreSync<Siswa>('siswa'));
-  const [guru, setGuru] = useState<Guru[]>(() => getOfflineStoreSync<Guru>('guru'));
+  // Core Master Data (Synchronous Instant Offline First, Sorted Alphabetically)
+  const [siswa, setSiswa] = useState<Siswa[]>(() => {
+    const cached = getOfflineStoreSync<Siswa>('siswa');
+    return [...cached].sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
+  });
+  const [guru, setGuru] = useState<Guru[]>(() => {
+    const cached = getOfflineStoreSync<Guru>('guru');
+    return [...cached].sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
+  });
   const [suratMasuk, setSuratMasuk] = useState<SuratMasuk[]>(() => getOfflineStoreSync<SuratMasuk>('surat_masuk'));
   const [suratKeluar, setSuratKeluar] = useState<SuratKeluar[]>(() => getOfflineStoreSync<SuratKeluar>('surat_keluar'));
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => getOfflineStoreSync<AuditLog>('audit_logs'));
@@ -1089,6 +1095,10 @@ export default function App() {
         if (offline.mutasiSiswa && offline.mutasiSiswa.length > 0) mutasiList = offline.mutasiSiswa;
       }
 
+      // Sort siswa and guru alphabetically by default
+      siswaList.sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
+      guruList.sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
+
       setSiswa(siswaList);
       setGuru(guruList);
       setSuratMasuk(finalSuratMasuk);
@@ -1113,8 +1123,14 @@ export default function App() {
       console.warn('[Offline Fallback] Network sync failed, loading from local offline cache:', err);
       try {
         const offline = await loadInitialOfflineState();
-        if (offline.siswa && offline.siswa.length > 0) setSiswa(offline.siswa);
-        if (offline.guru && offline.guru.length > 0) setGuru(offline.guru);
+        if (offline.siswa && offline.siswa.length > 0) {
+          const sorted = [...offline.siswa].sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
+          setSiswa(sorted);
+        }
+        if (offline.guru && offline.guru.length > 0) {
+          const sorted = [...offline.guru].sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
+          setGuru(sorted);
+        }
         if (offline.suratMasuk && offline.suratMasuk.length > 0) setSuratMasuk(offline.suratMasuk);
         if (offline.suratKeluar && offline.suratKeluar.length > 0) setSuratKeluar(offline.suratKeluar);
         if (offline.auditLogs && offline.auditLogs.length > 0) setAuditLogs(offline.auditLogs);
@@ -3171,6 +3187,7 @@ export default function App() {
                   <Dashboard
                     siswa={siswa}
                     guru={guru}
+                    mutasi={mutasi}
                     suratMasuk={suratMasuk}
                     suratKeluar={suratKeluar}
                     auditLogs={auditLogs}
@@ -3187,6 +3204,7 @@ export default function App() {
                     }}
                     onQuickAddSiswa={() => setActiveTab('siswa')}
                     onQuickAddGuru={() => setActiveTab('guru')}
+                    onNavigateToMutasi={() => setActiveTab('mutasi')}
                     onClearAuditLogs={isSuperadmin ? handleClearAuditLogs : undefined}
                   />
                 </motion.div>

@@ -1,5 +1,5 @@
 // Service Worker for EduMaster PWA - Optimized High-Performance Multi-Tier Caching
-const VERSION = 'v3.1.0';
+const VERSION = 'v3.1.1';
 const CACHE_STATIC_NAME = `edumaster-static-${VERSION}`;
 const CACHE_DYNAMIC_NAME = `edumaster-dynamic-${VERSION}`;
 const CACHE_FONTS_NAME = `edumaster-fonts-${VERSION}`;
@@ -10,8 +10,13 @@ const STATIC_APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
+  '/favicon.ico',
+  '/ICON.ico',
   '/ICON.webp',
-  '/ICON.png'
+  '/ICON.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png'
 ];
 
 // Max items limits for dynamic caches

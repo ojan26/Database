@@ -25,6 +25,7 @@ import {
   Heart,
   Shield,
   FileText,
+  ArrowUpDown,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import ImportGuruModal from './ImportGuruModal';
@@ -54,6 +55,7 @@ export default function GuruTable({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('Semua');
   const [selectedGender, setSelectedGender] = useState('Semua');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   // Modal / Form state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -93,29 +95,36 @@ export default function GuruTable({
     return ['Semua', ...Array.from(set)];
   }, [guru]);
 
-  // Filtering Logic
+  // Filtering & Alphabetical Sorting Logic (Urut Abjad)
   const filteredGuru = useMemo(() => {
-    return guru.filter((g) => {
-      const q = searchTerm.toLowerCase();
-      const statusVal = g.statusKepegawaian || g.status || '';
-      const jkVal = g.jenisKelamin || g.jk || '';
-      const ptkVal = g.jenisPtk || '';
-      const nipVal = g.nip || '';
-      const nuptkVal = g.nuptk || '';
+    return guru
+      .filter((g) => {
+        const q = searchTerm.toLowerCase();
+        const statusVal = g.statusKepegawaian || g.status || '';
+        const jkVal = g.jenisKelamin || g.jk || '';
+        const ptkVal = g.jenisPtk || '';
+        const nipVal = g.nip || '';
+        const nuptkVal = g.nuptk || '';
 
-      const matchSearch =
-        g.nama.toLowerCase().includes(q) ||
-        nipVal.includes(searchTerm) ||
-        nuptkVal.includes(searchTerm) ||
-        ptkVal.toLowerCase().includes(q) ||
-        statusVal.toLowerCase().includes(q);
+        const matchSearch =
+          (g.nama || '').toLowerCase().includes(q) ||
+          nipVal.includes(searchTerm) ||
+          nuptkVal.includes(searchTerm) ||
+          ptkVal.toLowerCase().includes(q) ||
+          statusVal.toLowerCase().includes(q);
 
-      const matchStatus = selectedStatus === 'Semua' || statusVal === selectedStatus;
-      const matchGender = selectedGender === 'Semua' || jkVal === selectedGender;
+        const matchStatus = selectedStatus === 'Semua' || statusVal === selectedStatus;
+        const matchGender = selectedGender === 'Semua' || jkVal === selectedGender;
 
-      return matchSearch && matchStatus && matchGender;
-    });
-  }, [guru, searchTerm, selectedStatus, selectedGender]);
+        return matchSearch && matchStatus && matchGender;
+      })
+      .sort((a, b) => {
+        const nameA = (a.nama || '').trim();
+        const nameB = (b.nama || '').trim();
+        const cmp = nameA.localeCompare(nameB, 'id', { sensitivity: 'base', numeric: true });
+        return sortOrder === 'asc' ? cmp : -cmp;
+      });
+  }, [guru, searchTerm, selectedStatus, selectedGender, sortOrder]);
 
   // Pagination Logic
   const paginatedGuru = useMemo(() => {
@@ -434,11 +443,15 @@ export default function GuruTable({
       <div className="p-5 border-b border-gray-100 space-y-4 print:hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-bold text-gray-800 text-lg flex items-center gap-2">
                 <UserCheck className="w-5 h-5 text-blue-600" />
                 Daftar Tenaga Kependidikan / Guru
               </h3>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 shadow-xs">
+                <ArrowUpDown className="w-3 h-3 text-blue-600" />
+                <span>Urut Abjad: {sortOrder === 'asc' ? 'A → Z' : 'Z → A'}</span>
+              </span>
               {isRealtimeActive && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -490,8 +503,8 @@ export default function GuruTable({
           </div>
         </div>
 
-        {/* Search, Filter bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {/* Search, Filter & Sort bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
           <div className="relative">
             <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
             <input
@@ -539,6 +552,22 @@ export default function GuruTable({
               <option value="P">Perempuan (P)</option>
             </select>
           </div>
+
+          <div className="flex items-center gap-1">
+            <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <select
+              value={sortOrder}
+              onChange={(e) => {
+                setSortOrder(e.target.value as 'asc' | 'desc');
+                setCurrentPage(1);
+              }}
+              className="w-full p-2 text-xs border border-blue-200 rounded-xl bg-blue-50/40 text-blue-900 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
+              title="Urutan tampilan abjad guru"
+            >
+              <option value="asc">Abjad (A → Z)</option>
+              <option value="desc">Abjad (Z → A)</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -548,7 +577,22 @@ export default function GuruTable({
           <thead>
             <tr className="bg-gray-50 text-[11px] font-bold text-gray-400 uppercase tracking-wider border-b border-gray-100">
               <th className="py-3.5 px-4 text-center w-12">No</th>
-              <th className="py-3.5 px-3">Guru</th>
+              <th
+                className="py-3.5 px-3 cursor-pointer select-none hover:text-blue-600 transition-colors group"
+                onClick={() => {
+                  setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                  setCurrentPage(1);
+                }}
+                title="Klik untuk mengubah urutan abjad guru (A-Z / Z-A)"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span>Guru</span>
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-50 text-blue-700 border border-blue-100 group-hover:bg-blue-100 transition-colors">
+                    {sortOrder === 'asc' ? 'A → Z' : 'Z → A'}
+                    <ArrowUpDown className="w-2.5 h-2.5 text-blue-600" />
+                  </span>
+                </div>
+              </th>
               <th className="py-3.5 px-3">NIP Pegawai</th>
               <th className="py-3.5 px-3 text-center">JK</th>
               <th className="py-3.5 px-3">Jenis PTK</th>

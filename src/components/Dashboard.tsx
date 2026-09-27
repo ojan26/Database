@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Siswa, Guru, AuditLog, SuratMasuk, SuratKeluar } from '../types';
+import { Siswa, Guru, AuditLog, SuratMasuk, SuratKeluar, MutasiSiswa } from '../types';
+import MutasiTrendChart from './MutasiTrendChart';
 import { Users, GraduationCap, Award, BookOpen, AlertCircle, Sparkles, Plus, History, Clock, User, Mail, Send, Trash2 } from 'lucide-react';
 import {
   BarChart,
@@ -18,6 +19,7 @@ import {
 interface DashboardProps {
   siswa: Siswa[];
   guru: Guru[];
+  mutasi?: MutasiSiswa[];
   suratMasuk?: SuratMasuk[];
   suratKeluar?: SuratKeluar[];
   auditLogs?: AuditLog[];
@@ -28,12 +30,14 @@ interface DashboardProps {
   onQuickAddSuratMasuk?: () => void;
   onQuickAddSiswa?: () => void;
   onQuickAddGuru?: () => void;
+  onNavigateToMutasi?: () => void;
   onClearAuditLogs?: () => Promise<void>;
 }
 
 export default function Dashboard({
   siswa,
   guru,
+  mutasi = [],
   suratMasuk = [],
   suratKeluar = [],
   auditLogs = [],
@@ -44,6 +48,7 @@ export default function Dashboard({
   onQuickAddSuratMasuk,
   onQuickAddSiswa,
   onQuickAddGuru,
+  onNavigateToMutasi,
   onClearAuditLogs,
 }: DashboardProps) {
   const [isClearing, setIsClearing] = useState(false);
@@ -506,7 +511,11 @@ export default function Dashboard({
         </div>
       </div>
 
-
+      {/* 3. Tren Mutasi Siswa Bulanan (Recharts Data Visualization) */}
+      <MutasiTrendChart
+        mutasi={mutasi}
+        onNavigateMutasi={onNavigateToMutasi}
+      />
 
       {/* 4. Visual Charts Layout */}
       {totalSiswa === 0 ? (

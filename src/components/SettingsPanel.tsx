@@ -406,11 +406,13 @@ export default function SettingsPanel({
   const currentUserRole: AppUserRole = currentUserObj?.role || 'Guru';
   const hasManagePermission = currentUserRole === 'Superadmin' || currentUserRole === 'Admin';
 
-  // Filtered users
-  const filteredUsers = users.filter(u =>
-    u.name.toLowerCase().includes(userSearch.toLowerCase()) ||
-    u.email.toLowerCase().includes(userSearch.toLowerCase())
-  );
+  // Filtered users (Sorted Alphabetically by Name)
+  const filteredUsers = users
+    .filter(u =>
+      (u.name || '').toLowerCase().includes(userSearch.toLowerCase()) ||
+      (u.email || '').toLowerCase().includes(userSearch.toLowerCase())
+    )
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'id', { sensitivity: 'base' }));
 
   // Handle prefixes save
   const handleSavePrefixes = () => {

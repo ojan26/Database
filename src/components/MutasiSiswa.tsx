@@ -1056,10 +1056,12 @@ export default function MutasiSiswa({
                     className="w-full px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                   >
                     <option value="">-- Pilih dari Master Siswa ({siswaList.length} siswa) --</option>
-                    {siswaList.map((s) => (
-                      <option key={s.nisn} value={s.nisn}>
-                        {s.nama} ({s.kelas}) - NISN: {s.nisn}
-                      </option>
+                    {[...siswaList]
+                      .sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }))
+                      .map((s) => (
+                        <option key={s.nisn} value={s.nisn}>
+                          {s.nama} ({s.kelas}) - NISN: {s.nisn}
+                        </option>
                     ))}
                   </select>
                 </div>
