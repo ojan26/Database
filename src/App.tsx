@@ -37,6 +37,7 @@ import {
   fetchGuruFromSupabase,
   upsertGuruToSupabase,
   deleteGuruFromSupabase,
+  saveGuruLifecycleRecord,
   fetchMutasiSiswaFromSupabase,
   upsertMutasiSiswaToSupabase,
   deleteMutasiSiswaFromSupabase,
@@ -122,6 +123,12 @@ export default function App() {
     const cached = getOfflineStoreSync<Guru>('guru');
     return [...cached].sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
   });
+
+  // Menghitung hanya Guru dan Kepala Sekolah yang berstatus Aktif (Pensiun, Mutasi, Berhenti tidak terhitung)
+  const guruAktifCount = useMemo(() => {
+    return guru.filter((g) => (g.statusKeaktifan || 'Aktif') === 'Aktif').length;
+  }, [guru]);
+
   const [suratMasuk, setSuratMasuk] = useState<SuratMasuk[]>(() => getOfflineStoreSync<SuratMasuk>('surat_masuk'));
   const [suratKeluar, setSuratKeluar] = useState<SuratKeluar[]>(() => getOfflineStoreSync<SuratKeluar>('surat_keluar'));
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => getOfflineStoreSync<AuditLog>('audit_logs'));
@@ -1084,16 +1091,14 @@ export default function App() {
         }
       }
 
-      // If empty from Supabase, load from local offline cache
-      if (siswaList.length === 0 && guruList.length === 0) {
-        const offline = await loadInitialOfflineState();
-        if (offline.siswa && offline.siswa.length > 0) siswaList = offline.siswa;
-        if (offline.guru && offline.guru.length > 0) guruList = offline.guru;
-        if (offline.suratMasuk && offline.suratMasuk.length > 0) finalSuratMasuk = offline.suratMasuk;
-        if (offline.suratKeluar && offline.suratKeluar.length > 0) finalSuratKeluar = offline.suratKeluar;
-        if (offline.auditLogs && offline.auditLogs.length > 0) auditLogList = offline.auditLogs;
-        if (offline.mutasiSiswa && offline.mutasiSiswa.length > 0) mutasiList = offline.mutasiSiswa;
-      }
+      // If empty from Supabase, load from local offline cache independently
+      const offline = await loadInitialOfflineState();
+      if (siswaList.length === 0 && offline.siswa && offline.siswa.length > 0) siswaList = offline.siswa;
+      if (guruList.length === 0 && offline.guru && offline.guru.length > 0) guruList = offline.guru;
+      if (finalSuratMasuk.length === 0 && offline.suratMasuk && offline.suratMasuk.length > 0) finalSuratMasuk = offline.suratMasuk;
+      if (finalSuratKeluar.length === 0 && offline.suratKeluar && offline.suratKeluar.length > 0) finalSuratKeluar = offline.suratKeluar;
+      if (auditLogList.length === 0 && offline.auditLogs && offline.auditLogs.length > 0) auditLogList = offline.auditLogs;
+      if (mutasiList.length === 0 && offline.mutasiSiswa && offline.mutasiSiswa.length > 0) mutasiList = offline.mutasiSiswa;
 
       // Sort siswa and guru alphabetically by default
       siswaList.sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
@@ -1404,15 +1409,20 @@ export default function App() {
     const updatedGuru = guru.map(g => {
       const isMatch = (teacher.rowNumber && g.rowNumber === teacher.rowNumber) ||
         (teacher.nip && teacher.nip !== '-' && g.nip === teacher.nip) ||
+        (teacher.nuptk && teacher.nuptk !== '-' && g.nuptk === teacher.nuptk) ||
         (g.nama.toLowerCase() === teacher.nama.toLowerCase());
       return isMatch ? { ...g, ...teacher, rowNumber: g.rowNumber || teacher.rowNumber } : g;
     });
+
+    // Simpan ke state dan storage lokal terlebih dahulu agar status (Pensiun/Mutasi/Aktif) tidak pernah hilang
+    setGuru(updatedGuru);
+    saveGuruLifecycleRecord(teacher);
+    await saveOfflineStore('guru', updatedGuru, 'nip');
+
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
     const canExecuteOnline = isOnline && isSupabaseConfigured();
 
     if (!canExecuteOnline) {
-      setGuru(updatedGuru);
-      await saveOfflineStore('guru', updatedGuru, 'nip');
       await enqueueOfflineAction({ type: 'guru', action: 'update', payload: teacher });
 
       const newLog: AuditLog = {
@@ -1420,10 +1430,10 @@ export default function App() {
         userEmail: user?.email || 'Sistem (Offline)',
         action: 'UBAH',
         category: 'GURU',
-        details: `[Offline] Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        details: `[Offline] Memperbarui status guru: ${teacher.nama} (${teacher.statusKeaktifan || 'Aktif'})`,
       };
       setAuditLogs([newLog, ...auditLogs]);
-      setSyncMessage('Perubahan data guru disimpan di perangkat (Offline).');
+      setSyncMessage('Perubahan status guru tersimpan aman di perangkat (Offline).');
       setTimeout(() => setSyncMessage(null), 3500);
       setIsDataLoading(false);
       return;
@@ -1436,13 +1446,13 @@ export default function App() {
         userEmail: user?.email || 'Sistem',
         action: 'UBAH',
         category: 'GURU',
-        details: `Memperbarui data guru: ${teacher.nama} (NIP: ${teacher.nip || '-'})`,
+        details: `Memperbarui status guru: ${teacher.nama} (${teacher.statusKeaktifan || 'Aktif'})`,
       });
       await loadAllData();
+      setSyncMessage(`Status ${teacher.nama} (${teacher.statusKeaktifan || 'Aktif'}) berhasil disimpan!`);
+      setTimeout(() => setSyncMessage(null), 3000);
     } catch (err: any) {
       console.warn('[Offline Fallback] Update Guru online failed, saving offline:', err);
-      setGuru(updatedGuru);
-      await saveOfflineStore('guru', updatedGuru, 'nip');
       await enqueueOfflineAction({ type: 'guru', action: 'update', payload: teacher });
       setSyncMessage('Perubahan disimpan lokal dan masuk antrian sinkronisasi.');
       setTimeout(() => setSyncMessage(null), 4000);
@@ -2688,8 +2698,8 @@ export default function App() {
                 >
                   <Users className="w-4 h-4 shrink-0" />
                   Daftar Guru / Pendidik
-                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-                    {guru.length}
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`} title="Guru & Kepala Sekolah Aktif">
+                    {guruAktifCount}
                   </span>
                 </button>
               )}
@@ -2894,8 +2904,8 @@ export default function App() {
             >
               <Users className="w-4.5 h-4.5 shrink-0" />
               Daftar Guru / Pendidik
-              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
-                {guru.length}
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`} title="Guru & Kepala Sekolah Aktif">
+                {guruAktifCount}
               </span>
             </button>
           )}

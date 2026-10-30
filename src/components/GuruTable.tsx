@@ -36,9 +36,11 @@ import {
   X,
   FileCheck,
   GraduationCap,
+  Database,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import ImportGuruModal from './ImportGuruModal';
+import { SQL_GURU_STATUS_COLUMNS } from '../lib/supabase';
 
 interface GuruTableProps {
   guru: Guru[];
@@ -67,8 +69,8 @@ export default function GuruTable({
   const [selectedGender, setSelectedGender] = useState('Semua');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
-  // Status Keaktifan Tabs Filter ('Semua' | 'Aktif' | 'Mutasi' | 'Pensiun' | 'Berhenti')
-  const [selectedKeaktifan, setSelectedKeaktifan] = useState<'Semua' | 'Aktif' | 'Mutasi' | 'Pensiun' | 'Berhenti'>('Semua');
+  // Status Keaktifan Tabs Filter ('Aktif' | 'Semua' | 'Mutasi' | 'Pensiun' | 'Berhenti') - Default ke 'Aktif'
+  const [selectedKeaktifan, setSelectedKeaktifan] = useState<'Semua' | 'Aktif' | 'Mutasi' | 'Pensiun' | 'Berhenti'>('Aktif');
 
   // Modal / Form state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -100,6 +102,16 @@ export default function GuruTable({
     guru: Guru;
     jenis: 'mutasi' | 'pensiun' | 'berhenti';
   } | null>(null);
+
+  // Modal & Copy state for Supabase SQL Guide
+  const [showSqlModal, setShowSqlModal] = useState(false);
+  const [copiedSqlStatus, setCopiedSqlStatus] = useState(false);
+
+  const handleCopySqlStatus = () => {
+    navigator.clipboard.writeText(SQL_GURU_STATUS_COLUMNS);
+    setCopiedSqlStatus(true);
+    setTimeout(() => setCopiedSqlStatus(false), 3000);
+  };
 
   // Hitung jumlah guru per status keaktifan
   const keaktifanCounts = useMemo(() => {
@@ -177,6 +189,12 @@ export default function GuruTable({
         return matchSearch && matchStatus && matchGender && matchKeaktifan;
       })
       .sort((a, b) => {
+        // Prioritaskan Kepala Sekolah aktif di urutan pertama
+        const isKepsekA = (a.jenisPtk || '').toLowerCase().includes('kepala sekolah') || (a.tugasTambahan || '').toLowerCase().includes('kepala sekolah');
+        const isKepsekB = (b.jenisPtk || '').toLowerCase().includes('kepala sekolah') || (b.tugasTambahan || '').toLowerCase().includes('kepala sekolah');
+        if (isKepsekA && !isKepsekB) return -1;
+        if (!isKepsekA && isKepsekB) return 1;
+
         const nameA = (a.nama || '').trim();
         const nameB = (b.nama || '').trim();
         const cmp = nameA.localeCompare(nameB, 'id', { sensitivity: 'base', numeric: true });
@@ -558,8 +576,12 @@ export default function GuruTable({
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-bold text-gray-800 text-lg flex items-center gap-2">
                 <UserCheck className="w-5 h-5 text-blue-600" />
-                Daftar Tenaga Kependidikan / Guru
+                Daftar Guru &amp; Kepala Sekolah
               </h3>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
+                <CheckCircle className="w-3 h-3 text-emerald-600" />
+                <span>{keaktifanCounts.aktif} Pendidik &amp; KS Aktif</span>
+              </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 shadow-xs">
                 <ArrowUpDown className="w-3 h-3 text-blue-600" />
                 <span>Urut Abjad: {sortOrder === 'asc' ? 'A → Z' : 'Z → A'}</span>
@@ -572,7 +594,7 @@ export default function GuruTable({
               )}
             </div>
             <p className="text-xs text-gray-400">
-              Kelola NIP, jenis PTK, bidang ajar, status kepegawaian, dan info kontak guru
+              Menampilkan daftar guru dan kepala sekolah yang aktif bertugas di SDN Lombang Laok I
             </p>
           </div>
 
@@ -590,6 +612,14 @@ export default function GuruTable({
             >
               <FileSpreadsheet className="w-4 h-4" />
               Ekspor Excel
+            </button>
+            <button
+              onClick={() => setShowSqlModal(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 text-amber-800 hover:bg-amber-100 rounded-xl text-xs font-semibold transition-colors cursor-pointer border border-amber-200/80 shadow-2xs"
+              title="Lihat panduan dan query SQL Supabase untuk status keaktifan/pensiun"
+            >
+              <Database className="w-3.5 h-3.5 text-amber-600" />
+              <span>SQL Supabase</span>
             </button>
             {currentUserRole !== 'Guru' && (
               <>
@@ -615,28 +645,8 @@ export default function GuruTable({
           </div>
         </div>
 
-        {/* Status Keaktifan Tabs Bar (Semua, Aktif, Mutasi, Pensiun, Berhenti) */}
+        {/* Status Keaktifan Tabs Bar (Aktif Pertama, Semua, Pensiun, Mutasi, Berhenti) */}
         <div className="flex items-center gap-1.5 p-1 bg-slate-100/80 rounded-2xl overflow-x-auto scrollbar-none text-xs border border-slate-200/60">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedKeaktifan('Semua');
-              setCurrentPage(1);
-            }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
-              selectedKeaktifan === 'Semua'
-                ? 'bg-white text-slate-800 shadow-sm border border-slate-200/80'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
-            }`}
-          >
-            <span>Semua Guru</span>
-            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
-              selectedKeaktifan === 'Semua' ? 'bg-slate-200 text-slate-800' : 'bg-slate-200/60 text-slate-600'
-            }`}>
-              {keaktifanCounts.semua}
-            </span>
-          </button>
-
           <button
             type="button"
             onClick={() => {
@@ -650,11 +660,31 @@ export default function GuruTable({
             }`}
           >
             <span className={`w-2 h-2 rounded-full ${selectedKeaktifan === 'Aktif' ? 'bg-white animate-pulse' : 'bg-emerald-500'}`}></span>
-            <span>Aktif Mengajar</span>
+            <span>Guru &amp; Kepala Sekolah Aktif</span>
             <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
               selectedKeaktifan === 'Aktif' ? 'bg-emerald-700 text-white' : 'bg-emerald-100 text-emerald-800'
             }`}>
               {keaktifanCounts.aktif}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedKeaktifan('Semua');
+              setCurrentPage(1);
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
+              selectedKeaktifan === 'Semua'
+                ? 'bg-white text-slate-800 shadow-sm border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+            }`}
+          >
+            <span>Semua Data Guru</span>
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+              selectedKeaktifan === 'Semua' ? 'bg-slate-200 text-slate-800' : 'bg-slate-200/60 text-slate-600'
+            }`}>
+              {keaktifanCounts.semua}
             </span>
           </button>
 
@@ -2815,6 +2845,39 @@ export default function GuruTable({
                   Guru yang mutasi, pensiun, atau berhenti <strong>tidak dihapus secara permanen</strong>, agar riwayat absensi, tanda tangan persuratan, dan audit log tetap terjaga. Anda dapat memfilter status guru melalui tab di bagian atas tabel.
                 </div>
               </div>
+
+              {/* Supabase Persistence & SQL Status Card */}
+              <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-2xl text-[11px] text-amber-900 space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <Database className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <strong className="font-bold block text-amber-950">Penyimpanan di Supabase</strong>
+                      <p className="text-[11px] text-amber-800 leading-relaxed">
+                        Status telah <strong>tersimpan aman di cache perangkat</strong>. Agar tersinkron permanen ke cloud Supabase, jalankan 1 perintah SQL di Supabase SQL Editor.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopySqlStatus}
+                    className="shrink-0 px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold flex items-center gap-1 shadow-xs cursor-pointer text-[10px]"
+                    title="Salin query SQL ALTER TABLE untuk Supabase SQL Editor"
+                  >
+                    {copiedSqlStatus ? (
+                      <>
+                        <Check className="w-3 h-3 text-white" />
+                        Tersalin!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3 text-white" />
+                        Salin SQL
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* Modal Footer */}
@@ -3037,6 +3100,112 @@ export default function GuruTable({
         existingGuru={guru}
         onImportSuccess={handleImportGuru}
       />
+
+      {/* MODAL PANDUAN SQL SUPABASE */}
+      {showSqlModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 z-50 animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100">
+            {/* Header */}
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <Database className="w-5 h-5 text-amber-400" />
+                <h3 className="font-bold text-sm">Panduan Database Supabase: Status Guru</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSqlModal(false)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-sm font-bold cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 overflow-y-auto space-y-4 text-xs leading-relaxed text-slate-700">
+              {/* Answer Box */}
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-start gap-2.5 text-emerald-900">
+                <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-bold text-sm text-emerald-950">
+                    Apakah Harus Buat Tabel Baru di Supabase?
+                  </p>
+                  <p className="text-xs text-emerald-800 leading-relaxed">
+                    <strong>Tidak perlu membuat tabel baru dari awal!</strong> Tabel <code className="bg-emerald-100 px-1 py-0.5 rounded font-mono font-bold">guru</code> sudah ada di database Supabase Anda. Anda hanya perlu <strong>menambahkan 6 kolom baru</strong> ke tabel yang sudah ada agar status seperti <em>Pensiun</em>, <em>Mutasi</em>, atau <em>Berhenti</em> tersimpan permanen di cloud.
+                  </p>
+                </div>
+              </div>
+
+              {/* Instructions */}
+              <div className="space-y-2">
+                <p className="font-bold text-slate-800">Langkah-langkah Mudah (1 Menit):</p>
+                <ol className="list-decimal list-inside space-y-1.5 text-slate-600 ml-1">
+                  <li>Buka <strong>Supabase Dashboard</strong> proyek Anda.</li>
+                  <li>Pilih menu <strong>SQL Editor</strong> di bilah navigasi kiri.</li>
+                  <li>Klik <strong>New Query</strong>, tempelkan (paste) perintah SQL di bawah ini.</li>
+                  <li>Klik tombol hijau <strong>Run</strong>. Selesai!</li>
+                </ol>
+              </div>
+
+              {/* SQL Code Block */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                    Query SQL ALTER TABLE:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopySqlStatus}
+                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 shadow-xs cursor-pointer transition-colors"
+                  >
+                    {copiedSqlStatus ? (
+                      <>
+                        <Check className="w-3 h-3 text-white" />
+                        Query Berhasil Disalin!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3 text-white" />
+                        Salin Seluruh Query SQL
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <pre className="p-3 bg-slate-900 text-amber-300 rounded-2xl text-[11px] font-mono overflow-x-auto leading-relaxed border border-slate-800 select-all">
+{SQL_GURU_STATUS_COLUMNS}
+                </pre>
+              </div>
+
+              {/* Local Storage Resilience Guarantee */}
+              <div className="p-3 bg-blue-50/80 border border-blue-200/80 rounded-2xl flex items-start gap-2.5 text-blue-900 text-[11px]">
+                <Shield className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  <strong>Jaminan Keamanan:</strong> Aplikasi kini secara otomatis menyimpan status Pensiun/Mutasi ke penyimpanan lokal browser terlebih dahulu. Status <strong>tidak akan ter-reset atau hilang</strong> meskipun query Supabase belum dijalankan.
+                </p>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between shrink-0">
+              <button
+                type="button"
+                onClick={handleCopySqlStatus}
+                className="px-4 py-2 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-xl flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+              >
+                {copiedSqlStatus ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedSqlStatus ? 'Tersalin ke Clipboard' : 'Salin Query SQL'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSqlModal(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl transition-all cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

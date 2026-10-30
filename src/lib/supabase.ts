@@ -1435,7 +1435,113 @@ export async function deleteSiswaFromSupabase(nisn: string): Promise<void> {
 // ==============================================================================
 // MODUL GURU & PTK SUPABASE
 // ==============================================================================
+
+export const SQL_GURU_STATUS_COLUMNS = `-- ==============================================================================
+-- SCRIPT UPDATE TABEL GURU DI SUPABASE: KOLOM STATUS KEAKTIFAN & MUTASI/PENSIUN
+-- Jalankan query ini di: Supabase Dashboard -> SQL Editor -> New Query -> Run
+-- ==============================================================================
+
+-- 1. Tambahkan 6 kolom status keaktifan ke tabel guru yang sudah ada
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS status_keaktifan TEXT DEFAULT 'Aktif';
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS tanggal_status TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS alasan_status TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS sekolah_tujuan TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS keterangan_status TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS sk_status TEXT;
+
+-- 2. Nonaktifkan Row Level Security (RLS) agar dapat diakses aplikasi
+ALTER TABLE public.guru DISABLE ROW LEVEL SECURITY;
+`;
+
+const GURU_LIFECYCLE_STORAGE_KEY = 'edumaster_guru_lifecycle_status_v1';
+
+export interface GuruLifecycleRecord {
+  statusKeaktifan: string;
+  tanggalStatus?: string;
+  alasanStatus?: string;
+  sekolahTujuan?: string;
+  keteranganStatus?: string;
+  skStatus?: string;
+  updatedAt: string;
+}
+
+export function getLocalGuruLifecycleMap(): Record<string, GuruLifecycleRecord> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(GURU_LIFECYCLE_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+export function saveGuruLifecycleRecord(guru: Guru): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = getLocalGuruLifecycleMap();
+    const record: GuruLifecycleRecord = {
+      statusKeaktifan: guru.statusKeaktifan || 'Aktif',
+      tanggalStatus: guru.tanggalStatus || '',
+      alasanStatus: guru.alasanStatus || '',
+      sekolahTujuan: guru.sekolahTujuan || '',
+      keteranganStatus: guru.keteranganStatus || '',
+      skStatus: guru.skStatus || '',
+      updatedAt: new Date().toISOString()
+    };
+
+    if (guru.nip && guru.nip !== '-') {
+      map[`nip_${guru.nip.trim()}`] = record;
+    }
+    if (guru.nuptk && guru.nuptk !== '-') {
+      map[`nuptk_${guru.nuptk.trim()}`] = record;
+    }
+    if (guru.nama) {
+      map[`nama_${guru.nama.trim().toLowerCase()}`] = record;
+    }
+
+    localStorage.setItem(GURU_LIFECYCLE_STORAGE_KEY, JSON.stringify(map));
+  } catch (err) {
+    console.warn('Gagal menyimpan lifecycle status lokal:', err);
+  }
+}
+
 export function mapSupabaseRowToGuru(r: any): Guru {
+  const lifecycleMap = getLocalGuruLifecycleMap();
+  const keyNip = r.nip && r.nip !== '-' ? `nip_${String(r.nip).trim()}` : '';
+  const keyNuptk = r.nuptk && r.nuptk !== '-' ? `nuptk_${String(r.nuptk).trim()}` : '';
+  const keyNama = r.nama ? `nama_${String(r.nama).trim().toLowerCase()}` : '';
+
+  const localRecord = (keyNip && lifecycleMap[keyNip]) || 
+                      (keyNuptk && lifecycleMap[keyNuptk]) || 
+                      (keyNama && lifecycleMap[keyNama]);
+
+  // Check if remote has explicit column value
+  const hasRemoteStatus = r.status_keaktifan !== undefined && r.status_keaktifan !== null && r.status_keaktifan !== '';
+  const statusKeaktifan = hasRemoteStatus 
+    ? r.status_keaktifan 
+    : (localRecord?.statusKeaktifan || 'Aktif');
+
+  const tanggalStatus = hasRemoteStatus 
+    ? (r.tanggal_status || '') 
+    : (localRecord?.tanggalStatus || '');
+
+  const alasanStatus = hasRemoteStatus 
+    ? (r.alasan_status || '') 
+    : (localRecord?.alasanStatus || '');
+
+  const sekolahTujuan = hasRemoteStatus 
+    ? (r.sekolah_tujuan || '') 
+    : (localRecord?.sekolahTujuan || '');
+
+  const keteranganStatus = hasRemoteStatus 
+    ? (r.keterangan_status || '') 
+    : (localRecord?.keteranganStatus || '');
+
+  const skStatus = hasRemoteStatus 
+    ? (r.sk_status || '') 
+    : (localRecord?.skStatus || '');
+
   return {
     nip: r.nip,
     nama: r.nama,
@@ -1448,12 +1554,12 @@ export function mapSupabaseRowToGuru(r: any): Guru {
     tanggalLahir: r.tanggal_lahir || '',
     nuptk: r.nuptk || '',
     tugasTambahan: r.tugas_tambahan || '',
-    statusKeaktifan: r.status_keaktifan || 'Aktif',
-    tanggalStatus: r.tanggal_status || '',
-    alasanStatus: r.alasan_status || '',
-    sekolahTujuan: r.sekolah_tujuan || '',
-    keteranganStatus: r.keterangan_status || '',
-    skStatus: r.sk_status || ''
+    statusKeaktifan,
+    tanggalStatus,
+    alasanStatus,
+    sekolahTujuan,
+    keteranganStatus,
+    skStatus
   };
 }
 
@@ -1479,6 +1585,9 @@ export async function fetchGuruFromSupabase(): Promise<Guru[]> {
 }
 
 export async function upsertGuruToSupabase(guru: Guru): Promise<void> {
+  // Always persist lifecycle status locally first so it can never be lost
+  saveGuruLifecycleRecord(guru);
+
   const client = getSupabaseClient();
   if (!client) return;
 
@@ -1505,8 +1614,14 @@ export async function upsertGuruToSupabase(guru: Guru): Promise<void> {
   const { error } = await client.from('guru').upsert(fullPayload, { onConflict: 'nip' });
 
   if (error) {
-    // Fallback if extended status columns have not been added yet in remote Postgres
-    if (error.code === '42703') {
+    // Fallback if extended status columns have not been added yet in remote Postgres (42703) or schema cache (PGRST204)
+    if (
+      error.code === '42703' || 
+      error.code === 'PGRST204' || 
+      error.message?.includes('status_keaktifan') || 
+      error.message?.includes('column')
+    ) {
+      console.warn('Tabel guru di Supabase belum memiliki kolom status_keaktifan. Menyimpan profil ke Supabase & status pensiun/mutasi diamankan di cache lokal.', error.message);
       const basicPayload = {
         nip: guru.nip,
         nama: guru.nama,
@@ -1531,6 +1646,9 @@ export async function upsertGuruToSupabase(guru: Guru): Promise<void> {
 export async function batchUpsertGuruToSupabase(guruList: Guru[]): Promise<number> {
   const client = getSupabaseClient();
   if (!client || guruList.length === 0) return 0;
+
+  // Persist lifecycle locally
+  guruList.forEach(g => saveGuruLifecycleRecord(g));
 
   const rows = guruList.map(g => ({
     nip: g.nip,
@@ -1557,7 +1675,12 @@ export async function batchUpsertGuruToSupabase(guruList: Guru[]): Promise<numbe
     const chunk = rows.slice(i, i + chunkSize);
     const { error } = await client.from('guru').upsert(chunk, { onConflict: 'nip' });
     if (error) {
-      if (error.code === '42703') {
+      if (
+        error.code === '42703' || 
+        error.code === 'PGRST204' || 
+        error.message?.includes('status_keaktifan') || 
+        error.message?.includes('column')
+      ) {
         const fallbackChunk = chunk.map(c => {
           const { status_keaktifan, tanggal_status, alasan_status, sekolah_tujuan, keterangan_status, sk_status, ...rest } = c;
           return rest;

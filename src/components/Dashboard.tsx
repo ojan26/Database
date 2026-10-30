@@ -55,10 +55,7 @@ export default function Dashboard({
   // 1. Metric Calculations
   const totalSiswa = siswa.length;
   const totalGuru = useMemo(() => {
-    return guru.filter((g) => {
-      const ptk = (g.jenisPtk || '').toLowerCase().trim();
-      return ptk !== 'kepala sekolah';
-    }).length;
+    return guru.filter((g) => (g.statusKeaktifan || 'Aktif') === 'Aktif').length;
   }, [guru]);
 
   const lastAgendaMasuk = useMemo(() => {
