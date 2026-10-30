@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Guru } from '../types';
+import { Guru, StatusKeaktifanGuru } from '../types';
 import {
   Search,
   Plus,
@@ -26,6 +26,16 @@ import {
   Shield,
   FileText,
   ArrowUpDown,
+  ArrowRightLeft,
+  UserMinus,
+  UserX,
+  Calendar,
+  Building2,
+  Sparkles,
+  Clock,
+  X,
+  FileCheck,
+  GraduationCap,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import ImportGuruModal from './ImportGuruModal';
@@ -57,12 +67,57 @@ export default function GuruTable({
   const [selectedGender, setSelectedGender] = useState('Semua');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
+  // Status Keaktifan Tabs Filter ('Semua' | 'Aktif' | 'Mutasi' | 'Pensiun' | 'Berhenti')
+  const [selectedKeaktifan, setSelectedKeaktifan] = useState<'Semua' | 'Aktif' | 'Mutasi' | 'Pensiun' | 'Berhenti'>('Semua');
+
   // Modal / Form state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [editingGuru, setEditingGuru] = useState<Guru | null>(null);
   const [selectedDetailGuru, setSelectedDetailGuru] = useState<Guru | null>(null);
   const [isCopied, setIsCopied] = useState(false);
+
+  // Modal Status Keaktifan (Mutasi, Pensiun, Berhenti, Aktif)
+  const [statusModalGuru, setStatusModalGuru] = useState<Guru | null>(null);
+  const [statusFormData, setStatusFormData] = useState<{
+    statusKeaktifan: StatusKeaktifanGuru;
+    tanggalStatus: string;
+    sekolahTujuan: string;
+    alasanStatus: string;
+    skStatus: string;
+    keteranganStatus: string;
+  }>({
+    statusKeaktifan: 'Aktif',
+    tanggalStatus: new Date().toISOString().split('T')[0],
+    sekolahTujuan: '',
+    alasanStatus: '',
+    skStatus: '',
+    keteranganStatus: '',
+  });
+
+  // Modal Print Surat Keterangan Resmi
+  const [printSuratGuru, setPrintSuratGuru] = useState<{
+    guru: Guru;
+    jenis: 'mutasi' | 'pensiun' | 'berhenti';
+  } | null>(null);
+
+  // Hitung jumlah guru per status keaktifan
+  const keaktifanCounts = useMemo(() => {
+    let aktif = 0;
+    let mutasi = 0;
+    let pensiun = 0;
+    let berhenti = 0;
+
+    guru.forEach((g) => {
+      const st = (g.statusKeaktifan || 'Aktif') as StatusKeaktifanGuru;
+      if (st === 'Mutasi') mutasi++;
+      else if (st === 'Pensiun') pensiun++;
+      else if (st === 'Berhenti') berhenti++;
+      else aktif++;
+    });
+
+    return { semua: guru.length, aktif, mutasi, pensiun, berhenti };
+  }, [guru]);
 
   // Tabs
   const [formTab, setFormTab] = useState<'identitas' | 'kepegawaian' | 'alamat' | 'keluarga' | 'kompetensi' | 'bank'>('identitas');
@@ -115,8 +170,11 @@ export default function GuruTable({
 
         const matchStatus = selectedStatus === 'Semua' || statusVal === selectedStatus;
         const matchGender = selectedGender === 'Semua' || jkVal === selectedGender;
+        const matchKeaktifan =
+          selectedKeaktifan === 'Semua' ||
+          (g.statusKeaktifan || 'Aktif') === selectedKeaktifan;
 
-        return matchSearch && matchStatus && matchGender;
+        return matchSearch && matchStatus && matchGender && matchKeaktifan;
       })
       .sort((a, b) => {
         const nameA = (a.nama || '').trim();
@@ -124,7 +182,7 @@ export default function GuruTable({
         const cmp = nameA.localeCompare(nameB, 'id', { sensitivity: 'base', numeric: true });
         return sortOrder === 'asc' ? cmp : -cmp;
       });
-  }, [guru, searchTerm, selectedStatus, selectedGender, sortOrder]);
+  }, [guru, searchTerm, selectedStatus, selectedGender, selectedKeaktifan, sortOrder]);
 
   // Pagination Logic
   const paginatedGuru = useMemo(() => {
@@ -133,6 +191,42 @@ export default function GuruTable({
   }, [filteredGuru, currentPage]);
 
   const totalPages = Math.ceil(filteredGuru.length / itemsPerPage);
+
+  // Buka modal status keaktifan
+  const handleOpenStatusModal = (g: Guru) => {
+    setStatusModalGuru(g);
+    setStatusFormData({
+      statusKeaktifan: (g.statusKeaktifan as StatusKeaktifanGuru) || 'Aktif',
+      tanggalStatus: g.tanggalStatus || new Date().toISOString().split('T')[0],
+      sekolahTujuan: g.sekolahTujuan || '',
+      alasanStatus: g.alasanStatus || '',
+      skStatus: g.skStatus || '',
+      keteranganStatus: g.keteranganStatus || '',
+    });
+  };
+
+  // Simpan perubahan status keaktifan
+  const handleSaveStatusKeaktifan = async () => {
+    if (!statusModalGuru) return;
+    setActionLoading(true);
+    try {
+      const updatedTeacher: Guru = {
+        ...statusModalGuru,
+        statusKeaktifan: statusFormData.statusKeaktifan,
+        tanggalStatus: statusFormData.tanggalStatus || '',
+        sekolahTujuan: statusFormData.statusKeaktifan === 'Mutasi' ? statusFormData.sekolahTujuan : '',
+        alasanStatus: statusFormData.alasanStatus || '',
+        skStatus: statusFormData.skStatus || '',
+        keteranganStatus: statusFormData.keteranganStatus || '',
+      };
+      await onUpdate(updatedTeacher);
+      setStatusModalGuru(null);
+    } catch (err: any) {
+      alert(`Gagal menyimpan perubahan status: ${err.message || 'Terjadi kesalahan'}`);
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   // Open Add Modal
   const handleOpenAdd = () => {
@@ -193,6 +287,12 @@ export default function GuruTable({
       lintang: '',
       bujur: '',
       nuks: '',
+      statusKeaktifan: 'Aktif',
+      tanggalStatus: '',
+      sekolahTujuan: '',
+      alasanStatus: '',
+      skStatus: '',
+      keteranganStatus: '',
     });
     setFormTab('identitas');
     setFormError(null);
@@ -211,6 +311,12 @@ export default function GuruTable({
       jk: g.jk || g.jenisKelamin || 'L',
       statusKepegawaian: g.statusKepegawaian || g.status || 'Honorer',
       status: g.status || g.statusKepegawaian || 'Honorer',
+      statusKeaktifan: g.statusKeaktifan || 'Aktif',
+      tanggalStatus: g.tanggalStatus || '',
+      sekolahTujuan: g.sekolahTujuan || '',
+      alasanStatus: g.alasanStatus || '',
+      skStatus: g.skStatus || '',
+      keteranganStatus: g.keteranganStatus || '',
       jenisPtk: g.jenisPtk || 'Guru Kelas',
       pangkatGolongan: g.pangkatGolongan || g.golongan || '-',
       golongan: g.golongan || g.pangkatGolongan || '-',
@@ -397,6 +503,12 @@ export default function GuruTable({
       Lintang: g.lintang || '-',
       Bujur: g.bujur || '-',
       NUKS: g.nuks || '-',
+      'Status Keaktifan': g.statusKeaktifan || 'Aktif',
+      'Tanggal Efektif Status': g.tanggalStatus || '-',
+      'Instansi / Sekolah Tujuan': g.sekolahTujuan || '-',
+      'No. SK Status': g.skStatus || '-',
+      'Alasan Status': g.alasanStatus || '-',
+      'Keterangan Status': g.keteranganStatus || '-',
     }));
 
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
@@ -501,6 +613,113 @@ export default function GuruTable({
               </>
             )}
           </div>
+        </div>
+
+        {/* Status Keaktifan Tabs Bar (Semua, Aktif, Mutasi, Pensiun, Berhenti) */}
+        <div className="flex items-center gap-1.5 p-1 bg-slate-100/80 rounded-2xl overflow-x-auto scrollbar-none text-xs border border-slate-200/60">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedKeaktifan('Semua');
+              setCurrentPage(1);
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
+              selectedKeaktifan === 'Semua'
+                ? 'bg-white text-slate-800 shadow-sm border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+            }`}
+          >
+            <span>Semua Guru</span>
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+              selectedKeaktifan === 'Semua' ? 'bg-slate-200 text-slate-800' : 'bg-slate-200/60 text-slate-600'
+            }`}>
+              {keaktifanCounts.semua}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedKeaktifan('Aktif');
+              setCurrentPage(1);
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
+              selectedKeaktifan === 'Aktif'
+                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-500/20'
+                : 'text-emerald-700 hover:bg-emerald-50'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${selectedKeaktifan === 'Aktif' ? 'bg-white animate-pulse' : 'bg-emerald-500'}`}></span>
+            <span>Aktif Mengajar</span>
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+              selectedKeaktifan === 'Aktif' ? 'bg-emerald-700 text-white' : 'bg-emerald-100 text-emerald-800'
+            }`}>
+              {keaktifanCounts.aktif}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedKeaktifan('Mutasi');
+              setCurrentPage(1);
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
+              selectedKeaktifan === 'Mutasi'
+                ? 'bg-amber-600 text-white shadow-sm shadow-amber-500/20'
+                : 'text-amber-700 hover:bg-amber-50'
+            }`}
+          >
+            <ArrowRightLeft className="w-3.5 h-3.5" />
+            <span>Mutasi Keluar</span>
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+              selectedKeaktifan === 'Mutasi' ? 'bg-amber-700 text-white' : 'bg-amber-100 text-amber-800'
+            }`}>
+              {keaktifanCounts.mutasi}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedKeaktifan('Pensiun');
+              setCurrentPage(1);
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
+              selectedKeaktifan === 'Pensiun'
+                ? 'bg-purple-600 text-white shadow-sm shadow-purple-500/20'
+                : 'text-purple-700 hover:bg-purple-50'
+            }`}
+          >
+            <Award className="w-3.5 h-3.5" />
+            <span>Pensiun (Purna Tugas)</span>
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+              selectedKeaktifan === 'Pensiun' ? 'bg-purple-700 text-white' : 'bg-purple-100 text-purple-800'
+            }`}>
+              {keaktifanCounts.pensiun}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedKeaktifan('Berhenti');
+              setCurrentPage(1);
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
+              selectedKeaktifan === 'Berhenti'
+                ? 'bg-rose-600 text-white shadow-sm shadow-rose-500/20'
+                : 'text-rose-700 hover:bg-rose-50'
+            }`}
+          >
+            <UserMinus className="w-3.5 h-3.5" />
+            <span>Berhenti / Resign</span>
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+              selectedKeaktifan === 'Berhenti' ? 'bg-rose-700 text-white' : 'bg-rose-100 text-rose-800'
+            }`}>
+              {keaktifanCounts.berhenti}
+            </span>
+          </button>
         </div>
 
         {/* Search, Filter & Sort bar */}
@@ -687,18 +906,51 @@ export default function GuruTable({
                     <td className="py-3 px-3 text-gray-600 font-medium">{g.golongan}</td>
                     <td className="py-3 px-3 text-gray-500 font-mono">{g.telepon}</td>
                     <td className="py-3 px-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                          g.status.toLowerCase().includes('pns')
-                            ? 'bg-blue-50 text-blue-700'
-                            : 'bg-amber-50 text-amber-700'
-                        }`}
-                      >
-                        {g.status}
-                      </span>
+                      <div className="flex flex-col gap-1 items-start">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                            g.status.toLowerCase().includes('pns')
+                              ? 'bg-blue-50 text-blue-700 border border-blue-100'
+                              : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          }`}
+                        >
+                          {g.status}
+                        </span>
+                        {/* Status Keaktifan Badge */}
+                        {(!g.statusKeaktifan || g.statusKeaktifan === 'Aktif') ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                            Aktif
+                          </span>
+                        ) : g.statusKeaktifan === 'Mutasi' ? (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-300"
+                            title={`Mutasi ke: ${g.sekolahTujuan || '-'} (${g.tanggalStatus || '-'})`}
+                          >
+                            <ArrowRightLeft className="w-2.5 h-2.5 text-amber-600" />
+                            Mutasi
+                          </span>
+                        ) : g.statusKeaktifan === 'Pensiun' ? (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-purple-50 text-purple-800 border border-purple-300"
+                            title={`Purna Tugas TMT: ${g.tanggalStatus || '-'}`}
+                          >
+                            <Award className="w-2.5 h-2.5 text-purple-600" />
+                            Pensiun
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-rose-50 text-rose-800 border border-rose-300"
+                            title={`Berhenti pada: ${g.tanggalStatus || '-'}`}
+                          >
+                            <UserMinus className="w-2.5 h-2.5 text-rose-600" />
+                            Berhenti
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap print:hidden">
-                      <div className="inline-flex gap-1">
+                      <div className="inline-flex gap-1 items-center">
                         <button
                           onClick={() => setSelectedDetailGuru(g)}
                           className="p-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
@@ -708,6 +960,37 @@ export default function GuruTable({
                         </button>
                         {currentUserRole !== 'Guru' && (
                           <>
+                            {/* Tombol Opsi Status: Mutasi / Pensiun / Berhenti */}
+                            <button
+                              onClick={() => handleOpenStatusModal(g)}
+                              className={`p-1.5 rounded-lg transition-colors ${
+                                g.statusKeaktifan === 'Mutasi'
+                                  ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                                  : g.statusKeaktifan === 'Pensiun'
+                                  ? 'bg-purple-100 text-purple-800 hover:bg-purple-200'
+                                  : g.statusKeaktifan === 'Berhenti'
+                                  ? 'bg-rose-100 text-rose-800 hover:bg-rose-200'
+                                  : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                              }`}
+                              title={`Kelola Status Keaktifan (Mutasi, Pensiun, Berhenti, Aktif) - Saat ini: ${g.statusKeaktifan || 'Aktif'}`}
+                            >
+                              <ArrowRightLeft className="w-3.5 h-3.5" />
+                            </button>
+
+                            {/* Tombol Cetak Surat Keterangan jika sudah Mutasi / Pensiun / Berhenti */}
+                            {g.statusKeaktifan && g.statusKeaktifan !== 'Aktif' && (
+                              <button
+                                onClick={() => {
+                                  const jenis = g.statusKeaktifan === 'Mutasi' ? 'mutasi' : g.statusKeaktifan === 'Pensiun' ? 'pensiun' : 'berhenti';
+                                  setPrintSuratGuru({ guru: g, jenis });
+                                }}
+                                className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors"
+                                title={`Cetak Surat Keterangan ${g.statusKeaktifan}`}
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
                             <button
                               onClick={() => handleOpenEdit(g)}
                               className="p-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
@@ -1072,6 +1355,82 @@ export default function GuruTable({
                           <option value="Tenaga Honor Sekolah">Tenaga Honor Sekolah</option>
                         </select>
                       </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                          Status Keaktifan (Lifecycle Guru)
+                        </label>
+                        <select
+                          value={formData.statusKeaktifan || 'Aktif'}
+                          onChange={(e) => updateField('statusKeaktifan', e.target.value)}
+                          className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
+                        >
+                          <option value="Aktif">Aktif Mengajar</option>
+                          <option value="Mutasi">Mutasi Keluar (Pindah Tugas)</option>
+                          <option value="Pensiun">Pensiun (Purna Tugas)</option>
+                          <option value="Berhenti">Berhenti / Resign / Non-Aktif</option>
+                        </select>
+                      </div>
+
+                      {formData.statusKeaktifan && formData.statusKeaktifan !== 'Aktif' && (
+                        <>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                              Tanggal Efektif {formData.statusKeaktifan} (TMT / Tanggal SK)
+                            </label>
+                            <input
+                              type="date"
+                              value={formData.tanggalStatus || ''}
+                              onChange={(e) => updateField('tanggalStatus', e.target.value)}
+                              className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                            />
+                          </div>
+
+                          {formData.statusKeaktifan === 'Mutasi' && (
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                                Sekolah / Instansi Tujuan Mutasi
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Contoh: UPTD SDN Blega 1"
+                                value={formData.sekolahTujuan || ''}
+                                onChange={(e) => updateField('sekolahTujuan', e.target.value)}
+                                className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              />
+                            </div>
+                          )}
+
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                              Nomor SK / Dokumen {formData.statusKeaktifan}
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Nomor SK atau surat rekomendasi"
+                              value={formData.skStatus || ''}
+                              onChange={(e) => updateField('skStatus', e.target.value)}
+                              className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+
+                          <div className="space-y-1 sm:col-span-2">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                              Alasan / Catatan {formData.statusKeaktifan}
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Keterangan atau alasan"
+                              value={formData.alasanStatus || formData.keteranganStatus || ''}
+                              onChange={(e) => {
+                                updateField('alasanStatus', e.target.value);
+                                updateField('keteranganStatus', e.target.value);
+                              }}
+                              className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                        </>
+                      )}
 
                       <div className="space-y-1">
                         <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
@@ -1663,6 +2022,19 @@ export default function GuruTable({
                     <span className="px-2.5 py-0.5 bg-white/20 backdrop-blur-md text-white rounded-full text-[10px] font-bold uppercase">
                       {selectedDetailGuru.statusKepegawaian || selectedDetailGuru.status}
                     </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold backdrop-blur-md border ${
+                        (!selectedDetailGuru.statusKeaktifan || selectedDetailGuru.statusKeaktifan === 'Aktif')
+                          ? 'bg-emerald-500/30 text-emerald-100 border-emerald-400/40'
+                          : selectedDetailGuru.statusKeaktifan === 'Mutasi'
+                          ? 'bg-amber-500/40 text-amber-100 border-amber-400/50'
+                          : selectedDetailGuru.statusKeaktifan === 'Pensiun'
+                          ? 'bg-purple-500/40 text-purple-100 border-purple-400/50'
+                          : 'bg-rose-500/40 text-rose-100 border-rose-400/50'
+                      }`}
+                    >
+                      Status: {selectedDetailGuru.statusKeaktifan || 'Aktif'}
+                    </span>
                     <span className="px-2.5 py-0.5 bg-blue-500/30 backdrop-blur-md text-blue-100 rounded-full text-[10px] font-semibold">
                       {selectedDetailGuru.jenisPtk}
                     </span>
@@ -1806,6 +2178,42 @@ export default function GuruTable({
                       {selectedDetailGuru.statusKepegawaian || selectedDetailGuru.status}
                     </span>
                   </div>
+                  <div className="flex justify-between py-1 items-center">
+                    <span className="text-slate-400 font-medium">Status Keaktifan</span>
+                    <span className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] ${
+                      (!selectedDetailGuru.statusKeaktifan || selectedDetailGuru.statusKeaktifan === 'Aktif')
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : selectedDetailGuru.statusKeaktifan === 'Mutasi'
+                        ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                        : selectedDetailGuru.statusKeaktifan === 'Pensiun'
+                        ? 'bg-purple-50 text-purple-800 border border-purple-300'
+                        : 'bg-rose-50 text-rose-800 border border-rose-300'
+                    }`}>
+                      {selectedDetailGuru.statusKeaktifan || 'Aktif Mengajar'}
+                    </span>
+                  </div>
+                  {selectedDetailGuru.statusKeaktifan && selectedDetailGuru.statusKeaktifan !== 'Aktif' && (
+                    <>
+                      <div className="flex justify-between py-1">
+                        <span className="text-slate-400 font-medium">Tanggal Efektif {selectedDetailGuru.statusKeaktifan}</span>
+                        <span className="font-mono text-slate-800">{selectedDetailGuru.tanggalStatus || '-'}</span>
+                      </div>
+                      {selectedDetailGuru.statusKeaktifan === 'Mutasi' && (
+                        <div className="flex justify-between py-1">
+                          <span className="text-slate-400 font-medium">Sekolah / Instansi Tujuan</span>
+                          <span className="font-bold text-slate-800 text-right">{selectedDetailGuru.sekolahTujuan || '-'}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between py-1">
+                        <span className="text-slate-400 font-medium">Nomor SK / Dokumen</span>
+                        <span className="font-mono text-slate-800 text-right">{selectedDetailGuru.skStatus || '-'}</span>
+                      </div>
+                      <div className="flex justify-between py-1">
+                        <span className="text-slate-400 font-medium">Alasan / Catatan</span>
+                        <span className="text-slate-800 text-right">{selectedDetailGuru.alasanStatus || selectedDetailGuru.keteranganStatus || '-'}</span>
+                      </div>
+                    </>
+                  )}
                   <div className="flex justify-between py-1">
                     <span className="text-slate-400 font-medium">Jenis PTK (Kolom I)</span>
                     <span className="font-bold text-blue-900">{selectedDetailGuru.jenisPtk}</span>
@@ -2001,23 +2409,55 @@ export default function GuruTable({
                   setIsCopied(true);
                   setTimeout(() => setIsCopied(false), 2000);
                 }}
-                className="flex-1 py-2 px-4 bg-white hover:bg-slate-100 text-slate-700 rounded-xl font-semibold transition-all border border-slate-200 flex items-center justify-center gap-1.5 text-xs cursor-pointer shadow-xs"
+                className="py-2 px-3 bg-white hover:bg-slate-100 text-slate-700 rounded-xl font-semibold transition-all border border-slate-200 flex items-center justify-center gap-1.5 text-xs cursor-pointer shadow-xs"
+                title="Salin ringkasan data profil ke clipboard"
               >
                 {isCopied ? (
                   <>
                     <Check className="w-4 h-4 text-green-600" />
-                    Berhasil Disalin!
+                    Tersalin!
                   </>
                 ) : (
                   <>
                     <Copy className="w-4 h-4 text-slate-500" />
-                    Salin Semua Data (51 Kolom)
+                    Salin Profil
                   </>
                 )}
               </button>
+              {currentUserRole !== 'Guru' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedDetailGuru;
+                    setSelectedDetailGuru(null);
+                    handleOpenStatusModal(target);
+                  }}
+                  className="py-2 px-3.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold transition-all shadow-md shadow-amber-500/20 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  title="Kelola status keaktifan (Mutasi, Pensiun, Berhenti, Aktif)"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  Ubah Status
+                </button>
+              )}
+              {selectedDetailGuru.statusKeaktifan && selectedDetailGuru.statusKeaktifan !== 'Aktif' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedDetailGuru;
+                    const jenis = target.statusKeaktifan === 'Mutasi' ? 'mutasi' : target.statusKeaktifan === 'Pensiun' ? 'pensiun' : 'berhenti';
+                    setSelectedDetailGuru(null);
+                    setPrintSuratGuru({ guru: target, jenis });
+                  }}
+                  className="py-2 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold transition-all shadow-md shadow-emerald-600/20 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  title={`Cetak Surat Keterangan ${selectedDetailGuru.statusKeaktifan}`}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Cetak Surat
+                </button>
+              )}
               <button
                 onClick={() => setSelectedDetailGuru(null)}
-                className="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-all shadow-md shadow-blue-500/20 text-xs cursor-pointer"
+                className="py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-all shadow-md shadow-blue-500/20 text-xs cursor-pointer"
               >
                 Tutup
               </button>
@@ -2049,7 +2489,9 @@ export default function GuruTable({
               <th className="border border-black p-2">Jenis PTK</th>
               <th className="border border-black p-2">Golongan</th>
               <th className="border border-black p-2">No. HP</th>
-              <th className="border border-black p-2 text-center">Status</th>
+              <th className="border border-black p-2 text-center">Status Kepeg.</th>
+              <th className="border border-black p-2 text-center">Keaktifan</th>
+              <th className="border border-black p-2">Keterangan / Tujuan</th>
             </tr>
           </thead>
           <tbody>
@@ -2063,6 +2505,16 @@ export default function GuruTable({
                 <td className="border border-black p-1.5">{g.golongan}</td>
                 <td className="border border-black p-1.5">{g.telepon}</td>
                 <td className="border border-black p-1.5 text-center font-bold">{g.status}</td>
+                <td className="border border-black p-1.5 text-center font-bold">{g.statusKeaktifan || 'Aktif'}</td>
+                <td className="border border-black p-1.5 text-[9px]">
+                  {g.statusKeaktifan === 'Mutasi'
+                    ? `Mutasi ke: ${g.sekolahTujuan || '-'}`
+                    : g.statusKeaktifan === 'Pensiun'
+                    ? `Pensiun TMT: ${g.tanggalStatus || '-'}`
+                    : g.statusKeaktifan === 'Berhenti'
+                    ? `Berhenti: ${g.tanggalStatus || '-'}`
+                    : '-'}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -2079,8 +2531,14 @@ export default function GuruTable({
             <div>
               <h4 className="font-extrabold text-sm text-slate-800 uppercase tracking-tight">Hapus Data Guru?</h4>
               <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                Apakah Anda yakin ingin menghapus data guru <strong className="text-slate-700">{guruToDelete.nama}</strong> (NIP: {guruToDelete.nip})? Tindakan ini akan menghapus data di Google Sheet secara permanen.
+                Apakah Anda yakin ingin menghapus data guru <strong className="text-slate-700">{guruToDelete.nama}</strong> (NIP: {guruToDelete.nip})? Tindakan ini akan menghapus data guru secara permanen.
               </p>
+              <div className="mt-3 p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-[10px] leading-relaxed flex items-start gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Saran Terbaik:</strong> Jika guru pindah tugas, pensiun, atau mengundurkan diri, disarankan menggunakan fitur <strong>"Ubah Status Keaktifan"</strong> agar riwayat presensi, persuratan, dan audit log tidak terputus.
+                </span>
+              </div>
             </div>
             {deleteError && (
               <div className="p-3 bg-rose-50 border border-rose-100 text-rose-700 text-[10px] font-semibold rounded-xl flex items-center gap-1.5">
@@ -2106,6 +2564,466 @@ export default function GuruTable({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Ya, Hapus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KELOLA STATUS KEAKTIFAN GURU (MUTASI, PENSIUN, BERHENTI, AKTIF) */}
+      {statusModalGuru && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 animate-fade-in print:hidden overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-100 space-y-5 animate-scale-up my-auto max-h-[92vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center font-bold text-lg border border-amber-200 shadow-xs shrink-0">
+                  <ArrowRightLeft className="w-6 h-6 text-amber-600" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-slate-800 leading-tight">
+                    Opsi Status Keaktifan Guru
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {statusModalGuru.nama} • NIP: {statusModalGuru.nip || '-'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStatusModalGuru(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center font-bold text-sm transition-all cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="space-y-4 overflow-y-auto flex-1 pr-1 text-xs">
+              {/* Opsi 4 Kartu Status Keaktifan */}
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-2">
+                  Pilih Status Keaktifan:
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {/* 1. AKTIF */}
+                  <button
+                    type="button"
+                    onClick={() => setStatusFormData((prev) => ({ ...prev, statusKeaktifan: 'Aktif' }))}
+                    className={`p-3 rounded-2xl text-left border transition-all cursor-pointer ${
+                      statusFormData.statusKeaktifan === 'Aktif'
+                        ? 'border-emerald-500 bg-emerald-50/60 ring-2 ring-emerald-500/20 shadow-sm'
+                        : 'border-slate-200 bg-slate-50/50 hover:bg-slate-100/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-emerald-800 text-xs flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                        Aktif Mengajar
+                      </span>
+                      {statusFormData.statusKeaktifan === 'Aktif' && (
+                        <Check className="w-4 h-4 text-emerald-600" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                      Guru aktif bertugas dan mengajar di sekolah.
+                    </p>
+                  </button>
+
+                  {/* 2. MUTASI */}
+                  <button
+                    type="button"
+                    onClick={() => setStatusFormData((prev) => ({ ...prev, statusKeaktifan: 'Mutasi' }))}
+                    className={`p-3 rounded-2xl text-left border transition-all cursor-pointer ${
+                      statusFormData.statusKeaktifan === 'Mutasi'
+                        ? 'border-amber-500 bg-amber-50/60 ring-2 ring-amber-500/20 shadow-sm'
+                        : 'border-slate-200 bg-slate-50/50 hover:bg-slate-100/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-amber-800 text-xs flex items-center gap-1.5">
+                        <ArrowRightLeft className="w-3.5 h-3.5 text-amber-600" />
+                        Mutasi Keluar
+                      </span>
+                      {statusFormData.statusKeaktifan === 'Mutasi' && (
+                        <Check className="w-4 h-4 text-amber-600" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                      Pindah tugas mengajar ke sekolah atau instansi lain.
+                    </p>
+                  </button>
+
+                  {/* 3. PENSIUN */}
+                  <button
+                    type="button"
+                    onClick={() => setStatusFormData((prev) => ({ ...prev, statusKeaktifan: 'Pensiun' }))}
+                    className={`p-3 rounded-2xl text-left border transition-all cursor-pointer ${
+                      statusFormData.statusKeaktifan === 'Pensiun'
+                        ? 'border-purple-500 bg-purple-50/60 ring-2 ring-purple-500/20 shadow-sm'
+                        : 'border-slate-200 bg-slate-50/50 hover:bg-slate-100/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-purple-800 text-xs flex items-center gap-1.5">
+                        <Award className="w-3.5 h-3.5 text-purple-600" />
+                        Pensiun (Purna Tugas)
+                      </span>
+                      {statusFormData.statusKeaktifan === 'Pensiun' && (
+                        <Check className="w-4 h-4 text-purple-600" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                      Mencapai Batas Usia Pensiun (BUP) atau purna bakti.
+                    </p>
+                  </button>
+
+                  {/* 4. BERHENTI */}
+                  <button
+                    type="button"
+                    onClick={() => setStatusFormData((prev) => ({ ...prev, statusKeaktifan: 'Berhenti' }))}
+                    className={`p-3 rounded-2xl text-left border transition-all cursor-pointer ${
+                      statusFormData.statusKeaktifan === 'Berhenti'
+                        ? 'border-rose-500 bg-rose-50/60 ring-2 ring-rose-500/20 shadow-sm'
+                        : 'border-slate-200 bg-slate-50/50 hover:bg-slate-100/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-rose-800 text-xs flex items-center gap-1.5">
+                        <UserMinus className="w-3.5 h-3.5 text-rose-600" />
+                        Berhenti / Resign
+                      </span>
+                      {statusFormData.statusKeaktifan === 'Berhenti' && (
+                        <Check className="w-4 h-4 text-rose-600" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                      Mengundurkan diri atau selesai masa kerja.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Form Input Detail Sesuai Status */}
+              {statusFormData.statusKeaktifan === 'Aktif' ? (
+                <div className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-2xl flex items-start gap-2.5 text-emerald-800">
+                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="text-xs">
+                    <p className="font-bold">Status: Aktif Bertugas</p>
+                    <p className="text-[11px] text-emerald-700 mt-0.5 leading-relaxed">
+                      Guru akan tercatat aktif mengajar di UPTD SDN Lombang Laok I dan tampil dalam daftar guru aktif sehari-hari.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                        Tanggal Efektif {statusFormData.statusKeaktifan} *
+                      </label>
+                      <input
+                        type="date"
+                        value={statusFormData.tanggalStatus}
+                        onChange={(e) => setStatusFormData((prev) => ({ ...prev, tanggalStatus: e.target.value }))}
+                        className="w-full p-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                      />
+                    </div>
+
+                    {statusFormData.statusKeaktifan === 'Mutasi' && (
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                          Sekolah / Instansi Tujuan *
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Contoh: UPTD SDN Blega 1"
+                          value={statusFormData.sekolahTujuan}
+                          onChange={(e) => setStatusFormData((prev) => ({ ...prev, sekolahTujuan: e.target.value }))}
+                          className="w-full p-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
+                        />
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                        Nomor SK / Surat Keterangan
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: 824.3/089/433.101/2026"
+                        value={statusFormData.skStatus}
+                        onChange={(e) => setStatusFormData((prev) => ({ ...prev, skStatus: e.target.value }))}
+                        className="w-full p-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    <div className={`space-y-1 ${statusFormData.statusKeaktifan === 'Mutasi' ? 'sm:col-span-2' : ''}`}>
+                      <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
+                        Alasan / Keterangan
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={
+                          statusFormData.statusKeaktifan === 'Mutasi'
+                            ? 'Contoh: Pemerataan guru / mendekatkan domisili'
+                            : statusFormData.statusKeaktifan === 'Pensiun'
+                            ? 'Contoh: Mencapai batas usia pensiun (BUP)'
+                            : 'Contoh: Mengundurkan diri / selesai kontrak'
+                        }
+                        value={statusFormData.alasanStatus}
+                        onChange={(e) => setStatusFormData((prev) => ({ ...prev, alasanStatus: e.target.value, keteranganStatus: e.target.value }))}
+                        className="w-full p-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between text-[11px] text-slate-500">
+                    <span className="flex items-center gap-1 text-slate-600">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                      Tersedia cetak surat keterangan resmi ber-kop sekolah
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const jenis = statusFormData.statusKeaktifan === 'Mutasi' ? 'mutasi' : statusFormData.statusKeaktifan === 'Pensiun' ? 'pensiun' : 'berhenti';
+                        setPrintSuratGuru({
+                          guru: {
+                            ...statusModalGuru,
+                            statusKeaktifan: statusFormData.statusKeaktifan,
+                            tanggalStatus: statusFormData.tanggalStatus,
+                            sekolahTujuan: statusFormData.sekolahTujuan,
+                            alasanStatus: statusFormData.alasanStatus,
+                            skStatus: statusFormData.skStatus,
+                          },
+                          jenis,
+                        });
+                      }}
+                      className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg font-bold text-slate-700 flex items-center gap-1 shadow-2xs cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3 text-blue-600" />
+                      Pratinjau Surat
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Best Practice Tip Box */}
+              <div className="p-3 bg-blue-50/70 border border-blue-200/70 rounded-2xl flex items-start gap-2.5 text-blue-900 text-[11px]">
+                <Shield className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <strong className="font-bold block text-blue-950">Rekomendasi Terbaik Administrasi:</strong>
+                  Guru yang mutasi, pensiun, atau berhenti <strong>tidak dihapus secara permanen</strong>, agar riwayat absensi, tanda tangan persuratan, dan audit log tetap terjaga. Anda dapat memfilter status guru melalui tab di bagian atas tabel.
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setStatusModalGuru(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
+              >
+                Batal
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSaveStatusKeaktifan}
+                disabled={actionLoading}
+                className="px-5 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition-all shadow-md shadow-blue-500/20 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {actionLoading ? 'Menyimpan...' : 'Simpan Perubahan Status'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PRATINJAU & CETAK SURAT KETERANGAN RESMI GURU */}
+      {printSuratGuru && (
+        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 z-50 animate-fade-in print:p-0">
+          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 print:max-h-none print:shadow-none print:border-none print:w-full">
+            {/* Header Dialog (Hidden when printing) */}
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between shrink-0 print:hidden">
+              <div className="flex items-center gap-2">
+                <Printer className="w-4 h-4 text-blue-400" />
+                <span className="font-bold text-sm">
+                  Pratinjau Cetak Surat Resmi (Kop UPTD SDN Lombang Laok I)
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md shadow-blue-500/20 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Cetak Dokumen (Ctrl+P)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrintSuratGuru(null)}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-sm font-bold cursor-pointer"
+                >
+                  &times;
+                </button>
+              </div>
+            </div>
+
+            {/* Letter Content Body */}
+            <div className="p-8 sm:p-10 overflow-y-auto flex-1 font-serif text-slate-900 text-xs leading-relaxed bg-white print:p-0 print:overflow-visible">
+              {/* Kop Surat Resmi */}
+              <div className="text-center pb-3 border-b-4 border-double border-slate-900 space-y-0.5">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-slate-800">Pemerintah Kabupaten Bangkalan</h4>
+                <h3 className="font-bold text-xs uppercase tracking-wider text-slate-800">Dinas Pendidikan</h3>
+                <h2 className="font-black text-sm uppercase tracking-wide text-slate-950">
+                  UPTD SATUAN PENDIDIKAN FORMAL SDN LOMBANG LAOK I
+                </h2>
+                <p className="text-[10px] font-sans text-slate-600">
+                  NPSN: 20530923 • Alamat: Jl. Raya Lombang Laok, Kec. Blega, Kab. Bangkalan 69174
+                </p>
+              </div>
+
+              {/* Judul & Nomor Surat */}
+              <div className="text-center my-6 space-y-1">
+                <h3 className="font-black text-sm uppercase tracking-wide underline underline-offset-4">
+                  {printSuratGuru.jenis === 'mutasi'
+                    ? 'SURAT KETERANGAN PINDAH TUGAS (MUTASI GURU)'
+                    : printSuratGuru.jenis === 'pensiun'
+                    ? 'SURAT KETERANGAN PURNA TUGAS / PENSIUN GURU'
+                    : 'SURAT KETERANGAN PENGALAMAN KERJA / PEMBERHENTIAN MENGAJAR'}
+                </h3>
+                <p className="font-mono text-[11px] text-slate-700">
+                  Nomor: {printSuratGuru.guru.skStatus || `421.2/${printSuratGuru.guru.rowNumber || '042'}/433.101.X/${new Date().getFullYear()}`}
+                </p>
+              </div>
+
+              {/* Pembuka */}
+              <p className="mb-3 text-justify">
+                Yang bertanda tangan di bawah ini Kepala UPTD Satuan Pendidikan Formal SDN Lombang Laok I, Kecamatan Blega, Kabupaten Bangkalan menerangkan bahwa:
+              </p>
+
+              {/* Data Guru */}
+              <table className="w-full my-3 border-collapse text-xs ml-4">
+                <tbody>
+                  <tr>
+                    <td className="py-1 w-48 font-semibold">Nama Lengkap & Gelar</td>
+                    <td className="py-1 w-4">:</td>
+                    <td className="py-1 font-bold uppercase">{printSuratGuru.guru.nama}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 font-semibold">NIP Pegawai</td>
+                    <td className="py-1">:</td>
+                    <td className="py-1 font-mono">{printSuratGuru.guru.nip !== '-' ? printSuratGuru.guru.nip : 'Non-PNS / Pegawai Honorer'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 font-semibold">NUPTK</td>
+                    <td className="py-1">:</td>
+                    <td className="py-1 font-mono">{printSuratGuru.guru.nuptk || '-'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 font-semibold">Pangkat / Golongan</td>
+                    <td className="py-1">:</td>
+                    <td className="py-1">{printSuratGuru.guru.pangkatGolongan || printSuratGuru.guru.golongan || '-'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 font-semibold">Jabatan / Jenis PTK</td>
+                    <td className="py-1">:</td>
+                    <td className="py-1 font-semibold">{printSuratGuru.guru.jenisPtk || 'Guru Kelas'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 font-semibold">Status Kepegawaian</td>
+                    <td className="py-1">:</td>
+                    <td className="py-1">{printSuratGuru.guru.statusKepegawaian || printSuratGuru.guru.status}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 font-semibold">Unit Kerja Asal</td>
+                    <td className="py-1">:</td>
+                    <td className="py-1 font-bold">UPTD SDN Lombang Laok I</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              {/* Redaksi Narasi Sesuai Jenis Surat */}
+              {printSuratGuru.jenis === 'mutasi' && (
+                <div className="space-y-3 mt-4 text-justify">
+                  <p>
+                    Benar yang bersangkutan adalah Tenaga Pendidik di UPTD SDN Lombang Laok I dan terhitung mulai tanggal{' '}
+                    <strong>{printSuratGuru.guru.tanggalStatus || new Date().toLocaleDateString('id-ID')}</strong> dinyatakan{' '}
+                    <strong>PINDAH TUGAS (MUTASI KELUAR)</strong> ke{' '}
+                    <strong>{printSuratGuru.guru.sekolahTujuan || 'Instansi / Satuan Pendidikan Baru'}</strong>
+                    {printSuratGuru.guru.alasanStatus ? ` dengan alasan ${printSuratGuru.guru.alasanStatus}` : ''}.
+                  </p>
+                  <p>
+                    Selama bertugas di satuan pendidikan kami, yang bersangkutan telah melaksanakan tugas pembelajaran dan kewajiban administrasi dengan baik, penuh tanggung jawab, serta tidak mempunyai tanggungan kedinasan.
+                  </p>
+                </div>
+              )}
+
+              {printSuratGuru.jenis === 'pensiun' && (
+                <div className="space-y-3 mt-4 text-justify">
+                  <p>
+                    Benar yang bersangkutan telah melaksanakan pengabdian dan tugas kedinasan sebagai Tenaga Pendidik di UPTD SDN Lombang Laok I, dan terhitung mulai tanggal (TMT){' '}
+                    <strong>{printSuratGuru.guru.tanggalStatus || new Date().toLocaleDateString('id-ID')}</strong> telah resmi memasuki masa{' '}
+                    <strong>PURNA TUGAS (PENSIUN)</strong>.
+                  </p>
+                  <p>
+                    Keluarga besar UPTD SDN Lombang Laok I menyampaikan penghargaan yang setinggi-tingginya serta ucapan terima kasih atas segala jasa, dedikasi, integritas, dan dharma bakti yang telah dicurahkan demi kemajuan pendidikan anak bangsa.
+                  </p>
+                </div>
+              )}
+
+              {printSuratGuru.jenis === 'berhenti' && (
+                <div className="space-y-3 mt-4 text-justify">
+                  <p>
+                    Benar yang bersangkutan pernah bertugas dan mengajar di UPTD SDN Lombang Laok I dan terhitung mulai tanggal{' '}
+                    <strong>{printSuratGuru.guru.tanggalStatus || new Date().toLocaleDateString('id-ID')}</strong> dinyatakan{' '}
+                    <strong>BERHENTI / SELESAI MASA TUGAS</strong>
+                    {printSuratGuru.guru.alasanStatus ? ` dikarenakan ${printSuratGuru.guru.alasanStatus}` : ''}.
+                  </p>
+                  <p>
+                    Surat keterangan ini diberikan sebagai bukti pengalaman kerja yang sah dan dapat dipergunakan untuk keperluan administrasi sebagaimana mestinya. Selama bertugas, yang bersangkutan memiliki catatan kelakuan dan dedikasi yang baik.
+                  </p>
+                </div>
+              )}
+
+              {/* Penutup */}
+              <p className="mt-4 text-justify">
+                Demikian surat keterangan ini dibuat dengan sebenarnya dan penuh rasa tanggung jawab agar dapat dipergunakan sebagaimana mestinya.
+              </p>
+
+              {/* Titimangsa & Tanda Tangan */}
+              <div className="pt-8 grid grid-cols-2 text-center text-xs">
+                <div></div>
+                <div className="space-y-1">
+                  <p>Bangkalan, {printSuratGuru.guru.tanggalStatus || new Date().toLocaleDateString('id-ID')}</p>
+                  <p>Kepala UPTD SDN Lombang Laok I</p>
+                  <div className="h-20 flex items-center justify-center text-slate-300 italic text-[10px]">
+                    (Tanda Tangan & Stempel Resmi)
+                  </div>
+                  <p className="font-bold underline uppercase text-slate-900">Drs. H. Mulyadi / Kepala Sekolah</p>
+                  <p className="font-mono text-slate-700">NIP. 196805121993031005</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer Buttons (Hidden when printing) */}
+            <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2 shrink-0 print:hidden">
+              <button
+                type="button"
+                onClick={() => setPrintSuratGuru(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl transition-all cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-5 py-2 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition-all shadow-md shadow-blue-500/20 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Cetak Dokumen Sekarang
               </button>
             </div>
           </div>

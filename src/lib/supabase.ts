@@ -209,8 +209,21 @@ CREATE TABLE IF NOT EXISTS public.guru (
     tanggal_lahir TEXT,
     nuptk TEXT,
     tugas_tambahan TEXT,
+    status_keaktifan TEXT DEFAULT 'Aktif',
+    tanggal_status TEXT,
+    alasan_status TEXT,
+    sekolah_tujuan TEXT,
+    keterangan_status TEXT,
+    sk_status TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS status_keaktifan TEXT DEFAULT 'Aktif';
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS tanggal_status TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS alasan_status TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS sekolah_tujuan TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS keterangan_status TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS sk_status TEXT;
 
 -- 3. TABEL KEHADIRAN / PRESENSI (SKEMA RESMI 12 KOLOM)
 CREATE TABLE IF NOT EXISTS public.kehadiran (
@@ -1434,7 +1447,13 @@ export function mapSupabaseRowToGuru(r: any): Guru {
     tempatLahir: r.tempat_lahir || '',
     tanggalLahir: r.tanggal_lahir || '',
     nuptk: r.nuptk || '',
-    tugasTambahan: r.tugas_tambahan || ''
+    tugasTambahan: r.tugas_tambahan || '',
+    statusKeaktifan: r.status_keaktifan || 'Aktif',
+    tanggalStatus: r.tanggal_status || '',
+    alasanStatus: r.alasan_status || '',
+    sekolahTujuan: r.sekolah_tujuan || '',
+    keteranganStatus: r.keterangan_status || '',
+    skStatus: r.sk_status || ''
   };
 }
 
@@ -1463,7 +1482,7 @@ export async function upsertGuruToSupabase(guru: Guru): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
 
-  const { error } = await client.from('guru').upsert({
+  const fullPayload = {
     nip: guru.nip,
     nama: guru.nama,
     jenis_kelamin: guru.jenisKelamin || 'L',
@@ -1474,10 +1493,39 @@ export async function upsertGuruToSupabase(guru: Guru): Promise<void> {
     tempat_lahir: guru.tempatLahir || '',
     tanggal_lahir: guru.tanggalLahir || '',
     nuptk: guru.nuptk || '',
-    tugas_tambahan: guru.tugasTambahan || ''
-  }, { onConflict: 'nip' });
+    tugas_tambahan: guru.tugasTambahan || '',
+    status_keaktifan: guru.statusKeaktifan || 'Aktif',
+    tanggal_status: guru.tanggalStatus || '',
+    alasan_status: guru.alasanStatus || '',
+    sekolah_tujuan: guru.sekolahTujuan || '',
+    keterangan_status: guru.keteranganStatus || '',
+    sk_status: guru.skStatus || ''
+  };
 
-  if (error) throw error;
+  const { error } = await client.from('guru').upsert(fullPayload, { onConflict: 'nip' });
+
+  if (error) {
+    // Fallback if extended status columns have not been added yet in remote Postgres
+    if (error.code === '42703') {
+      const basicPayload = {
+        nip: guru.nip,
+        nama: guru.nama,
+        jenis_kelamin: guru.jenisKelamin || 'L',
+        jenis_ptk: guru.jenisPtk || '',
+        golongan: guru.golongan || '',
+        telepon: guru.telepon || '',
+        status: guru.status || '',
+        tempat_lahir: guru.tempatLahir || '',
+        tanggal_lahir: guru.tanggalLahir || '',
+        nuptk: guru.nuptk || '',
+        tugas_tambahan: guru.tugasTambahan || ''
+      };
+      const { error: fallbackError } = await client.from('guru').upsert(basicPayload, { onConflict: 'nip' });
+      if (fallbackError) throw fallbackError;
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function batchUpsertGuruToSupabase(guruList: Guru[]): Promise<number> {
@@ -1495,14 +1543,31 @@ export async function batchUpsertGuruToSupabase(guruList: Guru[]): Promise<numbe
     tempat_lahir: g.tempatLahir || '',
     tanggal_lahir: g.tanggalLahir || '',
     nuptk: g.nuptk || '',
-    tugas_tambahan: g.tugasTambahan || ''
+    tugas_tambahan: g.tugasTambahan || '',
+    status_keaktifan: g.statusKeaktifan || 'Aktif',
+    tanggal_status: g.tanggalStatus || '',
+    alasan_status: g.alasanStatus || '',
+    sekolah_tujuan: g.sekolahTujuan || '',
+    keterangan_status: g.keteranganStatus || '',
+    sk_status: g.skStatus || ''
   }));
 
   const chunkSize = 200;
   for (let i = 0; i < rows.length; i += chunkSize) {
     const chunk = rows.slice(i, i + chunkSize);
     const { error } = await client.from('guru').upsert(chunk, { onConflict: 'nip' });
-    if (error) throw error;
+    if (error) {
+      if (error.code === '42703') {
+        const fallbackChunk = chunk.map(c => {
+          const { status_keaktifan, tanggal_status, alasan_status, sekolah_tujuan, keterangan_status, sk_status, ...rest } = c;
+          return rest;
+        });
+        const { error: fbErr } = await client.from('guru').upsert(fallbackChunk, { onConflict: 'nip' });
+        if (fbErr) throw fbErr;
+      } else {
+        throw error;
+      }
+    }
   }
   return rows.length;
 }

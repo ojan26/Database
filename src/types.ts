@@ -430,11 +430,22 @@ export interface Guru {
   nomorRekeningBank?: string;
   rekeningAtasNama?: string;
 
+  // 7. Status Keaktifan & Riwayat (Aktif, Mutasi, Pensiun, Berhenti)
+  statusKeaktifan?: StatusKeaktifanGuru | string;
+  tanggalStatus?: string; // Tgl mutasi / TMT pensiun / tgl berhenti
+  alasanStatus?: string; // Alasan
+  sekolahTujuan?: string; // Khusus mutasi: Sekolah / Instansi tujuan
+  keteranganStatus?: string; // Keterangan tambahan / purna tugas
+  skStatus?: string; // Nomor SK Mutasi / SK Pensiun / Surat Pemberhentian
+  arsipSkLink?: string; // Link arsip dokumen digital
+
   // Metadata internal
   rowNumber?: number; // Row index in Google Sheets (1-based)
   rawRow?: string[];
   headers?: string[];
 }
+
+export type StatusKeaktifanGuru = 'Aktif' | 'Mutasi' | 'Pensiun' | 'Berhenti';
 
 export interface SuratMasuk {
   noAgenda: string;
