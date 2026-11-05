@@ -174,6 +174,36 @@ export default function SiswaTable({
     return ['Semua', ...sortedClasses];
   }, [siswa]);
 
+  // Counts per class (total, male, female) for quick-switch tabs
+  const classStats = useMemo(() => {
+    const stats: Record<string, { total: number; l: number; p: number }> = {
+      Semua: { total: siswa.length, l: 0, p: 0 },
+    };
+
+    uniqueClasses.forEach((cls) => {
+      if (cls !== 'Semua') {
+        stats[cls] = { total: 0, l: 0, p: 0 };
+      }
+    });
+
+    siswa.forEach((s) => {
+      const isL = s.jenisKelamin === 'L';
+      const isP = s.jenisKelamin === 'P';
+
+      if (isL) stats.Semua.l += 1;
+      if (isP) stats.Semua.p += 1;
+
+      const cls = s.kelas?.trim();
+      if (cls && stats[cls]) {
+        stats[cls].total += 1;
+        if (isL) stats[cls].l += 1;
+        if (isP) stats[cls].p += 1;
+      }
+    });
+
+    return stats;
+  }, [siswa, uniqueClasses]);
+
   // Filtering & Alphabetical Sorting Logic (Urut Abjad)
   const filteredStudents = useMemo(() => {
     return siswa
@@ -826,6 +856,10 @@ export default function SiswaTable({
                 <GraduationCap className="w-5 h-5 text-blue-600" />
                 Database Siswa
               </h3>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-xs">
+                <Users className="w-3 h-3 text-indigo-600" />
+                <span>{siswa.length} Siswa</span>
+              </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 shadow-xs">
                 <ArrowUpDown className="w-3 h-3 text-blue-600" />
                 <span>Urut Abjad: {sortOrder === 'asc' ? 'A → Z' : 'Z → A'}</span>
@@ -879,6 +913,84 @@ export default function SiswaTable({
               </>
             )}
           </div>
+        </div>
+
+        {/* Tab Navigasi Kelas (Semua Siswa, Kelas 1 - 6) */}
+        <div className="space-y-2.5">
+          <div className="flex items-center gap-1.5 p-1.5 bg-slate-100/90 rounded-2xl overflow-x-auto scrollbar-none text-xs border border-slate-200/70 shadow-xs">
+            {uniqueClasses.map((cls) => {
+              const isSelected = selectedKelas === cls;
+              const stats = classStats[cls] || { total: 0, l: 0, p: 0 };
+              const isAll = cls === 'Semua';
+              const label = isAll ? 'Semua Siswa' : (cls.toLowerCase().startsWith('kelas') ? cls : `Kelas ${cls}`);
+
+              return (
+                <button
+                  key={cls}
+                  type="button"
+                  onClick={() => {
+                    setSelectedKelas(cls);
+                    setCurrentPage(1);
+                  }}
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/25 ring-1 ring-blue-600'
+                      : 'text-slate-600 hover:text-blue-700 hover:bg-white/80'
+                  }`}
+                  title={`Filter ${label}: ${stats.total} siswa (${stats.l} Laki-laki, ${stats.p} Perempuan)`}
+                >
+                  {isAll ? (
+                    <Users className={`w-3.5 h-3.5 ${isSelected ? 'text-white' : 'text-blue-600'}`} />
+                  ) : (
+                    <BookOpen className={`w-3.5 h-3.5 ${isSelected ? 'text-white' : 'text-slate-400'}`} />
+                  )}
+                  <span>{label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold transition-colors ${
+                      isSelected
+                        ? 'bg-blue-700/95 text-white border border-blue-500/40'
+                        : 'bg-slate-200/80 text-slate-700 border border-slate-300/50'
+                    }`}
+                  >
+                    {stats.total}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Banner Informasi Kelas Terpilih */}
+          {selectedKelas !== 'Semua' && (
+            <div className="flex items-center justify-between gap-3 px-3.5 py-2 bg-blue-50/80 border border-blue-200/70 rounded-xl text-xs text-blue-900">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold flex items-center gap-1.5 text-blue-800">
+                  <BookOpen className="w-3.5 h-3.5 text-blue-600" />
+                  <span>
+                    {selectedKelas.toLowerCase().startsWith('kelas') ? selectedKelas : `Kelas ${selectedKelas}`}
+                  </span>
+                </span>
+                <span className="text-blue-300">•</span>
+                <span className="text-blue-700 font-medium">
+                  <strong>{filteredStudents.length} siswa</strong> ditampilkan
+                  {classStats[selectedKelas] && (
+                    <span className="ml-1 text-slate-600">
+                      ({classStats[selectedKelas].l} Laki-laki, {classStats[selectedKelas].p} Perempuan)
+                    </span>
+                  )}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedKelas('Semua');
+                  setCurrentPage(1);
+                }}
+                className="text-[11px] font-bold text-blue-700 hover:text-blue-800 hover:bg-blue-100/70 px-2 py-1 rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                Tampilkan Semua Kelas &rarr;
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Search, Filter & Sort bar */}
