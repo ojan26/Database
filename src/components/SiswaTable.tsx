@@ -98,10 +98,6 @@ export default function SiswaTable({
   const [detailsViewMode, setDetailsViewMode] = useState<'list' | 'grid'>('list');
   const [copied, setCopied] = useState(false);
 
-  // Pagination
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 8;
-
   // Form Fields
   const [nisn, setNisn] = useState('');
   const [nis, setNis] = useState('');
@@ -227,13 +223,8 @@ export default function SiswaTable({
       });
   }, [siswa, searchTerm, selectedKelas, selectedGender, sortOrder]);
 
-  // Pagination Logic
-  const paginatedStudents = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    return filteredStudents.slice(startIndex, startIndex + itemsPerPage);
-  }, [filteredStudents, currentPage]);
-
-  const totalPages = Math.ceil(filteredStudents.length / itemsPerPage);
+  // Menampilkan semua siswa tanpa batasan paginasi (unpaginated full list)
+  const displayedStudents = filteredStudents;
 
   // Open Add Modal
   const handleOpenAdd = () => {
@@ -930,7 +921,6 @@ export default function SiswaTable({
                   type="button"
                   onClick={() => {
                     setSelectedKelas(cls);
-                    setCurrentPage(1);
                   }}
                   className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
                     isSelected
@@ -983,7 +973,6 @@ export default function SiswaTable({
                 type="button"
                 onClick={() => {
                   setSelectedKelas('Semua');
-                  setCurrentPage(1);
                 }}
                 className="text-[11px] font-bold text-blue-700 hover:text-blue-800 hover:bg-blue-100/70 px-2 py-1 rounded-lg transition-colors cursor-pointer shrink-0"
               >
@@ -1003,7 +992,6 @@ export default function SiswaTable({
               value={searchTerm}
               onChange={(e) => {
                 setSearchTerm(e.target.value);
-                setCurrentPage(1);
               }}
               className="w-full pl-9 pr-4 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-gray-50/50"
             />
@@ -1015,7 +1003,6 @@ export default function SiswaTable({
               value={selectedKelas}
               onChange={(e) => {
                 setSelectedKelas(e.target.value);
-                setCurrentPage(1);
               }}
               className="w-full p-2 text-xs border border-gray-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
@@ -1033,7 +1020,6 @@ export default function SiswaTable({
               value={selectedGender}
               onChange={(e) => {
                 setSelectedGender(e.target.value);
-                setCurrentPage(1);
               }}
               className="w-full p-2 text-xs border border-gray-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
@@ -1049,7 +1035,6 @@ export default function SiswaTable({
               value={sortOrder}
               onChange={(e) => {
                 setSortOrder(e.target.value as 'asc' | 'desc');
-                setCurrentPage(1);
               }}
               className="w-full p-2 text-xs border border-blue-200 rounded-xl bg-blue-50/40 text-blue-900 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
               title="Urutan tampilan abjad siswa"
@@ -1071,7 +1056,6 @@ export default function SiswaTable({
                 className="py-3.5 px-3 cursor-pointer select-none hover:text-blue-600 transition-colors group"
                 onClick={() => {
                   setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-                  setCurrentPage(1);
                 }}
                 title="Klik untuk mengubah urutan abjad siswa (A-Z / Z-A)"
               >
@@ -1106,8 +1090,8 @@ export default function SiswaTable({
                 </td>
               </tr>
             ) : (
-              paginatedStudents.map((s, idx) => {
-                const totalNo = (currentPage - 1) * itemsPerPage + idx + 1;
+              displayedStudents.map((s, idx) => {
+                const totalNo = idx + 1;
 
                 return (
                   <tr key={`${s.nisn}-${idx}`} className="hover:bg-gray-50/50 transition-colors">
@@ -1208,46 +1192,40 @@ export default function SiswaTable({
         </table>
       </div>
 
-      {/* Pagination Footer */}
-      {totalPages > 1 && (
-        <div className="p-4 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500 print:hidden">
-          <span>
-            Menampilkan {(currentPage - 1) * itemsPerPage + 1} -{' '}
-            {Math.min(currentPage * itemsPerPage, filteredStudents.length)} dari{' '}
-            {filteredStudents.length} siswa
+      {/* Footer Ringkasan Siswa - Tampil Semua Siswa Tanpa Paginasi */}
+      <div className="p-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 print:hidden bg-slate-50/50">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="font-bold text-slate-800">
+            Menampilkan seluruh {filteredStudents.length} siswa
           </span>
-
-          <div className="flex gap-1">
-            <button
-              onClick={() => setCurrentPage((c) => Math.max(c - 1, 1))}
-              disabled={currentPage === 1}
-              className="p-1.5 border border-gray-200 rounded-lg bg-white text-gray-600 disabled:opacity-50"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            {Array.from({ length: totalPages }).map((_, idx) => (
-              <button
-                key={idx}
-                onClick={() => setCurrentPage(idx + 1)}
-                className={`w-8 h-8 rounded-lg font-semibold transition-all ${
-                  currentPage === idx + 1
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'border border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                }`}
-              >
-                {idx + 1}
-              </button>
-            ))}
-            <button
-              onClick={() => setCurrentPage((c) => Math.min(c + 1, totalPages))}
-              disabled={currentPage === totalPages}
-              className="p-1.5 border border-gray-200 rounded-lg bg-white text-gray-600 disabled:opacity-50"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
+          {selectedKelas !== 'Semua' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-medium text-[11px] border border-blue-200/60">
+              {selectedKelas.toLowerCase().startsWith('kelas') ? selectedKelas : `Kelas ${selectedKelas}`}
+            </span>
+          )}
+          {searchTerm.trim() !== '' && (
+            <span className="text-slate-400">
+              (Pencarian: &ldquo;{searchTerm}&rdquo;)
+            </span>
+          )}
         </div>
-      )}
+
+        <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600 flex-wrap">
+          <span className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-blue-500"></span>
+            <span>Laki-laki: <strong className="text-blue-700 font-bold">{filteredStudents.filter((s) => s.jenisKelamin === 'L').length}</strong></span>
+          </span>
+          <span className="text-slate-300">•</span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-pink-500"></span>
+            <span>Perempuan: <strong className="text-pink-700 font-bold">{filteredStudents.filter((s) => s.jenisKelamin === 'P').length}</strong></span>
+          </span>
+          <span className="text-slate-300">•</span>
+          <span>
+            Total Database: <strong className="text-slate-800 font-bold">{siswa.length} Siswa</strong>
+          </span>
+        </div>
+      </div>
 
       {/* ADD / EDIT STUDENT MODAL - FULL 61 DAPODIK FIELDS */}
       {isModalOpen && (

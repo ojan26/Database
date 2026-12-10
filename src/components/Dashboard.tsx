@@ -32,6 +32,7 @@ interface DashboardProps {
   onQuickAddGuru?: () => void;
   onNavigateToMutasi?: () => void;
   onClearAuditLogs?: () => Promise<void>;
+  currentUserRole?: string;
 }
 
 export default function Dashboard({
@@ -50,6 +51,7 @@ export default function Dashboard({
   onQuickAddGuru,
   onNavigateToMutasi,
   onClearAuditLogs,
+  currentUserRole,
 }: DashboardProps) {
   const [isClearing, setIsClearing] = useState(false);
   // 1. Metric Calculations
@@ -485,11 +487,15 @@ export default function Dashboard({
             className="flex items-center justify-between p-4 bg-gradient-to-br from-violet-50 to-purple-50/50 hover:from-violet-100/70 hover:to-purple-100/50 border border-violet-100/70 rounded-2xl transition-all cursor-pointer text-left group active:scale-[0.98]"
           >
             <div className="space-y-1">
-              <span className="font-extrabold text-xs text-violet-950 uppercase tracking-tight block">Siswa Baru</span>
-              <span className="text-[10px] text-violet-600 font-medium block">Penerimaan Siswa</span>
+              <span className="font-extrabold text-xs text-violet-950 uppercase tracking-tight block">
+                {currentUserRole === 'Guru' ? 'Data Siswa' : 'Siswa Baru'}
+              </span>
+              <span className="text-[10px] text-violet-600 font-medium block">
+                {currentUserRole === 'Guru' ? 'Lihat Daftar Siswa' : 'Penerimaan Siswa'}
+              </span>
             </div>
             <div className="p-2 bg-violet-600 text-white rounded-xl group-hover:scale-110 transition-transform shadow-sm shadow-violet-600/10">
-              <Plus className="w-3.5 h-3.5" />
+              {currentUserRole === 'Guru' ? <GraduationCap className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
             </div>
           </button>
 
@@ -499,10 +505,12 @@ export default function Dashboard({
           >
             <div className="space-y-1">
               <span className="font-extrabold text-xs text-pink-950 uppercase tracking-tight block">Pendidik / GTK</span>
-              <span className="text-[10px] text-pink-600 font-medium block">Tambah Guru Baru</span>
+              <span className="text-[10px] text-pink-600 font-medium block">
+                {currentUserRole === 'Guru' ? 'Lihat Daftar Guru' : 'Tambah Guru Baru'}
+              </span>
             </div>
             <div className="p-2 bg-pink-600 text-white rounded-xl group-hover:scale-110 transition-transform shadow-sm shadow-pink-600/10">
-              <Plus className="w-3.5 h-3.5" />
+              {currentUserRole === 'Guru' ? <Users className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
             </div>
           </button>
         </div>

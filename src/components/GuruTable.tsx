@@ -613,16 +613,16 @@ export default function GuruTable({
               <FileSpreadsheet className="w-4 h-4" />
               Ekspor Excel
             </button>
-            <button
-              onClick={() => setShowSqlModal(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 text-amber-800 hover:bg-amber-100 rounded-xl text-xs font-semibold transition-colors cursor-pointer border border-amber-200/80 shadow-2xs"
-              title="Lihat panduan dan query SQL Supabase untuk status keaktifan/pensiun"
-            >
-              <Database className="w-3.5 h-3.5 text-amber-600" />
-              <span>SQL Supabase</span>
-            </button>
             {currentUserRole !== 'Guru' && (
               <>
+                <button
+                  onClick={() => setShowSqlModal(true)}
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 text-amber-800 hover:bg-amber-100 rounded-xl text-xs font-semibold transition-colors cursor-pointer border border-amber-200/80 shadow-2xs"
+                  title="Lihat panduan dan query SQL Supabase untuk status keaktifan/pensiun"
+                >
+                  <Database className="w-3.5 h-3.5 text-amber-600" />
+                  <span>SQL Supabase</span>
+                </button>
                 <button
                   onClick={() => setIsImportModalOpen(true)}
                   disabled={isLoading || actionLoading}

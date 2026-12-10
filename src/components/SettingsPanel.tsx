@@ -649,17 +649,19 @@ export default function SettingsPanel({
                         { id: 'surat_keluar', label: 'Surat Keluar' },
                       ].map((menu) => {
                         const allowedEmails = localMenuPermissions[menu.id];
+                        const isGuruCoreData = item.role === 'Guru' && (menu.id === 'siswa' || menu.id === 'guru');
                         // If undefined, all users are allowed by default. If array, check if user's email is in it.
-                        const isChecked = isSuper || isDefaultSuperadmin || !allowedEmails || allowedEmails.map(e => e.toLowerCase()).includes(item.email.toLowerCase());
+                        const isChecked = isSuper || isDefaultSuperadmin || isGuruCoreData || !allowedEmails || allowedEmails.map(e => e.toLowerCase()).includes(item.email.toLowerCase());
 
                         return (
                           <td key={menu.id} className="py-4 text-center">
                             <input
                               type="checkbox"
                               checked={isChecked}
-                              disabled={isDisabled}
-                              onChange={(e) => {
-                                if (isDisabled) return;
+                              disabled={isDisabled || isGuruCoreData}
+                              title={isGuruCoreData ? 'Data Siswa & Guru selalu ditampilkan di akun Guru (mode baca)' : undefined}
+                              onChange={() => {
+                                if (isDisabled || isGuruCoreData) return;
 
                                 let newAllowed: string[];
                                 const currentAllowed = allowedEmails || users.map(u => u.email);

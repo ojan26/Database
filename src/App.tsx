@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
 const logoIcon = "/ICON.png";
@@ -552,7 +552,8 @@ export default function App() {
           
           const allowedListSafe = (allowedList || []).filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
           const isAllowedByDefault = !allowedList && mId !== 'tabungan';
-          if (isSuper || isDefaultSuperadmin || isAllowedByDefault || (uEmailLower && allowedListSafe.includes(uEmailLower))) {
+          const isGuruCoreMenu = u.role === 'Guru' && (mId === 'siswa' || mId === 'guru');
+          if (isSuper || isDefaultSuperadmin || isGuruCoreMenu || isAllowedByDefault || (uEmailLower && allowedListSafe.includes(uEmailLower))) {
             allowedMenusForUser.push(mId);
           }
         });
@@ -590,6 +591,10 @@ export default function App() {
     if (isSuperadmin || isDefaultSuperadmin) return true;
     const userEmail = user?.email?.toLowerCase();
     if (!userEmail) return false;
+    const isQrGuest = userEmail === 'pembaca.qr@lombanglaok1.sch.id';
+    if (!isQrGuest && currentUserRole === 'Guru' && (tab === 'siswa' || tab === 'guru')) {
+      return true;
+    }
     const allowedEmails = menuPermissions[tab];
     if (tab === 'tabungan') {
       if (!allowedEmails) return false; // Default deny for tabungan
@@ -623,7 +628,7 @@ export default function App() {
         setActiveTab(fallbackTab);
       }
     }
-  }, [activeTab, isSuperadmin, user?.email, menuPermissions, isAuthChecking, needsAuth]);
+  }, [activeTab, isSuperadmin, currentUserRole, user?.email, menuPermissions, isAuthChecking, needsAuth]);
 
   // 1. Initialize Firebase Auth and handle token cache
   useEffect(() => {
@@ -817,6 +822,7 @@ export default function App() {
           dashboard: [],
           siswa: [],
           guru: [],
+          mutasi: [],
           tabungan: [],
           surat_masuk: [],
           surat_keluar: []
@@ -827,15 +833,32 @@ export default function App() {
           if (u.allowedMenus && u.email) {
             hasCustomPermission = true;
             u.allowedMenus.forEach(menuId => {
-              if (reconstructedPermissions[menuId]) {
+              if (reconstructedPermissions[menuId] && !reconstructedPermissions[menuId].some(e => e.toLowerCase() === u.email.toLowerCase())) {
                 reconstructedPermissions[menuId].push(u.email);
               }
             });
           }
         });
 
-        // Only overwrite if at least one user has customized permissions
+        // Only overwrite if at least one user has customized permissions, while preserving default access and Guru access to Siswa & Guru
         if (hasCustomPermission) {
+          const defaultMenus = ['dashboard', 'siswa', 'guru', 'mutasi', 'surat_masuk', 'surat_keluar'];
+          mergedUsers.forEach(u => {
+            if (!u.email) return;
+            if (!u.allowedMenus) {
+              defaultMenus.forEach(menuId => {
+                if (!reconstructedPermissions[menuId].some(e => e.toLowerCase() === u.email.toLowerCase())) {
+                  reconstructedPermissions[menuId].push(u.email);
+                }
+              });
+            } else if (u.role === 'Guru') {
+              ['siswa', 'guru'].forEach(menuId => {
+                if (!reconstructedPermissions[menuId].some(e => e.toLowerCase() === u.email.toLowerCase())) {
+                  reconstructedPermissions[menuId].push(u.email);
+                }
+              });
+            }
+          });
           setMenuPermissions(reconstructedPermissions);
           localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(reconstructedPermissions));
         }
@@ -866,6 +889,20 @@ export default function App() {
       });
     }
   }, [user]);
+
+  // Auto-load Siswa, Guru, and school data automatically upon authenticated login
+  const hasAutoSyncedEmailRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isAuthChecking && !needsAuth && user?.email) {
+      const emailKey = user.email.toLowerCase();
+      if (hasAutoSyncedEmailRef.current !== emailKey) {
+        hasAutoSyncedEmailRef.current = emailKey;
+        loadAllData();
+      }
+    } else if (needsAuth) {
+      hasAutoSyncedEmailRef.current = null;
+    }
+  }, [isAuthChecking, needsAuth, user?.email]);
 
   // Initialize cached users
   useEffect(() => {
@@ -3216,6 +3253,7 @@ export default function App() {
                     onQuickAddGuru={() => setActiveTab('guru')}
                     onNavigateToMutasi={() => setActiveTab('mutasi')}
                     onClearAuditLogs={isSuperadmin ? handleClearAuditLogs : undefined}
+                    currentUserRole={currentUserRole}
                   />
                 </motion.div>
               )}
