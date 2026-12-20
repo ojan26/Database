@@ -2463,7 +2463,7 @@ export default function App() {
             </div>
             <h1 className="text-2xl font-extrabold tracking-tight text-[#17469e]">X-Degan EDU</h1>
             <p className="text-xs font-semibold text-slate-700">
-              UPTD SDN Lombang Laok 1 · Sumenep
+              UPTD SDN Lombang Laok 1
             </p>
             <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
               Sistem Pengelolaan Database Sekolah Terpadu (Siswa, Guru &amp; Dapodik)

@@ -24,6 +24,9 @@ export function registerServiceWorker(): void {
         swRegistration = registration;
         console.log('[PWA] Service Worker registered successfully with scope:', registration.scope);
 
+        // Trigger immediate update check so cached UI themes stay fresh
+        registration.update().catch((e) => console.warn('[PWA] SW Update check error:', e));
+
         // Check for service worker updates periodically (every 1 hour)
         setInterval(() => {
           registration.update().catch((e) => console.warn('[PWA] SW Update check error:', e));

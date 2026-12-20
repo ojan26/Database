@@ -1,5 +1,5 @@
 // Service Worker for EduMaster PWA - Optimized High-Performance Multi-Tier Caching
-const VERSION = 'v3.1.1';
+const VERSION = 'v4.0.0';
 const CACHE_STATIC_NAME = `edumaster-static-${VERSION}`;
 const CACHE_DYNAMIC_NAME = `edumaster-dynamic-${VERSION}`;
 const CACHE_FONTS_NAME = `edumaster-fonts-${VERSION}`;
@@ -113,8 +113,14 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Bypass Vite development HMR / dev server internals
-  if (url.pathname.startsWith('/@') || url.pathname.includes('__vite') || url.pathname.startsWith('/node_modules/')) {
+  // Bypass Vite development HMR / dev server internals & source modules
+  if (
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.includes('__vite') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.startsWith('/api/')
+  ) {
     return;
   }
 
@@ -179,7 +185,7 @@ self.addEventListener('fetch', (event) => {
       return;
     }
 
-    // STRATEGY C: Static Bundled Assets (JS, CSS, WASM) -> Cache First with Background Revalidation
+    // STRATEGY C: Static Bundled Assets (JS, CSS, WASM) -> Network First with Cache Fallback
     const isCodeAsset =
       url.pathname.startsWith('/assets/') ||
       url.pathname.endsWith('.js') ||
@@ -188,36 +194,22 @@ self.addEventListener('fetch', (event) => {
 
     if (isCodeAsset) {
       event.respondWith(
-        caches.match(event.request).then((cached) => {
-          if (cached) {
-            // Revalidate in background for fast updates
-            fetch(event.request)
-              .then((networkRes) => {
-                if (networkRes && networkRes.status === 200) {
-                  const clone = networkRes.clone();
-                  caches.open(CACHE_STATIC_NAME).then((cache) => {
-                    cache.put(event.request, clone);
-                    trimCache(CACHE_STATIC_NAME, MAX_DYNAMIC_ITEMS);
-                  });
-                }
-              })
-              .catch(() => {});
-            return cached;
-          }
-
-          // Fetch from network and save to cache
-          return fetch(event.request)
-            .then((networkRes) => {
-              if (networkRes && networkRes.status === 200) {
-                const clone = networkRes.clone();
-                caches.open(CACHE_STATIC_NAME).then((cache) => {
-                  cache.put(event.request, clone);
-                });
-              }
-              return networkRes;
-            })
-            .catch(() => new Response('', { status: 408, statusText: 'Asset Offline' }));
-        })
+        fetch(event.request)
+          .then((networkRes) => {
+            if (networkRes && networkRes.status === 200) {
+              const clone = networkRes.clone();
+              caches.open(CACHE_STATIC_NAME).then((cache) => {
+                cache.put(event.request, clone);
+                trimCache(CACHE_STATIC_NAME, MAX_DYNAMIC_ITEMS);
+              });
+            }
+            return networkRes;
+          })
+          .catch(() =>
+            caches.match(event.request).then(
+              (cached) => cached || new Response('', { status: 408, statusText: 'Asset Offline' })
+            )
+          )
       );
       return;
     }

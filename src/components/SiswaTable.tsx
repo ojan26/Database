@@ -2484,44 +2484,49 @@ export default function SiswaTable({
 
       {/* DETAILED STUDENT (B-BN) MODAL */}
       {isDetailsOpen && selectedDetailStudent && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-[90vw] h-[90vh] max-w-[90vw] max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 animate-fade-in" id="student-detail-popup">
-            {/* Modal Header */}
-            <div className="p-5 border-b border-gray-100 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center font-extrabold text-base shadow-md shadow-blue-100 shrink-0">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-3">
+          <div className="bg-white rounded-xl w-[95vw] h-[93vh] max-w-[1440px] max-h-[93vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200 animate-fade-in" id="student-detail-popup">
+            {/* Compact Modal Header */}
+            <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-[#17469e] text-white flex items-center justify-center font-extrabold text-sm shadow-sm shrink-0">
                   {selectedDetailStudent.nama.charAt(0).toUpperCase()}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <h3 className="font-extrabold text-slate-800 text-base sm:text-lg tracking-tight">
+                    <h3 className="font-extrabold text-slate-900 text-sm sm:text-base tracking-tight truncate">
                       {selectedDetailStudent.nama}
                     </h3>
+                    <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#17469e] border border-blue-100 text-[10px] font-bold shrink-0">
+                      Kelas {selectedDetailStudent.kelas}
+                    </span>
                     {isFetchingDetails && (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-600 animate-pulse">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-600 animate-pulse shrink-0">
                         <span className="w-1 h-1 rounded-full bg-blue-500 animate-ping"></span>
                         Sinkronisasi...
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5 text-xs text-slate-500 font-mono">
-                    <span>NISN: <strong className="text-slate-700">{selectedDetailStudent.nisn}</strong></span>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 font-mono leading-tight">
+                    <span>NISN: <strong className="text-slate-700">{selectedDetailStudent.nisn || '—'}</strong></span>
                     <span className="text-slate-300">•</span>
-                    <span>NIS: <strong className="text-slate-700">{selectedDetailStudent.nis}</strong></span>
+                    <span>NIS: <strong className="text-slate-700">{selectedDetailStudent.nis || '—'}</strong></span>
                     <span className="text-slate-300">•</span>
-                    <span>Kelas: <strong className="text-slate-700">{selectedDetailStudent.kelas}</strong></span>
+                    <span className="font-sans">
+                      {selectedDetailStudent.jenisKelamin === 'L' ? 'Laki-laki (L)' : 'Perempuan (P)'}
+                    </span>
                   </div>
                 </div>
               </div>
-              
-              <div className="flex items-center gap-2 self-end sm:self-center">
+
+              <div className="flex items-center gap-1.5 shrink-0">
                 {currentUserRole !== 'Guru' && onMutasiKeluar && (
                   <button
                     onClick={() => {
                       setIsDetailsOpen(false);
                       onMutasiKeluar(selectedDetailStudent);
                     }}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 transition-all shadow-sm"
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer"
                     title="Proses mutasi keluar / pindah sekolah untuk siswa ini"
                   >
                     <ArrowRightLeft className="w-3.5 h-3.5" />
@@ -2529,32 +2534,41 @@ export default function SiswaTable({
                   </button>
                 )}
 
-                {/* Copy to Clipboard Button */}
                 <button
                   onClick={handleCopyAllDetails}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all shadow-sm ${
-                    copied 
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    copied
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                       : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200'
                   }`}
                   title="Salin semua data yang terisi ke papan klip"
                 >
                   {copied ? (
                     <>
-                      <Check className="w-4 h-4 text-emerald-600" />
-                      Tersalin!
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Tersalin!</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5 text-slate-500" />
-                      Salin Semua
+                      <span className="hidden sm:inline">Salin Semua</span>
                     </>
                   )}
                 </button>
-                
+
+                <button
+                  type="button"
+                  onClick={handlePrintForm}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#17469e] hover:bg-[#123982] text-white font-bold rounded-lg text-[11px] transition-colors cursor-pointer"
+                  title="Cetak Formulir Buku Induk (14 Poin)"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Cetak Buku Induk</span>
+                </button>
+
                 <button
                   onClick={() => setIsDetailsOpen(false)}
-                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors text-lg font-semibold"
+                  className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors text-base font-bold cursor-pointer ml-0.5"
                   id="btn-close-details"
                   title="Tutup Modal"
                 >
@@ -2563,11 +2577,31 @@ export default function SiswaTable({
               </div>
             </div>
 
-            {/* Render any error banner if syncing fails, but don't block the screen */}
+            {/* Slim Completeness Strip */}
+            <div className="bg-slate-900 text-white px-4 py-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[10px] uppercase tracking-wider font-bold text-blue-300">Indeks Kelengkapan</span>
+                <span className="text-[11px] text-slate-400 hidden sm:inline">Kolom B–BN</span>
+              </div>
+              <div className="flex-1 min-w-[120px] h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all duration-500"
+                  style={{ width: `${detailsStats.percentage}%` }}
+                />
+              </div>
+              <div className="flex items-center gap-3 text-[11px] font-semibold tabular-nums shrink-0">
+                <span className="text-emerald-400 font-bold">{detailsStats.filled} Terisi</span>
+                <span className="text-slate-400">{detailsStats.empty} Kosong</span>
+                <span className="text-slate-300 hidden sm:inline">{detailsStats.total} Total</span>
+                <span className="text-blue-300 font-extrabold text-xs">{detailsStats.percentage}%</span>
+              </div>
+            </div>
+
+            {/* Error banner if syncing fails */}
             {detailsError && (
-              <div className="mx-5 my-3 p-3 bg-rose-50 text-rose-700 rounded-xl text-xs font-bold flex items-center justify-between border border-rose-100">
+              <div className="mx-3 mt-2 px-3 py-2 bg-rose-50 text-rose-700 rounded-lg text-[11px] font-bold flex items-center justify-between border border-rose-100 shrink-0">
                 <span>⚠️ {detailsError}</span>
-                <button 
+                <button
                   onClick={() => {
                     if (selectedDetailStudent) {
                       const fullRow = buildSiswaRow(selectedDetailStudent);
@@ -2575,83 +2609,94 @@ export default function SiswaTable({
                       setDetailsError(null);
                     }
                   }}
-                  className="underline hover:text-rose-900 ml-2 shrink-0"
+                  className="underline hover:text-rose-900 ml-2 shrink-0 cursor-pointer"
                 >
                   Segarkan
                 </button>
               </div>
             )}
 
+            {/* Unified Compact Toolbar: View Switch + Status Filter + Search */}
+            <div className="bg-slate-50 border-b border-slate-200/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex bg-slate-200/70 p-0.5 rounded-lg border border-slate-300/40">
+                  <button
+                    type="button"
+                    onClick={() => setDetailsViewMode('list')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                      detailsViewMode === 'list'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5 text-blue-600" />
+                    <span>List Profil</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailsViewMode('grid')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                      detailsViewMode === 'grid'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Grid Kolom ({detailFields.length})</span>
+                  </button>
+                </div>
 
-            {/* Completeness Meter Dashboard Panel */}
-                <div className="bg-slate-900 text-white p-5 border-b border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-5 items-center relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
-              
-              <div className="space-y-1">
-                <span className="text-[10px] uppercase tracking-wider font-bold text-blue-400">Rasio Pengisian</span>
-                <h4 className="text-sm font-bold text-slate-200">Indeks Kelengkapan Data</h4>
-                <p className="text-[11px] text-slate-400">Tingkat pengisian kolom Database Sekolah (B-BN)</p>
+                {detailsViewMode !== 'document' && (
+                  <div className="flex bg-slate-200/60 p-0.5 rounded-lg border border-slate-300/30">
+                    <button
+                      type="button"
+                      onClick={() => setFilterStatus('all')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer tabular-nums ${
+                        filterStatus === 'all'
+                          ? 'bg-white text-slate-800 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      Semua ({detailsStats.total})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterStatus('filled')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer tabular-nums ${
+                        filterStatus === 'filled'
+                          ? 'bg-white text-emerald-700 shadow-xs'
+                          : 'text-slate-500 hover:text-emerald-600'
+                      }`}
+                    >
+                      Terisi ({detailsStats.filled})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterStatus('empty')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer tabular-nums ${
+                        filterStatus === 'empty'
+                          ? 'bg-white text-amber-700 shadow-xs'
+                          : 'text-slate-500 hover:text-amber-600'
+                      }`}
+                    >
+                      Kosong ({detailsStats.empty})
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {/* Progress bar and numeric stats */}
-              <div className="md:col-span-2 space-y-2">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <div className="flex gap-4">
-                    <span className="text-emerald-400 font-bold">{detailsStats.filled} Terisi</span>
-                    <span className="text-slate-400">{detailsStats.empty} Kosong</span>
-                    <span className="text-blue-300">{detailsStats.total} Total Kolom</span>
-                  </div>
-                  <span className="text-blue-400 font-extrabold text-sm">{detailsStats.percentage}%</span>
-                </div>
-                
-                {/* Double layered sleek progress bar */}
-                <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden p-0.5 border border-slate-700/50">
-                  <div 
-                    className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all duration-500"
-                    style={{ width: `${detailsStats.percentage}%` }}
+              {detailsViewMode !== 'document' && (
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Cari nama kolom atau nilai..."
+                    value={detailsSearchTerm}
+                    onChange={(e) => setDetailsSearchTerm(e.target.value)}
+                    className="w-full pl-8 pr-3 py-1 text-[11px] border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 bg-white font-medium placeholder-slate-400"
                   />
                 </div>
-              </div>
-            </div>
-
-            {/* View Mode Segmented Control */}
-            <div className="bg-slate-50 border-b border-slate-100 p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-              <div className="flex bg-slate-200/60 p-1 rounded-xl w-full sm:w-auto border border-slate-300/40">
-                <button
-                  type="button"
-                  onClick={() => setDetailsViewMode('list')}
-                  className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-                    detailsViewMode === 'list'
-                      ? 'bg-white text-slate-800 shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <Eye className="w-3.5 h-3.5 text-blue-600" />
-                  Tampilan List Profil
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDetailsViewMode('grid')}
-                  className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-                    detailsViewMode === 'grid'
-                      ? 'bg-white text-slate-800 shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                  Grid Seluruh Kolom (66 Kolom Dapodik)
-                </button>
-              </div>
-
-              {/* Action Button for Printing Buku Induk */}
-              <button
-                type="button"
-                onClick={handlePrintForm}
-                className="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-sm"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Cetak Formulir Buku Induk (14 Poin)
-              </button>
+              )}
             </div>
 
             {/* View-Specific Content Area */}
@@ -3046,486 +3091,351 @@ export default function SiswaTable({
               </div>
             )}
 
-            {detailsViewMode === 'list' && (
-              <div className="flex-1 overflow-hidden flex flex-col md:flex-row min-h-0 bg-slate-50">
-                {/* Left Panel: Profile Summary Card */}
-                <div className="w-full md:w-80 bg-white border-r border-slate-100 p-5 flex flex-col shrink-0 overflow-y-auto gap-5">
-                  <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 text-center flex flex-col items-center relative overflow-hidden">
-                    <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 rounded-full blur-xl pointer-events-none" />
-                    
-                    {/* Large Rounded Avatar */}
-                    <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-black text-2xl shadow-lg shadow-blue-100 mb-4 ring-4 ring-white">
-                      {selectedDetailStudent.nama.charAt(0).toUpperCase()}
+            {detailsViewMode === 'list' && (() => {
+              const categoryDefinitions: {
+                id: 'identitas' | 'alamat' | 'kontak' | 'ayah' | 'ibu' | 'wali' | 'akademik' | 'bantuan' | 'periodik';
+                anchor: string;
+                navLabel: string;
+                title: string;
+                dotClass: string;
+                icon: any;
+                iconBg: string;
+                iconColor: string;
+              }[] = [
+                {
+                  id: 'identitas',
+                  anchor: 'section-identitas',
+                  navLabel: '1. Identitas Siswa',
+                  title: '1. Biodata & Identitas Siswa',
+                  dotClass: 'bg-blue-500',
+                  icon: User,
+                  iconBg: 'bg-blue-50',
+                  iconColor: 'text-blue-600',
+                },
+                {
+                  id: 'alamat',
+                  anchor: 'section-alamat',
+                  navLabel: '2. Alamat & Domisili',
+                  title: '2. Alamat & Wilayah Domisili',
+                  dotClass: 'bg-emerald-500',
+                  icon: MapPin,
+                  iconBg: 'bg-emerald-50',
+                  iconColor: 'text-emerald-600',
+                },
+                {
+                  id: 'kontak',
+                  anchor: 'section-kontak',
+                  navLabel: '3. Kontak & Komunikasi',
+                  title: '3. Kontak & Komunikasi',
+                  dotClass: 'bg-cyan-500',
+                  icon: Phone,
+                  iconBg: 'bg-cyan-50',
+                  iconColor: 'text-cyan-600',
+                },
+                {
+                  id: 'ayah',
+                  anchor: 'section-ayah',
+                  navLabel: '4. Data Ayah',
+                  title: '4. Data Ayah Kandung',
+                  dotClass: 'bg-amber-500',
+                  icon: Users,
+                  iconBg: 'bg-amber-50',
+                  iconColor: 'text-amber-600',
+                },
+                {
+                  id: 'ibu',
+                  anchor: 'section-ibu',
+                  navLabel: '5. Data Ibu',
+                  title: '5. Data Ibu Kandung',
+                  dotClass: 'bg-pink-500',
+                  icon: Heart,
+                  iconBg: 'bg-pink-50',
+                  iconColor: 'text-pink-600',
+                },
+                {
+                  id: 'wali',
+                  anchor: 'section-wali',
+                  navLabel: '6. Data Wali',
+                  title: '6. Data Wali Murid',
+                  dotClass: 'bg-indigo-500',
+                  icon: Users,
+                  iconBg: 'bg-indigo-50',
+                  iconColor: 'text-indigo-600',
+                },
+                {
+                  id: 'akademik',
+                  anchor: 'section-akademik',
+                  navLabel: '7. Rombel & Ijazah',
+                  title: '7. Rombel & Riwayat Akademik',
+                  dotClass: 'bg-purple-500',
+                  icon: School,
+                  iconBg: 'bg-purple-50',
+                  iconColor: 'text-purple-600',
+                },
+                {
+                  id: 'bantuan',
+                  anchor: 'section-bantuan',
+                  navLabel: '8. KIP & Bantuan',
+                  title: '8. Program Bantuan Sosial & KIP/PIP',
+                  dotClass: 'bg-teal-500',
+                  icon: CreditCard,
+                  iconBg: 'bg-teal-50',
+                  iconColor: 'text-teal-600',
+                },
+                {
+                  id: 'periodik',
+                  anchor: 'section-periodik',
+                  navLabel: '9. Data Fisik & KK',
+                  title: '9. Data Fisik Periodik & Kartu Keluarga',
+                  dotClass: 'bg-rose-500',
+                  icon: Scale,
+                  iconBg: 'bg-rose-50',
+                  iconColor: 'text-rose-600',
+                },
+              ];
+
+              const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const highlightText = (text: string, search: string) => {
+                if (!search.trim()) return text;
+                const safe = escapeRegex(search.trim());
+                const parts = text.split(new RegExp(`(${safe})`, 'gi'));
+                return (
+                  <>
+                    {parts.map((part, i) =>
+                      part.toLowerCase() === search.trim().toLowerCase() ? (
+                        <mark key={i} className="bg-yellow-200/80 text-slate-900 font-bold px-0.5 rounded">
+                          {part}
+                        </mark>
+                      ) : (
+                        part
+                      )
+                    )}
+                  </>
+                );
+              };
+
+              return (
+                <div className="flex-1 overflow-hidden flex flex-col md:flex-row min-h-0 bg-[#f1f6fc]">
+                  {/* Compact Left Sidebar: Section Jumper with Live Completion Counts */}
+                  <aside className="w-full md:w-56 bg-white border-b md:border-b-0 md:border-r border-slate-200/80 p-2 shrink-0 overflow-x-auto md:overflow-y-auto">
+                    <div className="hidden md:block text-[10px] font-bold text-slate-400 uppercase tracking-wider px-2.5 pt-1 pb-1.5">
+                      Kelompok Dapodik
                     </div>
-
-                    <h4 className="font-extrabold text-slate-800 text-sm tracking-tight line-clamp-2 leading-snug">
-                      {selectedDetailStudent.nama}
-                    </h4>
-                    <p className="text-[11px] font-bold text-blue-600 uppercase mt-1 tracking-wider bg-blue-50 px-2.5 py-1 rounded-full border border-blue-100/50">
-                      Kelas {selectedDetailStudent.kelas}
-                    </p>
-
-                    <div className="w-full border-t border-slate-100/80 my-4" />
-
-                    <div className="w-full text-left space-y-2 text-xs">
-                      <div className="flex justify-between items-center">
-                        <span className="text-slate-400 font-medium">NISN</span>
-                        <span className="font-mono font-bold text-slate-700">{selectedDetailStudent.nisn || '—'}</span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-slate-400 font-medium">NIS</span>
-                        <span className="font-mono font-bold text-slate-700">{selectedDetailStudent.nis || '—'}</span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-slate-400 font-medium">Gender</span>
-                        <span className="font-bold text-slate-700">
-                          {selectedDetailStudent.jenisKelamin === 'L' ? 'Laki-laki (L)' : 'Perempuan (P)'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Completeness Rate Meter */}
-                  <div className="bg-slate-900 text-white rounded-2xl p-4 space-y-3 relative overflow-hidden">
-                    <div className="absolute top-0 right-0 w-20 h-20 bg-emerald-500/10 rounded-full blur-xl pointer-events-none" />
-                    
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] uppercase font-extrabold tracking-wider text-emerald-400">Index Kelengkapan</span>
-                      <span className="text-xs font-black text-emerald-400">{detailsStats.percentage}%</span>
-                    </div>
-
-                    <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden p-0.5">
-                      <div 
-                        className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all duration-500"
-                        style={{ width: `${detailsStats.percentage}%` }}
-                      />
-                    </div>
-
-                    <div className="flex justify-between items-center text-[10px] text-slate-400 font-medium pt-1">
-                      <span>{detailsStats.filled} Terisi</span>
-                      <span>{detailsStats.empty} Kosong</span>
-                    </div>
-                  </div>
-
-                  {/* Section Jumper / Fast Filtering */}
-                  <div className="space-y-2.5">
-                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">Navigasi Kelompok Dapodik</div>
-                    <div className="flex flex-col gap-1 text-xs">
-                      <a href="#section-identitas" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
-                        <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
-                        👤 1. Identitas Siswa
-                      </a>
-                      <a href="#section-alamat" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-                        📍 2. Alamat & Domisili
-                      </a>
-                      <a href="#section-kontak" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
-                        <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0"></span>
-                        📞 3. Kontak & Komunikasi
-                      </a>
-                      <a href="#section-ayah" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
-                        <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
-                        👨 4. Data Ayah
-                      </a>
-                      <a href="#section-ibu" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
-                        <span className="w-2 h-2 rounded-full bg-pink-500 shrink-0"></span>
-                        👩 5. Data Ibu
-                      </a>
-                      <a href="#section-wali" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
-                        <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
-                        👥 6. Data Wali
-                      </a>
-                      <a href="#section-akademik" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
-                        <span className="w-2 h-2 rounded-full bg-purple-500 shrink-0"></span>
-                        🎓 7. Rombel & Ijazah
-                      </a>
-                      <a href="#section-bantuan" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
-                        <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0"></span>
-                        💳 8. KIP & Bantuan
-                      </a>
-                      <a href="#section-periodik" className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all font-semibold border border-transparent hover:border-slate-100">
-                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
-                        ⚖️ 9. Data Fisik & KK
-                      </a>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right Area: List View with Search & Filters */}
-                <div className="flex-1 flex flex-col min-h-0">
-                  {/* Local Filters Row */}
-                  <div className="bg-white border-b border-slate-100 p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shrink-0">
-                    <div className="flex bg-slate-100 p-1 rounded-xl w-full sm:w-auto border border-slate-200/60 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setFilterStatus('all')}
-                        className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                          filterStatus === 'all'
-                            ? 'bg-white text-slate-800 shadow-sm'
-                            : 'text-slate-500 hover:text-slate-800'
-                        }`}
-                      >
-                        Semua ({detailsStats.total})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFilterStatus('filled')}
-                        className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                          filterStatus === 'filled'
-                            ? 'bg-white text-emerald-700 shadow-sm'
-                            : 'text-slate-500 hover:text-emerald-600'
-                        }`}
-                      >
-                        Terisi ({detailsStats.filled})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFilterStatus('empty')}
-                        className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                          filterStatus === 'empty'
-                            ? 'bg-white text-amber-700 shadow-sm'
-                            : 'text-slate-500 hover:text-amber-600'
-                        }`}
-                      >
-                        Kosong ({detailsStats.empty})
-                      </button>
-                    </div>
-
-                    <div className="relative w-full sm:w-64 shrink-0">
-                      <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        placeholder="Cari kolom..."
-                        value={detailsSearchTerm}
-                        onChange={(e) => setDetailsSearchTerm(e.target.value)}
-                        className="w-full pl-8.5 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-slate-50/50 font-medium placeholder-slate-400"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Scrollable Groups */}
-                  <div className="flex-1 overflow-y-auto p-5 space-y-6 scroll-smooth">
-                    {/* Render helper */}
-                    {(() => {
-                      const categoryDefinitions: {
-                        id: 'identitas' | 'alamat' | 'kontak' | 'ayah' | 'ibu' | 'wali' | 'akademik' | 'bantuan' | 'periodik';
-                        anchor: string;
-                        title: string;
-                        subtitle: string;
-                        icon: any;
-                        iconBg: string;
-                        iconColor: string;
-                      }[] = [
-                        {
-                          id: 'identitas',
-                          anchor: 'section-identitas',
-                          title: '👤 1. BIODATA & IDENTITAS SISWA',
-                          subtitle: 'Informasi pokok, NIPD, NISN, NIK, tempat/tgl lahir, agama, dan akta kelahiran',
-                          icon: User,
-                          iconBg: 'bg-blue-50',
-                          iconColor: 'text-blue-600',
-                        },
-                        {
-                          id: 'alamat',
-                          anchor: 'section-alamat',
-                          title: '📍 2. ALAMAT & WILAYAH DOMISILI',
-                          subtitle: 'Alamat tempat tinggal, RT/RW, Dusun, Kelurahan, Kecamatan, Kode Pos, Transportasi, dan Titik Koordinat',
-                          icon: MapPin,
-                          iconBg: 'bg-emerald-50',
-                          iconColor: 'text-emerald-600',
-                        },
-                        {
-                          id: 'kontak',
-                          anchor: 'section-kontak',
-                          title: '📞 3. KONTAK & KOMUNIKASI',
-                          subtitle: 'Nomor telepon rumah, nomor HP/WhatsApp, dan alamat surat elektronik (email)',
-                          icon: Phone,
-                          iconBg: 'bg-cyan-50',
-                          iconColor: 'text-cyan-600',
-                        },
-                        {
-                          id: 'ayah',
-                          anchor: 'section-ayah',
-                          title: '👨 4. DATA AYAH KANDUNG',
-                          subtitle: 'Nama ayah kandung, NIK, tahun lahir, pendidikan, pekerjaan, dan penghasilan',
-                          icon: Users,
-                          iconBg: 'bg-amber-50',
-                          iconColor: 'text-amber-600',
-                        },
-                        {
-                          id: 'ibu',
-                          anchor: 'section-ibu',
-                          title: '👩 5. DATA IBU KANDUNG',
-                          subtitle: 'Nama ibu kandung, NIK, tahun lahir, pendidikan, pekerjaan, dan penghasilan',
-                          icon: Heart,
-                          iconBg: 'bg-pink-50',
-                          iconColor: 'text-pink-600',
-                        },
-                        {
-                          id: 'wali',
-                          anchor: 'section-wali',
-                          title: '👥 6. DATA WALI MURID',
-                          subtitle: 'Nama wali murid, NIK, tahun lahir, pendidikan, pekerjaan, dan penghasilan',
-                          icon: Users,
-                          iconBg: 'bg-indigo-50',
-                          iconColor: 'text-indigo-600',
-                        },
-                        {
-                          id: 'akademik',
-                          anchor: 'section-akademik',
-                          title: '🎓 7. ROMBEL & RIWAYAT AKADEMIK',
-                          subtitle: 'Rombel/kelas saat ini, asal sekolah, nomor peserta ujian nasional, dan ijazah',
-                          icon: School,
-                          iconBg: 'bg-purple-50',
-                          iconColor: 'text-purple-600',
-                        },
-                        {
-                          id: 'bantuan',
-                          anchor: 'section-bantuan',
-                          title: '💳 8. PROGRAM BANTUAN SOSIAL & KIP/PIP',
-                          subtitle: 'KPS/PKH, KIP, kelayakan usulan PIP sekolah, serta nomor rekening tabungan bank penyalur',
-                          icon: CreditCard,
-                          iconBg: 'bg-teal-50',
-                          iconColor: 'text-teal-600',
-                        },
-                        {
-                          id: 'periodik',
-                          anchor: 'section-periodik',
-                          title: '⚖️ 9. DATA FISIK PERIODIK & KARTU KELUARGA',
-                          subtitle: 'Nomor Kartu Keluarga (KK), berat badan, tinggi badan, dan lingkar kepala',
-                          icon: Scale,
-                          iconBg: 'bg-rose-50',
-                          iconColor: 'text-rose-600',
-                        },
-                      ];
-
-                      const renderFieldRow = (field: typeof detailFields[0]) => {
-                        const isFilled = field.value.trim() !== '';
-                        const highlightText = (text: string, search: string) => {
-                          if (!search) return text;
-                          const parts = text.split(new RegExp(`(${search})`, 'gi'));
-                          return (
-                            <span>
-                              {parts.map((part, i) => 
-                                part.toLowerCase() === search.toLowerCase() ? (
-                                  <mark key={i} className="bg-yellow-100 text-slate-900 font-bold px-0.5 rounded">{part}</mark>
-                                ) : (
-                                  part
-                                )
-                              )}
-                            </span>
-                          );
-                        };
-
+                    <nav className="flex flex-row md:flex-col gap-0.5">
+                      {categoryDefinitions.map((cat) => {
+                        const totalInCat = detailFields.filter((f) => f.category === cat.id);
+                        const filledInCat = totalInCat.filter((f) => f.value.trim() !== '').length;
+                        const visibleCount = filteredDetailFields.filter((f) => f.category === cat.id).length;
+                        const isComplete = totalInCat.length > 0 && filledInCat === totalInCat.length;
                         return (
-                          <div 
-                            key={field.colIndex}
-                            className="py-3 border-b border-slate-100/70 last:border-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs animate-fade-in"
-                          >
-                            <div className="flex items-center gap-2 max-w-sm">
-                              <span className="w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0" />
-                              <div>
-                                <div className="font-bold text-slate-700">{highlightText(field.header, detailsSearchTerm)}</div>
-                                <div className="text-[10px] text-slate-400 font-semibold font-mono">Kolom {field.colLetter}</div>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-3">
-                              <span className={`px-2.5 py-1 rounded-lg font-bold min-h-[1.5rem] break-words text-left sm:text-right ${
-                                isFilled 
-                                  ? 'bg-slate-50 text-slate-800 border border-slate-100' 
-                                  : 'bg-amber-50/40 text-amber-600/70 italic border border-amber-100/30'
-                              }`}>
-                                {isFilled ? highlightText(field.value, detailsSearchTerm) : 'Belum diisi'}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      };
-
-                      if (filteredDetailFields.length === 0) {
-                        return (
-                          <div className="py-16 text-center text-slate-400 text-xs font-semibold flex flex-col items-center justify-center gap-2 bg-white rounded-2xl border border-slate-100">
-                            <div className="p-3 bg-slate-50 rounded-full text-slate-400 mb-1">
-                              <Filter className="w-5 h-5" />
-                            </div>
-                            Tidak ada kolom data yang cocok dengan kriteria filter dan pencarian.
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <>
-                          {categoryDefinitions.map((cat) => {
-                            const groupFields = filteredDetailFields.filter(f => f.category === cat.id);
-                            if (groupFields.length === 0) return null;
-                            const IconComponent = cat.icon;
-
-                            return (
-                              <div key={cat.id} id={cat.anchor} className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-xs scroll-mt-4">
-                                <div className="flex items-center gap-2 pb-4 border-b border-slate-100 mb-3">
-                                  <div className={`p-2 ${cat.iconBg} ${cat.iconColor} rounded-xl`}>
-                                    <IconComponent className="w-4 h-4" />
-                                  </div>
-                                  <div>
-                                    <h4 className="font-black text-slate-800 text-sm">{cat.title}</h4>
-                                    <p className="text-[10px] text-slate-400 font-semibold">{cat.subtitle}</p>
-                                  </div>
-                                </div>
-                                <div className="divide-y divide-slate-50">
-                                  {groupFields.map(renderFieldRow)}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </>
-                      );
-                    })()}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {detailsViewMode === 'grid' && (
-              <>
-                {/* Sub-Header & Filters */}
-                <div className="p-4 border-b border-gray-100 bg-white flex flex-col md:flex-row items-center justify-between gap-4 shrink-0">
-                  {/* Dynamic Filter Status segment control */}
-                  <div className="flex bg-slate-100 p-1 rounded-xl w-full md:w-auto shrink-0 border border-slate-200/55">
-                    <button
-                      type="button"
-                      onClick={() => setFilterStatus('all')}
-                      className={`flex-1 md:flex-initial px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                        filterStatus === 'all'
-                          ? 'bg-white text-slate-800 shadow-sm'
-                          : 'text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      Semua ({detailsStats.total})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterStatus('filled')}
-                      className={`flex-1 md:flex-initial px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                        filterStatus === 'filled'
-                          ? 'bg-white text-emerald-700 shadow-sm'
-                          : 'text-slate-500 hover:text-emerald-600'
-                      }`}
-                    >
-                      Terisi ({detailsStats.filled})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterStatus('empty')}
-                      className={`flex-1 md:flex-initial px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                        filterStatus === 'empty'
-                          ? 'bg-white text-amber-700 shadow-sm'
-                          : 'text-slate-500 hover:text-amber-600'
-                      }`}
-                    >
-                      Kosong ({detailsStats.empty})
-                    </button>
-                  </div>
-                  
-                  <div className="flex items-center gap-3 w-full md:w-auto">
-                    {/* Search field */}
-                    <div className="relative w-full md:w-80">
-                      <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        placeholder="Cari nama kolom atau nilai..."
-                        value={detailsSearchTerm}
-                        onChange={(e) => setDetailsSearchTerm(e.target.value)}
-                        className="w-full pl-9 pr-4 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-slate-50/50 font-medium placeholder-slate-400"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Scrollable Content Grid */}
-                <div className="p-5 overflow-y-auto flex-1 bg-slate-50/50">
-                  {filteredDetailFields.length > 0 ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                      {filteredDetailFields.map((field) => {
-                        const isFilled = field.value.trim() !== '';
-                        // Highlight search match in text if search term is provided
-                        const highlightText = (text: string, search: string) => {
-                          if (!search) return text;
-                          const parts = text.split(new RegExp(`(${search})`, 'gi'));
-                          return (
-                            <span>
-                              {parts.map((part, i) => 
-                                part.toLowerCase() === search.toLowerCase() ? (
-                                  <mark key={i} className="bg-yellow-100 text-slate-900 font-bold px-0.5 rounded">{part}</mark>
-                                ) : (
-                                  part
-                                )
-                              )}
-                            </span>
-                          );
-                        };
-
-                        return (
-                          <div 
-                            key={field.colIndex} 
-                            className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between hover:border-blue-400 hover:shadow-md ${
-                              isFilled 
-                                ? 'bg-white border-slate-200/80 shadow-sm' 
-                                : 'bg-slate-100/60 border-slate-200/30 text-slate-400'
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => {
+                              document.getElementById(cat.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }}
+                            disabled={visibleCount === 0}
+                            className={`shrink-0 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors text-left cursor-pointer ${
+                              visibleCount === 0
+                                ? 'text-slate-300 cursor-not-allowed'
+                                : 'text-slate-700 hover:bg-blue-50/70 hover:text-[#17469e]'
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-2.5 mb-1.5">
-                              <span 
-                                className={`text-[10px] font-extrabold uppercase tracking-wide truncate ${
-                                  isFilled ? 'text-slate-500' : 'text-slate-400'
-                                }`}
-                                title={field.header}
-                              >
-                                {highlightText(field.header, detailsSearchTerm)}
-                              </span>
-                              <span 
-                                className={`px-1.5 py-0.5 text-[9px] font-mono rounded font-bold shrink-0 ${
-                                  isFilled 
-                                    ? 'bg-blue-50 text-blue-700 border border-blue-100/50' 
-                                    : 'bg-slate-200/50 text-slate-400'
-                                }`}
-                              >
-                                {field.colLetter}
-                              </span>
-                            </div>
-                            <div className={`text-xs font-bold mt-1 break-words leading-relaxed ${
-                              isFilled ? 'text-slate-800' : 'text-slate-300 italic font-medium'
-                            }`}>
-                              {isFilled ? highlightText(field.value, detailsSearchTerm) : 'Tidak ada data'}
-                            </div>
-                          </div>
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${visibleCount === 0 ? 'bg-slate-200' : cat.dotClass}`} />
+                              <span className="truncate">{cat.navLabel}</span>
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded shrink-0 ${
+                                visibleCount === 0
+                                  ? 'text-slate-300'
+                                  : isComplete
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {filledInCat}/{totalInCat.length}
+                            </span>
+                          </button>
                         );
                       })}
-                    </div>
-                  ) : (
-                    <div className="py-16 text-center text-slate-400 text-xs font-semibold flex flex-col items-center justify-center gap-2">
-                      <div className="p-3 bg-slate-100 rounded-full text-slate-400 mb-1">
-                        <Filter className="w-5 h-5" />
-                      </div>
-                      Tidak ada kolom data yang cocok dengan kriteria filter dan pencarian.
-                    </div>
-                  )}
-                </div>
+                    </nav>
+                  </aside>
 
-                {/* Footer */}
-                <div className="p-4 border-t border-gray-100 bg-slate-50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 font-medium shrink-0">
-                  <div>
-                    Menampilkan <strong className="text-slate-700">{filteredDetailFields.length}</strong> dari <strong className="text-slate-700">{detailFields.length}</strong> kolom (B - AQ).
+                  {/* Right Content Area: High-Density 2-Column Grouped Profile */}
+                  <div className="flex-1 overflow-y-auto p-3 space-y-2.5 scroll-smooth">
+                    {filteredDetailFields.length === 0 ? (
+                      <div className="py-14 text-center text-slate-400 text-xs font-semibold flex flex-col items-center justify-center gap-2 bg-white rounded-xl border border-slate-200/70">
+                        <Filter className="w-5 h-5 text-slate-300" />
+                        Tidak ada kolom data yang cocok dengan filter dan pencarian.
+                      </div>
+                    ) : (
+                      categoryDefinitions.map((cat) => {
+                        const groupFields = filteredDetailFields.filter((f) => f.category === cat.id);
+                        if (groupFields.length === 0) return null;
+                        const allInCat = detailFields.filter((f) => f.category === cat.id);
+                        const filledInCat = allInCat.filter((f) => f.value.trim() !== '').length;
+                        const IconComponent = cat.icon;
+
+                        return (
+                          <section
+                            key={cat.id}
+                            id={cat.anchor}
+                            className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden scroll-mt-2"
+                          >
+                            <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-slate-50/90 border-b border-slate-200/70">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div className={`w-6 h-6 ${cat.iconBg} ${cat.iconColor} rounded-md flex items-center justify-center shrink-0`}>
+                                  <IconComponent className="w-3.5 h-3.5" />
+                                </div>
+                                <h4 className="font-extrabold text-slate-800 text-xs uppercase tracking-wide truncate">
+                                  {cat.title}
+                                </h4>
+                              </div>
+                              <span
+                                className={`text-[10px] font-bold tabular-nums px-2 py-0.5 rounded-md shrink-0 ${
+                                  filledInCat === allInCat.length
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
+                                    : 'bg-white text-slate-500 border border-slate-200'
+                                }`}
+                              >
+                                {filledInCat}/{allInCat.length} terisi
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 lg:grid-cols-2">
+                              {groupFields.map((field) => {
+                                const isFilled = field.value.trim() !== '';
+                                return (
+                                  <div
+                                    key={field.colIndex}
+                                    className="px-3 py-1.5 border-b border-slate-100 lg:odd:border-r flex items-baseline justify-between gap-3 hover:bg-blue-50/35 transition-colors"
+                                  >
+                                    <div className="flex items-center gap-1.5 min-w-0 max-w-[52%]">
+                                      <span className="text-[11px] font-semibold text-slate-500 leading-snug truncate" title={field.header}>
+                                        {highlightText(field.header, detailsSearchTerm)}
+                                      </span>
+                                      <span
+                                        className="text-[9px] font-mono font-bold text-slate-400 bg-slate-100 px-1 rounded shrink-0"
+                                        title={`Kolom ${field.colLetter}`}
+                                      >
+                                        {field.colLetter}
+                                      </span>
+                                    </div>
+                                    <div
+                                      className={`text-xs text-right break-words min-w-0 leading-snug ${
+                                        isFilled
+                                          ? 'font-bold text-slate-900 tabular-nums'
+                                          : 'text-[11px] italic font-medium text-amber-600/80 bg-amber-50/70 px-1.5 py-0.5 rounded'
+                                      }`}
+                                    >
+                                      {isFilled ? highlightText(field.value, detailsSearchTerm) : 'Kosong'}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </section>
+                        );
+                      })
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsDetailsOpen(false)}
-                    className="w-full sm:w-auto px-5 py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl text-xs transition-colors shadow-sm"
-                  >
-                    Tutup Detail Data
-                  </button>
                 </div>
-              </>
-            )}
+              );
+            })()}
+
+            {detailsViewMode === 'grid' && (() => {
+              const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const highlightText = (text: string, search: string) => {
+                if (!search.trim()) return text;
+                const safe = escapeRegex(search.trim());
+                const parts = text.split(new RegExp(`(${safe})`, 'gi'));
+                return (
+                  <>
+                    {parts.map((part, i) =>
+                      part.toLowerCase() === search.trim().toLowerCase() ? (
+                        <mark key={i} className="bg-yellow-200/80 text-slate-900 font-bold px-0.5 rounded">
+                          {part}
+                        </mark>
+                      ) : (
+                        part
+                      )
+                    )}
+                  </>
+                );
+              };
+
+              return (
+                <>
+                  {/* Compact Scrollable Content Grid */}
+                  <div className="p-3 overflow-y-auto flex-1 bg-[#f1f6fc]">
+                    {filteredDetailFields.length > 0 ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                        {filteredDetailFields.map((field) => {
+                          const isFilled = field.value.trim() !== '';
+                          return (
+                            <div
+                              key={field.colIndex}
+                              className={`px-2.5 py-2 rounded-lg border transition-colors flex flex-col justify-between ${
+                                isFilled
+                                  ? 'bg-white border-slate-200/80 hover:border-blue-400'
+                                  : 'bg-slate-50/80 border-slate-200/50 text-slate-400'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-1.5 mb-0.5">
+                                <span
+                                  className={`text-[10px] font-bold uppercase tracking-wide truncate ${
+                                    isFilled ? 'text-slate-500' : 'text-slate-400'
+                                  }`}
+                                  title={field.header}
+                                >
+                                  {highlightText(field.header, detailsSearchTerm)}
+                                </span>
+                                <span
+                                  className={`px-1 py-0.5 text-[9px] font-mono rounded font-bold shrink-0 ${
+                                    isFilled
+                                      ? 'bg-blue-50 text-[#17469e]'
+                                      : 'bg-slate-200/60 text-slate-400'
+                                  }`}
+                                >
+                                  {field.colLetter}
+                                </span>
+                              </div>
+                              <div
+                                className={`text-xs break-words leading-snug ${
+                                  isFilled ? 'font-bold text-slate-900 tabular-nums' : 'text-[11px] text-amber-600/75 italic font-medium'
+                                }`}
+                              >
+                                {isFilled ? highlightText(field.value, detailsSearchTerm) : 'Kosong'}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="py-14 text-center text-slate-400 text-xs font-semibold flex flex-col items-center justify-center gap-2 bg-white rounded-xl border border-slate-200/70">
+                        <Filter className="w-5 h-5 text-slate-300" />
+                        Tidak ada kolom data yang cocok dengan filter dan pencarian.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Compact Footer */}
+                  <div className="px-4 py-2 border-t border-slate-200 bg-white flex items-center justify-between gap-2 text-[11px] text-slate-500 font-medium shrink-0">
+                    <div>
+                      Menampilkan <strong className="text-slate-800">{filteredDetailFields.length}</strong> dari <strong className="text-slate-800">{detailFields.length}</strong> kolom
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsDetailsOpen(false)}
+                      className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-lg text-[11px] transition-colors cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}

@@ -1,0 +1,38 @@
+{
+  "appId": "id.sch.lombanglaok1.xdeganedu",
+  "productName": "X-Degan EDU",
+  "copyright": "Copyright © 2026 UPTD SDN Lombang Laok 1",
+  "directories": {
+    "output": "release"
+  },
+  "asar": true,
+  "files": [
+    "dist/**/*",
+    "!dist/server.cjs",
+    "!dist/server.cjs.map",
+    "electron/**/*",
+    "public/ICON.ico",
+    "package.json"
+  ],
+  "win": {
+    "icon": "public/ICON.ico",
+    "target": [
+      {
+        "target": "msi",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+  },
+  "msi": {
+    "oneClick": false,
+    "perMachine": false,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "X-Degan EDU",
+    "runAfterFinish": true,
+    "menuCategory": "X-Degan EDU"
+  }
+}
