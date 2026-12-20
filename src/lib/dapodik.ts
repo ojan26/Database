@@ -1,11 +1,12 @@
-import { Siswa } from '../types';
+import { Guru, Siswa } from '../types';
 
 export type DapodikConnectionMode = 'proxy' | 'direct';
 
 export type DapodikEndpointName =
   | 'getSekolah'
   | 'getRombonganBelajar'
-  | 'getPesertaDidik';
+  | 'getPesertaDidik'
+  | 'getGtk';
 
 export interface DapodikConfig {
   baseUrl: string;
@@ -138,6 +139,75 @@ export interface DapodikPesertaDidik {
   alat_transportasi_id_str?: string;
   lintang?: string | number;
   bujur?: string | number;
+  [key: string]: any;
+}
+
+export interface DapodikGtk {
+  ptk_id?: string;
+  ptk_terdaftar_id?: string;
+  tahun_ajaran_id?: string;
+  nama?: string;
+  nuptk?: string;
+  nip?: string;
+  nik?: string;
+  no_kk?: string;
+  jenis_kelamin?: string;
+  tempat_lahir?: string;
+  tanggal_lahir?: string;
+  agama_id?: string | number;
+  agama_id_str?: string;
+  status_kepegawaian_id?: string | number;
+  status_kepegawaian_id_str?: string;
+  jenis_ptk_id?: string | number;
+  jenis_ptk_id_str?: string;
+  jabatan_ptk_id?: string | number;
+  jabatan_ptk_id_str?: string;
+  ptk_induk?: string | number;
+  tugas_tambahan?: string | any[];
+  sk_cpns?: string;
+  tanggal_cpns?: string;
+  sk_pengangkatan?: string;
+  tmt_pengangkatan?: string;
+  lembaga_pengangkatan_id_str?: string;
+  pangkat_golongan_id_str?: string;
+  sumber_gaji_id_str?: string;
+  tmt_pns?: string;
+  alamat_jalan?: string;
+  rt?: string | number;
+  rw?: string | number;
+  nama_dusun?: string;
+  desa_kelurahan?: string;
+  kecamatan?: string;
+  kode_pos?: string;
+  nomor_telepon_rumah?: string;
+  telepon?: string;
+  no_hp?: string;
+  nomor_hp?: string;
+  hp?: string;
+  email?: string;
+  lintang?: string | number;
+  bujur?: string | number;
+  nama_ibu_kandung?: string;
+  status_perkawinan?: string;
+  nama_suami_istri?: string;
+  nip_suami_istri?: string;
+  pekerjaan_suami_istri_id_str?: string;
+  sudah_lisensi_kepala_sekolah?: string | number;
+  pernah_diklat_kepengawasan?: string | number;
+  keahlian_braille?: string | number;
+  keahlian_bahasa_isyarat?: string | number;
+  npwp?: string;
+  nama_wajib_pajak?: string;
+  kewarganegaraan?: string;
+  bank?: string;
+  nomor_rekening_bank?: string;
+  rekening_atas_nama?: string;
+  karpeg?: string;
+  karis_karsu?: string;
+  nuks?: string;
+  jenis_keluar_id?: string | number;
+  jenis_keluar_id_str?: string;
+  tgl_ptk_keluar?: string;
   [key: string]: any;
 }
 
@@ -707,3 +777,131 @@ export function mapDapodikPesertaDidikToSiswa(
     jmlSaudaraKandung: asText(pd.jumlah_saudara_kandung),
   };
 }
+
+function resolveTugasTambahan(raw: unknown): string {
+  if (!raw) return '';
+  if (typeof raw === 'string') return raw.trim();
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object') {
+          return asText(item.jabatan_ptk_id_str || item.nama || item.tugas_tambahan);
+        }
+        return '';
+      })
+      .filter(Boolean)
+      .join(', ');
+  }
+  return '';
+}
+
+export function mapDapodikGtkToGuru(gtk: DapodikGtk, index: number): Guru {
+  const jkRaw = asText(gtk.jenis_kelamin).toUpperCase();
+  const jenisKelamin: 'L' | 'P' = jkRaw.startsWith('P') ? 'P' : 'L';
+  const statusKepegawaian = asText(gtk.status_kepegawaian_id_str || gtk.status_kepegawaian);
+  const jenisPtk = asText(gtk.jenis_ptk_id_str || gtk.jabatan_ptk_id_str || 'Guru');
+  const pangkatGolongan = asText(gtk.pangkat_golongan_id_str || gtk.pangkat_golongan);
+  const lembagaPengangkatan = asText(gtk.lembaga_pengangkatan_id_str || gtk.lembaga_pengangkatan);
+  const nipClean = asText(gtk.nip) || '-';
+  const hpClean = asText(gtk.no_hp || gtk.nomor_hp || gtk.hp);
+  const telpClean = asText(gtk.nomor_telepon_rumah || gtk.telepon) || hpClean || '-';
+  const alamatJalan = asText(gtk.alamat_jalan);
+  const tugasTambahan = resolveTugasTambahan(gtk.tugas_tambahan || gtk.rwy_tugas_tambahan);
+  const sudahLisensiKepalaSekolah = formatYesNo(gtk.sudah_lisensi_kepala_sekolah);
+  const pernahDiklatKepengawasan = formatYesNo(gtk.pernah_diklat_kepengawasan);
+
+  // Determine lifecycle status only if Dapodik explicitly provides an exit reason
+  const jenisKeluarStr = asText(gtk.jenis_keluar_id_str).toLowerCase();
+  let statusKeaktifan: string | undefined;
+  let tanggalStatus: string | undefined;
+  let alasanStatus: string | undefined;
+  if (jenisKeluarStr) {
+    if (jenisKeluarStr.includes('pensiun')) {
+      statusKeaktifan = 'Pensiun';
+    } else if (jenisKeluarStr.includes('mutasi') || jenisKeluarStr.includes('pindah')) {
+      statusKeaktifan = 'Mutasi';
+    } else if (
+      jenisKeluarStr.includes('berhenti') ||
+      jenisKeluarStr.includes('diberhentikan') ||
+      jenisKeluarStr.includes('mengundurkan') ||
+      jenisKeluarStr.includes('wafat') ||
+      jenisKeluarStr.includes('meninggal')
+    ) {
+      statusKeaktifan = 'Berhenti';
+    }
+    if (statusKeaktifan) {
+      tanggalStatus = asText(gtk.tgl_ptk_keluar) || undefined;
+      alasanStatus = asText(gtk.jenis_keluar_id_str) || undefined;
+    }
+  }
+
+  return {
+    no: index + 1,
+    nama: asText(gtk.nama),
+    nuptk: asText(gtk.nuptk),
+    jenisKelamin,
+    jk: jenisKelamin,
+    tempatLahir: asText(gtk.tempat_lahir),
+    tanggalLahir: asText(gtk.tanggal_lahir),
+    agama: asText(gtk.agama_id_str),
+    namaIbuKandung: asText(gtk.nama_ibu_kandung),
+    kewarganegaraan: asText(gtk.kewarganegaraan),
+    nik: asText(gtk.nik),
+    noKk: asText(gtk.no_kk),
+
+    nip: nipClean,
+    statusKepegawaian,
+    status: statusKepegawaian || 'Non-PNS',
+    jenisPtk,
+    tugasTambahan,
+    skCpns: asText(gtk.sk_cpns),
+    tanggalCpns: asText(gtk.tanggal_cpns),
+    skPengangkatan: asText(gtk.sk_pengangkatan),
+    tmtPengangkatan: asText(gtk.tmt_pengangkatan),
+    lembagaPengangkatan,
+    lembagaPengangkat: lembagaPengangkatan,
+    pangkatGolongan,
+    golongan: pangkatGolongan || '-',
+    sumberGaji: asText(gtk.sumber_gaji_id_str || gtk.sumber_gaji),
+    tmtPns: asText(gtk.tmt_pns),
+    karpeg: asText(gtk.karpeg),
+    karisKarsu: asText(gtk.karis_karsu),
+
+    alamatJalan,
+    alamat: alamatJalan,
+    rt: asText(gtk.rt),
+    rw: asText(gtk.rw),
+    namaDusun: asText(gtk.nama_dusun),
+    desaKelurahan: asText(gtk.desa_kelurahan),
+    kecamatan: asText(gtk.kecamatan),
+    kodePos: asText(gtk.kode_pos),
+    telepon: telpClean,
+    hp: hpClean,
+    email: asText(gtk.email),
+    lintang: asText(gtk.lintang),
+    bujur: asText(gtk.bujur),
+
+    statusPerkawinan: asText(gtk.status_perkawinan),
+    namaSuamiIstri: asText(gtk.nama_suami_istri),
+    nipSuamiIstri: asText(gtk.nip_suami_istri),
+    pekerjaanSuamiIstri: asText(gtk.pekerjaan_suami_istri_id_str),
+
+    sudahLisensiKepalaSekolah,
+    lisensiKepsek: sudahLisensiKepalaSekolah,
+    pernahDiklatKepengawasan,
+    diklatKepengawasan: pernahDiklatKepengawasan,
+    keahlianBraille: formatYesNo(gtk.keahlian_braille),
+    keahlianBahasaIsyarat: formatYesNo(gtk.keahlian_bahasa_isyarat),
+    nuks: asText(gtk.nuks),
+
+    npwp: asText(gtk.npwp),
+    namaWajibPajak: asText(gtk.nama_wajib_pajak),
+    bank: asText(gtk.bank),
+    nomorRekeningBank: asText(gtk.nomor_rekening_bank),
+    rekeningAtasNama: asText(gtk.rekening_atas_nama),
+
+    ...(statusKeaktifan ? { statusKeaktifan, tanggalStatus, alasanStatus } : {}),
+  };
+}
+

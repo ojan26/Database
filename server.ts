@@ -29,6 +29,7 @@ const ALLOWED_DAPODIK_ENDPOINTS = new Set([
   'getSekolah',
   'getRombonganBelajar',
   'getPesertaDidik',
+  'getGtk',
 ]);
 
 function isBlockedMetadataHost(hostname: string): boolean {
@@ -73,7 +74,7 @@ function validateAndBuildDapodikUrl(
     throw new Error('URL Host Dapodik wajib diisi (contoh: http://localhost:5774).');
   }
   if (typeof endpoint !== 'string' || !ALLOWED_DAPODIK_ENDPOINTS.has(endpoint)) {
-    throw new Error('Endpoint Dapodik tidak diizinkan. Gunakan getSekolah, getRombonganBelajar, atau getPesertaDidik.');
+    throw new Error('Endpoint Dapodik tidak diizinkan. Gunakan getSekolah, getRombonganBelajar, getPesertaDidik, atau getGtk.');
   }
   const cleanNpsn = typeof npsn === 'string' ? npsn.trim() : '';
   if (!/^\d{8}$/.test(cleanNpsn)) {

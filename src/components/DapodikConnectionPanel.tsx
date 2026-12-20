@@ -19,13 +19,15 @@ import {
   Info,
   ShieldCheck,
   Clock,
+  UserCheck,
 } from 'lucide-react';
-import { Siswa } from '../types';
+import { Guru, Siswa } from '../types';
 import {
   DapodikConfig,
   DapodikConnectionMode,
   DapodikEndpointName,
   DapodikFetchResult,
+  DapodikGtk,
   DapodikPesertaDidik,
   DapodikRombel,
   DapodikSekolah,
@@ -36,6 +38,7 @@ import {
   isValidDapodikUrl,
   isValidNpsn,
   loadDapodikConfig,
+  mapDapodikGtkToGuru,
   mapDapodikPesertaDidikToSiswa,
   normalizeDapodikBaseUrl,
   resolveRombelName,
@@ -45,7 +48,9 @@ import {
 
 interface DapodikConnectionPanelProps {
   onImportSiswa: (students: Siswa[], mode: 'skip' | 'update') => Promise<void>;
+  onImportGuru: (teachers: Guru[], mode: 'skip' | 'update') => Promise<void>;
   currentSiswaCount: number;
+  currentGuruCount: number;
   currentUserRole?: string;
 }
 
@@ -61,11 +66,14 @@ const ENDPOINT_META: { name: DapodikEndpointName; path: string; label: string }[
   { name: 'getSekolah', path: '/WebService/getSekolah', label: 'Profil Sekolah' },
   { name: 'getRombonganBelajar', path: '/WebService/getRombonganBelajar', label: 'Rombongan Belajar' },
   { name: 'getPesertaDidik', path: '/WebService/getPesertaDidik', label: 'Peserta Didik' },
+  { name: 'getGtk', path: '/WebService/getGtk', label: 'Guru / GTK' },
 ];
 
 export default function DapodikConnectionPanel({
   onImportSiswa,
+  onImportGuru,
   currentSiswaCount,
+  currentGuruCount,
   currentUserRole,
 }: DapodikConnectionPanelProps) {
   const initialConfig = useMemo(() => loadDapodikConfig(), []);
@@ -85,24 +93,31 @@ export default function DapodikConnectionPanel({
   const [globalSuccess, setGlobalSuccess] = useState<string | null>(null);
 
   const [isTesting, setIsTesting] = useState(false);
+  const [isFetchingGtk, setIsFetchingGtk] = useState(false);
   const [isFetchingAll, setIsFetchingAll] = useState(false);
   const [isSyncingToMaster, setIsSyncingToMaster] = useState(false);
+  const [isSyncingGuruToMaster, setIsSyncingGuruToMaster] = useState(false);
   const [importMode, setImportMode] = useState<'update' | 'skip'>('update');
+  const [guruImportMode, setGuruImportMode] = useState<'update' | 'skip'>('update');
 
   const [endpointStates, setEndpointStates] = useState<Record<DapodikEndpointName, EndpointState>>({
     getSekolah: { status: 'idle' },
     getRombonganBelajar: { status: 'idle' },
     getPesertaDidik: { status: 'idle' },
+    getGtk: { status: 'idle' },
   });
 
   const [sekolahData, setSekolahData] = useState<DapodikSekolah | null>(null);
   const [rombelData, setRombelData] = useState<DapodikRombel[]>([]);
   const [pdData, setPdData] = useState<DapodikPesertaDidik[]>([]);
-  const [activePreviewTab, setActivePreviewTab] = useState<'sekolah' | 'rombel' | 'pd'>('sekolah');
+  const [gtkData, setGtkData] = useState<DapodikGtk[]>([]);
+  const [activePreviewTab, setActivePreviewTab] = useState<'sekolah' | 'rombel' | 'pd' | 'gtk'>('sekolah');
 
   const [rombelSearch, setRombelSearch] = useState('');
   const [pdSearch, setPdSearch] = useState('');
   const [selectedRombelFilter, setSelectedRombelFilter] = useState('Semua');
+  const [gtkSearch, setGtkSearch] = useState('');
+  const [selectedPtkFilter, setSelectedPtkFilter] = useState('Semua');
 
   const isCloudHttpsHost = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -130,6 +145,11 @@ export default function DapodikConnectionPanel({
     [pdData, rombelLookup]
   );
 
+  const mappedGuruList = useMemo(
+    () => gtkData.map((g, idx) => mapDapodikGtkToGuru(g, idx)),
+    [gtkData]
+  );
+
   const uniqueRombelNames = useMemo(() => {
     const names = new Set<string>();
     pdData.forEach((pd) => {
@@ -138,6 +158,14 @@ export default function DapodikConnectionPanel({
     });
     return ['Semua', ...Array.from(names).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }))];
   }, [pdData, rombelLookup]);
+
+  const uniqueJenisPtk = useMemo(() => {
+    const names = new Set<string>();
+    mappedGuruList.forEach((g) => {
+      if (g.jenisPtk) names.add(g.jenisPtk);
+    });
+    return ['Semua', ...Array.from(names).sort((a, b) => a.localeCompare(b, 'id'))];
+  }, [mappedGuruList]);
 
   const filteredRombel = useMemo(() => {
     const q = rombelSearch.trim().toLowerCase();
@@ -159,6 +187,17 @@ export default function DapodikConnectionPanel({
         .some((v) => String(v || '').toLowerCase().includes(q));
     });
   }, [pdData, pdSearch, selectedRombelFilter, rombelLookup]);
+
+  const filteredGtk = useMemo(() => {
+    const q = gtkSearch.trim().toLowerCase();
+    return mappedGuruList.filter((g) => {
+      const matchPtk = selectedPtkFilter === 'Semua' || g.jenisPtk === selectedPtkFilter;
+      if (!matchPtk) return false;
+      if (!q) return true;
+      return [g.nama, g.nip, g.nuptk, g.nik, g.jenisPtk, g.statusKepegawaian, g.tugasTambahan]
+        .some((v) => String(v || '').toLowerCase().includes(q));
+    });
+  }, [mappedGuruList, gtkSearch, selectedPtkFilter]);
 
   const buildCurrentConfig = (overrides?: Partial<DapodikConfig>): DapodikConfig => ({
     baseUrl: normalizedUrl,
@@ -283,6 +322,44 @@ export default function DapodikConnectionPanel({
     }
   };
 
+  const handleFetchGtkOnly = async () => {
+    setGlobalError(null);
+    setGlobalSuccess(null);
+
+    if (!urlValid || !npsnValid || !sanitizedToken) {
+      setGlobalError('Pastikan URL Host Dapodik, NPSN 8 digit, dan Token WebService sudah terisi dengan benar.');
+      return;
+    }
+
+    const cfg = saveDapodikConfig(buildCurrentConfig(), rememberToken);
+    setBaseUrl(cfg.baseUrl);
+    setToken(cfg.token);
+
+    setIsFetchingGtk(true);
+    updateEndpointState('getGtk', { status: 'loading' });
+
+    try {
+      const res = await fetchDapodikEndpoint<DapodikGtk>(cfg, 'getGtk');
+      applyFetchResult('getGtk', res);
+
+      if (res.ok) {
+        setGtkData(res.rows);
+        setSelectedPtkFilter('Semua');
+        setActivePreviewTab('gtk');
+        const now = new Date().toISOString();
+        setLastSyncAt(now);
+        saveDapodikConfig(buildCurrentConfig({ lastSyncAt: now }), rememberToken);
+        setGlobalSuccess(
+          `Berhasil menarik ${res.rows.length} data Guru / GTK dari Dapodik dalam ${res.latencyMs} ms. Periksa tabel di bawah lalu klik "Sinkronkan ke Data Guru".`
+        );
+      } else {
+        setGlobalError(res.error || 'Gagal menarik data Guru / GTK dari Dapodik.');
+      }
+    } finally {
+      setIsFetchingGtk(false);
+    }
+  };
+
   const handleFetchAllData = async () => {
     setGlobalError(null);
     setGlobalSuccess(null);
@@ -301,18 +378,21 @@ export default function DapodikConnectionPanel({
       getSekolah: { status: 'loading' },
       getRombonganBelajar: { status: 'loading' },
       getPesertaDidik: { status: 'loading' },
+      getGtk: { status: 'loading' },
     });
 
     try {
-      const [sekolahRes, rombelRes, pdRes] = await Promise.all([
+      const [sekolahRes, rombelRes, pdRes, gtkRes] = await Promise.all([
         fetchDapodikEndpoint<DapodikSekolah>(cfg, 'getSekolah'),
         fetchDapodikEndpoint<DapodikRombel>(cfg, 'getRombonganBelajar'),
         fetchDapodikEndpoint<DapodikPesertaDidik>(cfg, 'getPesertaDidik'),
+        fetchDapodikEndpoint<DapodikGtk>(cfg, 'getGtk'),
       ]);
 
       applyFetchResult('getSekolah', sekolahRes);
       applyFetchResult('getRombonganBelajar', rombelRes);
       applyFetchResult('getPesertaDidik', pdRes);
+      applyFetchResult('getGtk', gtkRes);
 
       if (sekolahRes.ok && sekolahRes.rows.length > 0) {
         setSekolahData(sekolahRes.rows[0]);
@@ -325,9 +405,13 @@ export default function DapodikConnectionPanel({
         setPdData(pdRes.rows);
         setSelectedRombelFilter('Semua');
       }
+      if (gtkRes.ok) {
+        setGtkData(gtkRes.rows);
+        setSelectedPtkFilter('Semua');
+      }
 
       const now = new Date().toISOString();
-      const anySuccess = sekolahRes.ok || rombelRes.ok || pdRes.ok;
+      const anySuccess = sekolahRes.ok || rombelRes.ok || pdRes.ok || gtkRes.ok;
 
       if (anySuccess) {
         setLastTestedAt(now);
@@ -346,17 +430,26 @@ export default function DapodikConnectionPanel({
         !sekolahRes.ok ? `getSekolah: ${sekolahRes.error}` : null,
         !rombelRes.ok ? `getRombonganBelajar: ${rombelRes.error}` : null,
         !pdRes.ok ? `getPesertaDidik: ${pdRes.error}` : null,
+        !gtkRes.ok ? `getGtk: ${gtkRes.error}` : null,
       ].filter(Boolean);
 
       if (errors.length === 0) {
-        setActivePreviewTab(pdRes.rows.length > 0 ? 'pd' : rombelRes.rows.length > 0 ? 'rombel' : 'sekolah');
+        setActivePreviewTab(
+          gtkRes.rows.length > 0 && pdRes.rows.length === 0
+            ? 'gtk'
+            : pdRes.rows.length > 0
+            ? 'pd'
+            : rombelRes.rows.length > 0
+            ? 'rombel'
+            : 'sekolah'
+        );
         setGlobalSuccess(
-          `Sinkronisasi Dapodik selesai: ${sekolahRes.rows.length} sekolah, ${rombelRes.rows.length} rombel, dan ${pdRes.rows.length} peserta didik berhasil ditarik.`
+          `Sinkronisasi Dapodik selesai: ${sekolahRes.rows.length} sekolah, ${rombelRes.rows.length} rombel, ${pdRes.rows.length} peserta didik, dan ${gtkRes.rows.length} guru/GTK berhasil ditarik.`
         );
       } else if (anySuccess) {
         setGlobalError(`Sebagian endpoint gagal dimuat: ${errors.join(' | ')}`);
       } else {
-        setGlobalError(sekolahRes.error || rombelRes.error || pdRes.error || 'Gagal menarik data dari Dapodik.');
+        setGlobalError(sekolahRes.error || rombelRes.error || pdRes.error || gtkRes.error || 'Gagal menarik data dari Dapodik.');
       }
     } finally {
       setIsFetchingAll(false);
@@ -384,11 +477,36 @@ export default function DapodikConnectionPanel({
     }
   };
 
-  const isConnected = endpointStates.getSekolah.status === 'success';
+  const handleSyncGtkToMaster = async () => {
+    if (!canEdit || mappedGuruList.length === 0) return;
+    setGlobalError(null);
+    setGlobalSuccess(null);
+    setIsSyncingGuruToMaster(true);
+
+    try {
+      await onImportGuru(mappedGuruList, guruImportMode);
+      const now = new Date().toISOString();
+      setLastSyncAt(now);
+      saveDapodikConfig(buildCurrentConfig({ lastSyncAt: now }), rememberToken);
+      setGlobalSuccess(
+        `${mappedGuruList.length} data Guru / GTK dari Dapodik berhasil disinkronkan ke Daftar Guru (Mode: ${guruImportMode === 'update' ? 'Perbarui & Tambah Baru' : 'Hanya Tambah Guru Baru'}). Status pensiun, mutasi, atau berhenti sebelumnya tetap dipertahankan.`
+      );
+    } catch (err: any) {
+      setGlobalError(err?.message || 'Gagal menyimpan data Guru / GTK ke Daftar Guru.');
+    } finally {
+      setIsSyncingGuruToMaster(false);
+    }
+  };
+
+  const isConnected =
+    endpointStates.getSekolah.status === 'success' ||
+    endpointStates.getGtk.status === 'success' ||
+    endpointStates.getPesertaDidik.status === 'success';
   const hasAnyError =
     endpointStates.getSekolah.status === 'error' ||
     endpointStates.getRombonganBelajar.status === 'error' ||
-    endpointStates.getPesertaDidik.status === 'error';
+    endpointStates.getPesertaDidik.status === 'error' ||
+    endpointStates.getGtk.status === 'error';
 
   const formatTime = (iso?: string) => {
     if (!iso) return '-';
@@ -441,8 +559,9 @@ export default function DapodikConnectionPanel({
             </div>
             <p className="text-xs text-slate-500 mt-1">
               Terhubung ke endpoint resmi <span className="font-mono text-slate-700">/WebService/getSekolah</span>,{' '}
-              <span className="font-mono text-slate-700">getRombonganBelajar</span>, dan{' '}
-              <span className="font-mono text-slate-700">getPesertaDidik</span>.
+              <span className="font-mono text-slate-700">getRombonganBelajar</span>,{' '}
+              <span className="font-mono text-slate-700">getPesertaDidik</span>, dan{' '}
+              <span className="font-mono text-slate-700">getGtk</span>.
             </p>
             {(lastSekolahName || lastTestedAt || lastSyncAt) && (
               <div className="flex items-center gap-3 flex-wrap mt-2 text-[11px] text-slate-500">
@@ -748,7 +867,7 @@ export default function DapodikConnectionPanel({
             <button
               type="button"
               onClick={handleTestConnection}
-              disabled={isTesting || isFetchingAll}
+              disabled={isTesting || isFetchingGtk || isFetchingAll}
               className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
@@ -756,19 +875,28 @@ export default function DapodikConnectionPanel({
             </button>
             <button
               type="button"
+              onClick={handleFetchGtkOnly}
+              disabled={isFetchingGtk || isTesting || isFetchingAll}
+              className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <UserCheck className={`w-3.5 h-3.5 ${isFetchingGtk ? 'animate-bounce' : ''}`} />
+              {isFetchingGtk ? 'Menarik Data Guru...' : 'Tarik Data Guru'}
+            </button>
+            <button
+              type="button"
               onClick={handleFetchAllData}
-              disabled={isFetchingAll || isTesting}
+              disabled={isFetchingAll || isTesting || isFetchingGtk}
               className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm shadow-blue-600/20 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Download className={`w-3.5 h-3.5 ${isFetchingAll ? 'animate-bounce' : ''}`} />
-              {isFetchingAll ? 'Menarik 3 Endpoint...' : 'Tarik Semua Data'}
+              {isFetchingAll ? 'Menarik 4 Endpoint...' : 'Tarik Semua Data'}
             </button>
           </div>
         </div>
       </div>
 
       {/* Endpoint Diagnostics Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {ENDPOINT_META.map((ep) => {
           const st = endpointStates[ep.name];
           const previewUrl = buildDapodikEndpointUrl(normalizedUrl, ep.name, npsn || 'XXXXXXXX');
@@ -826,7 +954,7 @@ export default function DapodikConnectionPanel({
       </div>
 
       {/* Live Preview Data Section */}
-      {(sekolahData || rombelData.length > 0 || pdData.length > 0) && (
+      {(sekolahData || rombelData.length > 0 || pdData.length > 0 || gtkData.length > 0) && (
         <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-100 bg-slate-50/70">
             <div className="flex items-center gap-1.5 overflow-x-auto">
@@ -866,6 +994,18 @@ export default function DapodikConnectionPanel({
                 <GraduationCap className="w-3.5 h-3.5" />
                 Peserta Didik ({pdData.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setActivePreviewTab('gtk')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
+                  activePreviewTab === 'gtk'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-white'
+                }`}
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                Guru / GTK ({gtkData.length})
+              </button>
             </div>
 
             {activePreviewTab === 'pd' && pdData.length > 0 && canEdit && (
@@ -888,6 +1028,30 @@ export default function DapodikConnectionPanel({
                   {isSyncingToMaster
                     ? 'Menyinkronkan...'
                     : `Sinkronkan ke Data Siswa (${mappedSiswaList.length})`}
+                </button>
+              </div>
+            )}
+
+            {activePreviewTab === 'gtk' && gtkData.length > 0 && canEdit && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  value={guruImportMode}
+                  onChange={(e) => setGuruImportMode(e.target.value as 'update' | 'skip')}
+                  className="px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-slate-200 rounded-xl text-slate-700"
+                >
+                  <option value="update">Perbarui &amp; Tambah Baru</option>
+                  <option value="skip">Hanya Tambah Guru Baru</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleSyncGtkToMaster}
+                  disabled={isSyncingGuruToMaster}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingGuruToMaster ? 'animate-spin' : ''}`} />
+                  {isSyncingGuruToMaster
+                    ? 'Menyinkronkan...'
+                    : `Sinkronkan ke Data Guru (${mappedGuruList.length})`}
                 </button>
               </div>
             )}
@@ -1079,6 +1243,103 @@ export default function DapodikConnectionPanel({
                             </tr>
                           );
                         })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB: GURU / GTK */}
+            {activePreviewTab === 'gtk' && (
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 flex-wrap flex-1">
+                    <div className="relative flex-1 min-w-[200px] max-w-sm">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={gtkSearch}
+                        onChange={(e) => setGtkSearch(e.target.value)}
+                        placeholder="Cari nama, NIP, NUPTK, jenis PTK..."
+                        className="w-full pl-9 pr-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                      />
+                    </div>
+                    <select
+                      value={selectedPtkFilter}
+                      onChange={(e) => setSelectedPtkFilter(e.target.value)}
+                      className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-700 font-medium"
+                    >
+                      {uniqueJenisPtk.map((name) => (
+                        <option key={name} value={name}>
+                          {name === 'Semua' ? 'Semua Jenis PTK' : name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Menampilkan <strong className="text-slate-800">{filteredGtk.length}</strong> dari {mappedGuruList.length} GTK Dapodik (Daftar saat ini: <strong>{currentGuruCount}</strong> guru)
+                  </div>
+                </div>
+
+                {filteredGtk.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-8 text-center">
+                    Belum ada data Guru / GTK yang ditarik. Klik tombol <strong>Tarik Data Guru</strong>.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto max-h-[480px] overflow-y-auto border border-slate-100 rounded-xl">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="sticky top-0 bg-slate-50 z-10">
+                        <tr className="text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
+                          <th className="py-3 px-3 text-center w-10">No</th>
+                          <th className="py-3 px-3">Nama Guru / PTK</th>
+                          <th className="py-3 px-3">NIP / NUPTK</th>
+                          <th className="py-3 px-3 text-center">JK</th>
+                          <th className="py-3 px-3">Jenis PTK</th>
+                          <th className="py-3 px-3">Status Kepegawaian</th>
+                          <th className="py-3 px-3">Golongan</th>
+                          <th className="py-3 px-3">No. HP / Email</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredGtk.map((g, idx) => (
+                          <tr key={`${g.nip}-${g.nuptk || g.nama}-${idx}`} className="hover:bg-slate-50/60">
+                            <td className="py-2.5 px-3 text-center text-slate-400">{idx + 1}</td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-slate-800">{g.nama || '-'}</div>
+                              {g.tugasTambahan && (
+                                <div className="text-[10px] text-indigo-600 font-medium">{g.tugasTambahan}</div>
+                              )}
+                              {g.statusKeaktifan && g.statusKeaktifan !== 'Aktif' && (
+                                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                  {g.statusKeaktifan}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600">
+                              <div>{g.nip || '-'}</div>
+                              <div className="text-[10px] text-slate-400">{g.nuptk || '-'}</div>
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              <span
+                                className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  g.jenisKelamin === 'P'
+                                    ? 'bg-pink-50 text-pink-700'
+                                    : 'bg-blue-50 text-blue-700'
+                                }`}
+                              >
+                                {g.jenisKelamin}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 font-medium text-slate-700">{g.jenisPtk || '-'}</td>
+                            <td className="py-2.5 px-3 text-slate-600">{g.statusKepegawaian || g.status || '-'}</td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600">{g.pangkatGolongan || '-'}</td>
+                            <td className="py-2.5 px-3 text-slate-500">
+                              <div>{g.hp || g.telepon || '-'}</div>
+                              {g.email && <div className="text-[10px] text-slate-400">{g.email}</div>}
+                            </td>
+                          </tr>
+                        ))}
                       </tbody>
                     </table>
                   </div>

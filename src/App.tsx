@@ -1630,22 +1630,37 @@ export default function App() {
     setIsDataLoading(true);
 
     let newGuruList = [...guru];
+    const recordsToUpsert: Guru[] = [];
     for (const teacher of importedTeachers) {
       const existingIdx = newGuruList.findIndex(
-        (g) => (g.nip !== '-' && g.nip === teacher.nip) || g.nama.toLowerCase() === teacher.nama.toLowerCase()
+        (g) => (g.nip !== '-' && teacher.nip !== '-' && g.nip === teacher.nip) || g.nama.toLowerCase() === teacher.nama.toLowerCase()
       );
       if (existingIdx !== -1) {
         if (mode === 'update') {
-          newGuruList[existingIdx] = {
-            ...newGuruList[existingIdx],
+          const existing = newGuruList[existingIdx];
+          const merged: Guru = {
+            ...existing,
             ...teacher,
+            // Preserve local lifecycle status (Pensiun/Mutasi/Berhenti) unless incoming record specifies one
+            statusKeaktifan: teacher.statusKeaktifan || existing.statusKeaktifan || 'Aktif',
+            tanggalStatus: teacher.tanggalStatus || existing.tanggalStatus,
+            alasanStatus: teacher.alasanStatus || existing.alasanStatus,
+            sekolahTujuan: teacher.sekolahTujuan || existing.sekolahTujuan,
+            keteranganStatus: teacher.keteranganStatus || existing.keteranganStatus,
+            skStatus: teacher.skStatus || existing.skStatus,
+            arsipSkLink: teacher.arsipSkLink || existing.arsipSkLink,
           };
+          newGuruList[existingIdx] = merged;
+          recordsToUpsert.push(merged);
         }
       } else {
-        newGuruList.push({
+        const added: Guru = {
           ...teacher,
+          statusKeaktifan: teacher.statusKeaktifan || 'Aktif',
           rowNumber: newGuruList.length + 2,
-        });
+        };
+        newGuruList.push(added);
+        recordsToUpsert.push(added);
       }
     }
 
@@ -1655,15 +1670,15 @@ export default function App() {
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
     const canExecuteOnline = isOnline && isSupabaseConfigured();
 
-    if (canExecuteOnline) {
+    if (canExecuteOnline && recordsToUpsert.length > 0) {
       try {
-        await batchUpsertGuruToSupabase(importedTeachers);
+        await batchUpsertGuruToSupabase(recordsToUpsert);
         await addAuditLogToSupabase({
           timestamp: new Date().toISOString(),
           userEmail: user?.email || 'Sistem',
           action: 'IMPORT',
           category: 'GURU',
-          details: `[Import Excel] Mengimpor ${importedTeachers.length} guru/PTK ke database (Mode: ${mode})`,
+          details: `[Sinkronisasi/Import Guru] Menyimpan ${recordsToUpsert.length} guru/PTK ke database (Mode: ${mode})`,
         });
         await loadAllData();
       } catch (err: any) {
@@ -1671,7 +1686,7 @@ export default function App() {
         setSyncMessage('Data guru disimpan lokal. Akan disinkronkan saat koneksi stabil.');
         setTimeout(() => setSyncMessage(null), 4000);
       }
-    } else {
+    } else if (!canExecuteOnline) {
       setSyncMessage('Data guru disimpan lokal (Offline). Akan disinkronkan saat terhubung kembali.');
       setTimeout(() => setSyncMessage(null), 4000);
     }
@@ -2429,16 +2444,16 @@ export default function App() {
     );
   }
 
-  // LOGIN SCREEN (Premium Google Button)
+  // LOGIN SCREEN (X-Degan Royal-Blue Theme)
   if (needsAuth) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex flex-col items-center justify-center p-6 text-white">
-        <div className="max-w-md w-full bg-slate-900/40 border border-slate-800/80 rounded-3xl p-8 shadow-2xl backdrop-blur-md space-y-6 text-center relative overflow-hidden">
+      <div className="min-h-screen bg-gradient-to-br from-[#0f3275] via-[#17469e] to-[#10357a] flex flex-col items-center justify-center p-6 text-slate-900">
+        <div className="max-w-md w-full bg-white border border-white/40 rounded-3xl p-8 shadow-2xl shadow-[#081d47]/40 space-y-6 text-center relative overflow-hidden">
           <div className="space-y-2">
-            <div className="inline-flex mb-4 overflow-hidden rounded-full shadow-2xl shadow-indigo-950/60 ring-4 ring-slate-800/50 cursor-pointer" title="Klik 2x untuk Masuk Android/Mobile">
+            <div className="inline-flex mb-3 overflow-hidden rounded-2xl p-2 bg-[#f1f6fc] ring-1 ring-[#dce6f5] shadow-sm cursor-pointer" title="Klik 2x untuk Masuk Android/Mobile">
               <img 
                 src={logoIcon} 
-                className="w-24 h-24 object-cover rounded-full animate-fade-in" 
+                className="w-20 h-20 object-cover rounded-xl animate-fade-in" 
                 alt="X-Degan EDU Logo" 
                 referrerPolicy="no-referrer"
                 onDoubleClick={() => {
@@ -2446,36 +2461,39 @@ export default function App() {
                 }}
               />
             </div>
-            <h1 className="text-2xl font-black tracking-tight uppercase">X-Degan EDU</h1>
-            <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
-              Sistem Pengelolaan Database Sekolah Terpadu (Siswa & Guru)
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#17469e]">X-Degan EDU</h1>
+            <p className="text-xs font-semibold text-slate-700">
+              UPTD SDN Lombang Laok 1 · Sumenep
+            </p>
+            <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
+              Sistem Pengelolaan Database Sekolah Terpadu (Siswa, Guru &amp; Dapodik)
             </p>
           </div>
 
           {/* Android Mobile / Direct Login Section */}
           {showAndroidLogin && (
-            <div className="bg-slate-950/45 border border-indigo-500/20 p-5 rounded-3xl text-left space-y-4 shadow-xl animate-fade-in">
-              <h3 className="text-xs font-black uppercase text-indigo-300 tracking-wider flex items-center gap-1.5">
-                <span>📱</span> Masuk Aplikasi Android / Mobile
+            <div className="bg-[#f4f8fe] border border-[#cfe0f7] p-5 rounded-2xl text-left space-y-4 shadow-xs animate-fade-in">
+              <h3 className="text-xs font-extrabold uppercase text-[#17469e] tracking-wider flex items-center gap-1.5">
+                <span>Masuk Aplikasi Android / Mobile</span>
               </h3>
-              <p className="text-[10px] text-slate-400 leading-normal">
-                Gunakan masuk cepat dengan email terdaftar Anda tanpa perlu membuka browser luar (mencegah error Google Sign-in di Android).
+              <p className="text-[11px] text-slate-600 leading-normal">
+                Gunakan masuk cepat dengan email terdaftar Anda tanpa perlu membuka browser luar.
               </p>
 
               <div className="space-y-3">
                 <div>
-                  <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                     Pilih Email Anda
                   </label>
                   {isFetchingAllowedUsers ? (
-                    <div className="text-xs text-indigo-400 py-1.5 flex items-center gap-1.5">
+                    <div className="text-xs text-[#17469e] py-1.5 flex items-center gap-1.5">
                       Memuat daftar pengguna...
                     </div>
                   ) : allowedUsers.length > 0 ? (
                     <select
                       value={mobileEmail}
                       onChange={(e) => setMobileEmail(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-medium text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+                      className="w-full px-3 py-2 bg-white border border-[#dce6f5] rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:border-[#17469e] cursor-pointer"
                     >
                       <option value="">-- Pilih Email Terdaftar --</option>
                       {allowedUsers.map((u) => (
@@ -2485,19 +2503,19 @@ export default function App() {
                       ))}
                     </select>
                   ) : (
-                    <div className="text-[10px] text-amber-400">
+                    <div className="text-[11px] text-amber-700">
                       Tidak dapat memuat daftar otomatis secara offline. Gunakan input manual di bawah.
                     </div>
                   )}
                 </div>
 
                 <div className="relative flex items-center justify-center my-2">
-                  <span className="absolute bg-slate-950 px-2 text-[9px] text-slate-500 font-extrabold uppercase">atau</span>
-                  <div className="w-full border-t border-slate-800" />
+                  <span className="absolute bg-[#f4f8fe] px-2 text-[9px] text-slate-400 font-extrabold uppercase">atau</span>
+                  <div className="w-full border-t border-[#dce6f5]" />
                 </div>
 
                 <div>
-                  <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
                     Ketik Email Manual
                   </label>
                   <input
@@ -2505,16 +2523,16 @@ export default function App() {
                     value={mobileEmail}
                     placeholder="nama@guru.sd.belajar.id"
                     onChange={(e) => setMobileEmail(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 bg-white border border-[#dce6f5] rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:border-[#17469e]"
                   />
                 </div>
 
                 <button
                   type="button"
                   onClick={() => handleAndroidDirectLogin(mobileEmail)}
-                  className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-indigo-950/40 text-center flex items-center justify-center gap-2"
+                  className="w-full py-2.5 px-4 bg-[#17469e] hover:bg-[#10357a] text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-sm text-center flex items-center justify-center gap-2"
                 >
-                  <span>🔑</span> Masuk Sekarang (Masuk Cepat)
+                  <span>Masuk Sekarang (Masuk Cepat)</span>
                 </button>
               </div>
             </div>
@@ -2523,7 +2541,7 @@ export default function App() {
           <div className="pt-2">
             <button
               onClick={handleLogin}
-              className="w-full flex items-center justify-center gap-3 py-3 px-5 rounded-2xl border border-gray-100 bg-white hover:bg-gray-50 text-gray-800 font-bold text-sm transition-all shadow-lg shadow-indigo-950/20 cursor-pointer"
+              className="w-full flex items-center justify-center gap-3 py-3 px-5 rounded-xl border border-[#dce6f5] bg-[#f8fbff] hover:bg-[#edf3fc] text-slate-800 font-bold text-sm transition-all shadow-sm cursor-pointer"
               id="google-signin-btn"
             >
               <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-5 h-5 shrink-0">
@@ -2537,22 +2555,21 @@ export default function App() {
           </div>
 
           {loginError && (
-            <div className="bg-rose-950/40 border border-rose-800/60 p-4 rounded-2xl text-left space-y-3">
+            <div className="bg-rose-50 border border-rose-200 p-4 rounded-2xl text-left space-y-3">
               <div className="flex items-start gap-2.5">
-                <span className="text-rose-400 mt-0.5 shrink-0 text-sm">⚠️</span>
                 <div className="w-full">
-                  <h4 className="font-bold text-rose-300 text-xs">Kesalahan Masuk (Login Error)</h4>
-                  <div className="text-[11px] text-rose-200 mt-1 leading-relaxed space-y-3">
+                  <h4 className="font-bold text-rose-800 text-xs">Kesalahan Masuk (Login Error)</h4>
+                  <div className="text-[11px] text-rose-700 mt-1 leading-relaxed space-y-3">
                     {loginError === 'unauthorized-domain' ? (
                       <div className="space-y-3">
                         <span>Domain ini belum terdaftar di daftar <strong>Authorized Domains</strong> di konsol Firebase Anda.</span>
-                        <div className="bg-slate-950/60 p-2.5 rounded-xl font-mono text-[9px] text-slate-300 border border-slate-800/80 space-y-1.5 leading-normal">
-                          <p className="font-bold text-indigo-400 uppercase tracking-wide text-[8px]">📋 Cara Mengatasi:</p>
+                        <div className="bg-white p-2.5 rounded-xl font-mono text-[10px] text-slate-700 border border-rose-200 space-y-1.5 leading-normal">
+                          <p className="font-bold text-[#17469e] uppercase tracking-wide text-[9px]">Cara Mengatasi:</p>
                           <p>1. Buka <strong>Firebase Console</strong> di browser Anda.</p>
-                          <p>2. Pilih Project: <strong className="text-indigo-300">device-streaming-622fe2e9</strong></p>
+                          <p>2. Pilih Project: <strong className="text-[#17469e]">device-streaming-622fe2e9</strong></p>
                           <p>3. Masuk ke <strong>Build &gt; Authentication &gt; Settings &gt; Authorized domains</strong>.</p>
                           <p>4. Tambahkan domain berikut:</p>
-                          <div className="bg-slate-900 px-2 py-1.5 rounded border border-slate-800 font-bold select-all text-indigo-200 whitespace-pre-wrap break-all leading-normal">
+                          <div className="bg-[#f4f8fe] px-2 py-1.5 rounded border border-[#dce6f5] font-bold select-all text-[#10357a] whitespace-pre-wrap break-all leading-normal">
                             {"ais-dev-qvffhtnw52xc6mwpiu254u-309076528051.asia-southeast1.run.app\nais-pre-qvffhtnw52xc6mwpiu254u-309076528051.asia-southeast1.run.app"}
                           </div>
                         </div>
@@ -2560,7 +2577,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => handleBypassLogin('ahmadrohman66@guru.sd.belajar.id', 'Ahmad Fawzan Rohman', 'Superadmin')}
-                            className="w-full py-2 px-4 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-lg shadow-amber-950/40 text-center"
+                            className="w-full py-2 px-4 bg-[#ea980c] hover:bg-[#d18508] text-white font-bold text-xs rounded-xl transition-all cursor-pointer shadow-sm text-center"
                           >
                             Masuk Alternatif (Bypass) &rarr;
                           </button>
@@ -2568,8 +2585,8 @@ export default function App() {
                       </div>
                     ) : loginError === 'not-allowed' ? (
                       <div className="space-y-2">
-                        <p className="font-extrabold text-amber-400 tracking-wider text-[10px] uppercase">AKSES DITOLAK (ACCESS DENIED)</p>
-                        <p className="text-slate-100 font-medium text-xs leading-relaxed">
+                        <p className="font-extrabold text-amber-700 tracking-wider text-[10px] uppercase">AKSES DITOLAK (ACCESS DENIED)</p>
+                        <p className="text-slate-700 font-medium text-xs leading-relaxed">
                           Sistem membatasi masuk pengguna luar. Silakan <strong>Login dengan email yang diberikan oleh Bos Saya Ahmad Fawzan Rohman</strong>.
                         </p>
                       </div>
@@ -2584,10 +2601,10 @@ export default function App() {
 
           <div
             onClick={() => handleBypassLogin('ahmadrohman66@guru.sd.belajar.id', 'Ahmad Fawzan Rohman', 'Superadmin')}
-            className="text-[11px] text-slate-500 font-bold mt-4 tracking-wider hover:text-indigo-400 transition-colors cursor-pointer select-none"
+            className="text-[11px] text-slate-400 font-semibold mt-4 tracking-wide hover:text-[#17469e] transition-colors cursor-pointer select-none"
             title="Masuk Alternatif (Bypass)"
           >
-            Ahmad Fawzan Rohman © 2024
+            Ahmad Fawzan Rohman © {new Date().getFullYear()}
           </div>
         </div>
         <OfflineStatusBanner />
@@ -2597,24 +2614,27 @@ export default function App() {
 
   // MAIN APPLICATION LAYOUT
   return (
-    <div className="min-h-screen bg-[#f8fafc] flex flex-col md:flex-row font-sans text-slate-900" id="app-container">
+    <div className="min-h-screen bg-[#f1f6fc] flex flex-col md:flex-row font-sans text-slate-900" id="app-container">
       {/* A. MOBILE HEADER (Visible only on mobile/tablet) */}
-      <header className="md:hidden h-16 bg-white border-b border-slate-200 text-slate-800 flex items-center justify-between px-4 sticky top-0 z-30 shadow-sm print:hidden">
+      <header className="md:hidden h-16 bg-[#17469e] text-white flex items-center justify-between px-4 sticky top-0 z-30 shadow-md print:hidden">
         <div className="flex items-center gap-3">
           <button
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            className="p-2 -ml-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+            className="p-2 -ml-2 text-blue-100 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
             aria-label="Toggle mobile menu"
             id="mobile-menu-toggle"
           >
             {isMobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
           </button>
           
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center shadow-md shrink-0 ring-1 ring-slate-200">
-              <img src={logoIcon} className="w-full h-full object-cover rounded-full" alt="EM" referrerPolicy="no-referrer" />
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-white p-0.5 overflow-hidden flex items-center justify-center shadow-sm shrink-0">
+              <img src={logoIcon} className="w-full h-full object-cover rounded-md" alt="EM" referrerPolicy="no-referrer" />
             </div>
-            <span className="font-extrabold text-sm tracking-tight uppercase text-slate-800">X-Degan EDU</span>
+            <div className="leading-tight">
+              <span className="font-extrabold text-sm tracking-tight text-white block">X-Degan EDU</span>
+              <span className="text-[9px] text-blue-100 font-medium block">SDN Lombang Laok 1</span>
+            </div>
           </div>
         </div>
         
@@ -2627,12 +2647,12 @@ export default function App() {
           <button
             onClick={loadAllData}
             disabled={isDataLoading}
-            className={`p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition-colors flex items-center gap-1.5 ${
+            className={`p-2 rounded-lg bg-white/15 text-white hover:bg-white/25 transition-colors flex items-center gap-1.5 ${
               isDataLoading ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer active:scale-95'
             }`}
             title="Ambil Data Terbaru dari Spreadsheet (Sync Manual)"
           >
-            <RefreshCw className={`w-4 h-4 ${isDataLoading ? 'animate-spin text-blue-600' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${isDataLoading ? 'animate-spin text-white' : ''}`} />
           </button>
         </div>
       </header>
@@ -2642,47 +2662,56 @@ export default function App() {
         <div className="md:hidden fixed inset-0 z-40 flex print:hidden">
           {/* Backdrop overlay */}
           <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
+            className="fixed inset-0 bg-[#0b2352]/60 backdrop-blur-xs transition-opacity"
             onClick={() => setIsMobileMenuOpen(false)}
           />
 
           {/* Drawer content */}
-          <div className="relative flex-1 flex flex-col max-w-xs w-full bg-white text-slate-600 h-full p-6 shadow-2xl border-r border-slate-200/80 overflow-y-auto">
-            <div className="flex items-center justify-between pb-6 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shadow-md shrink-0 ring-1 ring-slate-200/50">
-                  <img src={logoIcon} className="w-full h-full object-cover rounded-full" alt="EM" referrerPolicy="no-referrer" />
+          <div className="relative flex-1 flex flex-col max-w-xs w-full bg-gradient-to-b from-[#17469e] via-[#143f91] to-[#0f3275] text-blue-100 h-full p-5 shadow-2xl overflow-y-auto xd-sidebar-scroll">
+            <div className="flex items-center justify-between gap-2 pb-4">
+              <div className="flex-1 bg-white rounded-2xl p-2.5 shadow-md shadow-black/15 flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center shrink-0 ring-1 ring-slate-200">
+                  <img src={logoIcon} className="w-full h-full object-cover" alt="EM" referrerPolicy="no-referrer" />
                 </div>
-                <div>
-                  <h1 className="text-slate-800 font-bold text-sm tracking-tight leading-none uppercase">X-Degan EDU</h1>
-                  <span className="text-[9px] text-slate-400 font-bold block mt-1 tracking-wider uppercase">Database Sekolah</span>
+                <div className="min-w-0">
+                  <div className="text-[#17469e] font-extrabold text-[11px] leading-tight truncate">
+                    UPTD SDN LOMBANG LAOK 1
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium truncate">
+                    Lombang Laok, Sumenep
+                  </div>
                 </div>
               </div>
               <button
                 onClick={() => setIsMobileMenuOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <nav className="mt-6 flex-1 space-y-1.5">
-              <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Navigasi Utama</div>
-              
+            <div className="text-center pb-4 mb-3 border-b border-white/15">
+              <h1 className="text-white font-extrabold text-sm tracking-tight leading-none">X-Degan EDU</h1>
+              <span className="text-[10px] text-blue-100/85 font-semibold block mt-1 tracking-wider uppercase">
+                Database &amp; Administrasi Sekolah
+              </span>
+            </div>
+
+            <nav className="flex-1 space-y-1">
               {isTabVisible('dashboard') && (
                 <button
                   onClick={() => {
                     setActiveTab('dashboard');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'dashboard'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <LayoutDashboard className="w-4 h-4 shrink-0" />
-                  Dashboard & Statistik
+                  Ringkasan &amp; Statistik
                 </button>
               )}
               
@@ -2692,15 +2721,15 @@ export default function App() {
                     setActiveTab('siswa');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'siswa'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <GraduationCap className="w-4 h-4 shrink-0" />
                   Master Data Siswa
-                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                  <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'siswa' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`}>
                     {siswa.length}
                   </span>
                 </button>
@@ -2712,15 +2741,15 @@ export default function App() {
                     setActiveTab('mutasi');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'mutasi'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <ArrowLeftRight className="w-4 h-4 shrink-0" />
                   Mutasi Masuk &amp; Keluar
-                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-indigo-50 text-indigo-600 rounded-full">
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'mutasi' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-blue-50'}`}>
                     PINDAH
                   </span>
                 </button>
@@ -2732,15 +2761,15 @@ export default function App() {
                     setActiveTab('guru');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'guru'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <Users className="w-4 h-4 shrink-0" />
                   Daftar Guru / Pendidik
-                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`} title="Guru & Kepala Sekolah Aktif">
+                  <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'guru' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`} title="Guru & Kepala Sekolah Aktif">
                     {guruAktifCount}
                   </span>
                 </button>
@@ -2752,15 +2781,15 @@ export default function App() {
                     setActiveTab('tabungan');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'tabungan'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <PiggyBank className="w-4 h-4 shrink-0" />
                   Tabungan Siswa Kreatif
-                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-emerald-50 text-emerald-600 rounded-full">
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'tabungan' ? 'bg-[#e8f7f0] text-[#0e7a4e]' : 'bg-[#139c64]/35 text-emerald-100'}`}>
                     KIDS
                   </span>
                 </button>
@@ -2772,22 +2801,22 @@ export default function App() {
                     setActiveTab('absensi');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'absensi'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <ClipboardList className="w-4 h-4 shrink-0" />
                   Rekap Absensi X-Degan QR
-                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-indigo-50 text-indigo-600 rounded-full">
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'absensi' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-blue-50'}`}>
                     LIVE
                   </span>
                 </button>
               )}
 
               {(isTabVisible('surat_masuk') || isTabVisible('surat_keluar')) && (
-                <div className="pt-4 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Surat</div>
+                <div className="pt-4 pb-1 px-2 text-[10px] font-bold text-blue-200/75 uppercase tracking-wider">Agenda Surat</div>
               )}
 
               {isTabVisible('surat_masuk') && (
@@ -2796,15 +2825,15 @@ export default function App() {
                     setActiveTab('surat_masuk');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'surat_masuk'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <Mail className="w-4 h-4 shrink-0" />
                   Agenda Surat Masuk
-                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                  <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'surat_masuk' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`}>
                     {suratMasuk.length}
                   </span>
                 </button>
@@ -2816,15 +2845,15 @@ export default function App() {
                     setActiveTab('surat_keluar');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'surat_keluar'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <Send className="w-4 h-4 shrink-0" />
                   Agenda Surat Keluar
-                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+                  <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'surat_keluar' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`}>
                     {suratKeluar.length}
                   </span>
                 </button>
@@ -2836,15 +2865,15 @@ export default function App() {
                     setActiveTab('dapodik');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'dapodik'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <Plug className="w-4 h-4 shrink-0" />
                   Koneksi Dapodik
-                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-blue-50 text-blue-600 rounded-full">
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'dapodik' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-blue-50'}`}>
                     WS
                   </span>
                 </button>
@@ -2856,13 +2885,13 @@ export default function App() {
                     setActiveTab('settings');
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
                     activeTab === 'settings'
-                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  <Settings className="w-4 h-4 shrink-0 text-slate-400" />
+                  <Settings className="w-4 h-4 shrink-0" />
                   Pengaturan X-Degan EDU
                 </button>
               )}
@@ -2872,67 +2901,76 @@ export default function App() {
                   setIsMobileMenuOpen(false);
                   handleLogout();
                 }}
-                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left text-rose-600 hover:bg-rose-50 hover:text-rose-700 mt-2"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left bg-white/10 text-white hover:bg-rose-500/90 mt-4"
               >
                 <LogOut className="w-4 h-4 shrink-0" />
                 Keluar dari Sistem
               </button>
-
-              <div className="pt-6 border-t border-slate-100 mt-6"></div>
             </nav>
 
-            <div className="pt-6 border-t border-slate-100 text-[10px] text-slate-400 font-bold">
+            <div className="pt-4 mt-4 border-t border-white/15 text-[10px] text-blue-200/80 font-medium text-center">
               &copy; X-Degan EDU Terintegrasi
             </div>
           </div>
         </div>
       )}
 
-      {/* C. DESKTOP PERMANENT SIDEBAR */}
-      <aside className="w-64 bg-white flex flex-col border-r border-slate-200/80 shadow-lg shadow-slate-100/40 shrink-0 hidden md:flex h-screen sticky top-0 text-slate-600 print:hidden" id="desktop-sidebar">
-        {/* Brand Header */}
-        <div className="p-6 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shadow-md shrink-0 ring-1 ring-slate-200/50">
-              <img src={logoIcon} className="w-full h-full object-cover rounded-full" alt="EM" referrerPolicy="no-referrer" />
+      {/* C. DESKTOP PERMANENT SIDEBAR (Royal-Blue X-Degan Theme) */}
+      <aside className="w-64 bg-gradient-to-b from-[#17469e] via-[#143f91] to-[#0f3275] flex flex-col shrink-0 hidden md:flex h-screen sticky top-0 text-blue-100 shadow-lg shadow-[#0f3275]/15 print:hidden" id="desktop-sidebar">
+        {/* White School Identity Card */}
+        <div className="p-4 pb-3">
+          <div className="bg-white rounded-2xl p-3 shadow-md shadow-black/15 flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl overflow-hidden flex items-center justify-center shrink-0 ring-1 ring-slate-200 bg-slate-50">
+              <img src={logoIcon} className="w-full h-full object-cover" alt="Logo Sekolah" referrerPolicy="no-referrer" />
             </div>
-            <div>
-              <h1 className="text-slate-800 font-bold text-sm tracking-tight leading-none uppercase">X-Degan EDU</h1>
-              <span className="text-[9px] text-slate-400 font-bold block mt-1 tracking-wider uppercase">Database Sekolah</span>
+            <div className="min-w-0">
+              <div className="text-[#17469e] font-extrabold text-[11px] tracking-tight leading-tight truncate">
+                UPTD SDN LOMBANG LAOK 1
+              </div>
+              <div className="text-[10px] text-slate-500 font-medium truncate mt-0.5">
+                Lombang Laok, Sumenep
+              </div>
             </div>
+          </div>
+
+          <div className="text-center pt-3.5 pb-1">
+            <h1 className="text-white font-extrabold text-sm tracking-tight leading-none">
+              X-Degan EDU
+            </h1>
+            <span className="text-[10px] text-blue-100/85 font-semibold block mt-1 tracking-wider uppercase">
+              Database Sekolah · {new Date().getFullYear()}
+            </span>
           </div>
         </div>
 
         {/* Navigation Menus */}
-        <nav className="flex-1 py-6 space-y-1.5 overflow-y-auto">
-          <div className="px-6 mb-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Navigasi Utama</div>
-          
+        <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto xd-sidebar-scroll border-t border-white/10">
           {isTabVisible('dashboard') && (
             <button
               onClick={() => setActiveTab('dashboard')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'dashboard'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <LayoutDashboard className="w-4.5 h-4.5 shrink-0" />
-              Dashboard & Statistik
+              <LayoutDashboard className="w-4 h-4 shrink-0" />
+              <span>Ringkasan &amp; Statistik</span>
             </button>
           )}
 
           {isTabVisible('siswa') && (
             <button
               onClick={() => setActiveTab('siswa')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'siswa'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <GraduationCap className="w-4.5 h-4.5 shrink-0" />
-              Master Data Siswa
-              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'siswa' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+              <GraduationCap className="w-4 h-4 shrink-0" />
+              <span>Master Data Siswa</span>
+              <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'siswa' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`}>
                 {siswa.length}
               </span>
             </button>
@@ -2941,15 +2979,15 @@ export default function App() {
           {isTabVisible('mutasi') && (
             <button
               onClick={() => setActiveTab('mutasi')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'mutasi'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <ArrowLeftRight className="w-4.5 h-4.5 shrink-0" />
-              Mutasi Masuk &amp; Keluar
-              <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-indigo-50 text-indigo-600 rounded-full">
+              <ArrowLeftRight className="w-4 h-4 shrink-0" />
+              <span>Mutasi Masuk &amp; Keluar</span>
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'mutasi' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-blue-50'}`}>
                 PINDAH
               </span>
             </button>
@@ -2958,15 +2996,15 @@ export default function App() {
           {isTabVisible('guru') && (
             <button
               onClick={() => setActiveTab('guru')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'guru'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <Users className="w-4.5 h-4.5 shrink-0" />
-              Daftar Guru / Pendidik
-              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'guru' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`} title="Guru & Kepala Sekolah Aktif">
+              <Users className="w-4 h-4 shrink-0" />
+              <span>Daftar Guru / Pendidik</span>
+              <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'guru' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`} title="Guru & Kepala Sekolah Aktif">
                 {guruAktifCount}
               </span>
             </button>
@@ -2975,15 +3013,15 @@ export default function App() {
           {isTabVisible('tabungan') && (
             <button
               onClick={() => setActiveTab('tabungan')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'tabungan'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <PiggyBank className="w-4.5 h-4.5 shrink-0" />
-              Tabungan Siswa Kreatif
-              <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-emerald-50 text-emerald-600 rounded-full">
+              <PiggyBank className="w-4 h-4 shrink-0" />
+              <span>Tabungan Siswa Kreatif</span>
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'tabungan' ? 'bg-[#e8f7f0] text-[#0e7a4e]' : 'bg-[#139c64]/40 text-emerald-50'}`}>
                 KIDS
               </span>
             </button>
@@ -2992,36 +3030,36 @@ export default function App() {
           {isTabVisible('absensi') && (
             <button
               onClick={() => setActiveTab('absensi')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'absensi'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <ClipboardList className="w-4.5 h-4.5 shrink-0" />
-              Rekap Absensi X-Degan QR
-              <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-indigo-50 text-indigo-600 rounded-full">
+              <ClipboardList className="w-4 h-4 shrink-0" />
+              <span>Rekap Absensi QR</span>
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'absensi' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-blue-50'}`}>
                 LIVE
               </span>
             </button>
           )}
 
           {(isTabVisible('surat_masuk') || isTabVisible('surat_keluar')) && (
-            <div className="px-6 pt-4 mb-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Agenda Persuratan</div>
+            <div className="px-3 pt-4 pb-1 text-[10px] font-bold text-blue-200/75 uppercase tracking-wider">Agenda Persuratan</div>
           )}
 
           {isTabVisible('surat_masuk') && (
             <button
               onClick={() => setActiveTab('surat_masuk')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'surat_masuk'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <Mail className="w-4.5 h-4.5 shrink-0" />
-              Agenda Surat Masuk
-              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_masuk' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+              <Mail className="w-4 h-4 shrink-0" />
+              <span>Agenda Surat Masuk</span>
+              <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'surat_masuk' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`}>
                 {suratMasuk.length}
               </span>
             </button>
@@ -3030,32 +3068,36 @@ export default function App() {
           {isTabVisible('surat_keluar') && (
             <button
               onClick={() => setActiveTab('surat_keluar')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'surat_keluar'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <Send className="w-4.5 h-4.5 shrink-0" />
-              Agenda Surat Keluar
-              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keluar' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-500'}`}>
+              <Send className="w-4 h-4 shrink-0" />
+              <span>Agenda Surat Keluar</span>
+              <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'surat_keluar' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`}>
                 {suratKeluar.length}
               </span>
             </button>
           )}
 
+          {(isTabVisible('dapodik') || isSuperadmin) && (
+            <div className="px-3 pt-4 pb-1 text-[10px] font-bold text-blue-200/75 uppercase tracking-wider">Integrasi &amp; Sistem</div>
+          )}
+
           {isTabVisible('dapodik') && (
             <button
               onClick={() => setActiveTab('dapodik')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'dapodik'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <Plug className="w-4.5 h-4.5 shrink-0" />
-              Koneksi Dapodik
-              <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-blue-50 text-blue-600 rounded-full">
+              <Plug className="w-4 h-4 shrink-0" />
+              <span>Koneksi Dapodik</span>
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'dapodik' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-blue-50'}`}>
                 WS
               </span>
             </button>
@@ -3064,39 +3106,39 @@ export default function App() {
           {isSuperadmin && (
             <button
               onClick={() => setActiveTab('settings')}
-              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
                 activeTab === 'settings'
-                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <Settings className="w-4.5 h-4.5 shrink-0" />
-              Pengaturan X-Degan EDU
+              <Settings className="w-4 h-4 shrink-0" />
+              <span>Pengaturan Sistem</span>
             </button>
           )}
-
         </nav>
 
         {/* Workspace details */}
-        <div className="p-6 border-t border-slate-100 space-y-4">
-          <div className="text-[10px] text-slate-500 space-y-1">
-            <div className="font-bold uppercase tracking-wider text-[9px] text-slate-400">Sistem Keamanan Aktif</div>
-            {user?.name && <div className="text-slate-600 font-semibold uppercase">{user.name}</div>}
-            <div className="text-slate-400">v5.2.1 2026</div>
-          </div>
+        <div className="p-4 border-t border-white/15 space-y-3">
+          {user?.name && (
+            <div className="text-[11px] text-blue-100/85 px-1 truncate">
+              <div className="text-[9px] uppercase tracking-wider text-blue-200/70 font-semibold">Operator Aktif</div>
+              <div className="font-bold text-white truncate mt-0.5">{user.name}</div>
+            </div>
+          )}
 
           <button
             onClick={handleLogout}
-            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold transition-all text-left rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 shadow-sm"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-bold transition-all rounded-xl bg-white/10 hover:bg-rose-500/90 text-white cursor-pointer"
           >
-            <LogOut className="w-4.5 h-4.5 shrink-0" />
-            Keluar dari Sistem
+            <LogOut className="w-4 h-4 shrink-0" />
+            <span>Keluar dari Sistem</span>
           </button>
         </div>
       </aside>
 
       {/* D. MAIN PANEL VIEWPORT CONTAINER */}
-      <div className="flex-1 flex flex-col min-h-0 h-screen overflow-y-auto" id="main-viewport-container">
+      <div className="flex-1 flex flex-col min-h-0 h-screen overflow-y-auto bg-[#f1f6fc]" id="main-viewport-container">
         {/* Offline and Sync notification status banner */}
         <OfflineStatusBanner 
           token={token} 
@@ -3105,24 +3147,28 @@ export default function App() {
         />
         
         {/* Top Header Row (Desktop Layout) */}
-        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shrink-0 sticky top-0 z-20 print:hidden shadow-xs">
+        <header className="h-16 bg-white border-b border-[#e2ebf7] flex items-center justify-between px-6 shrink-0 sticky top-0 z-20 print:hidden shadow-[0_1px_4px_rgba(21,65,146,0.04)]">
           {/* Breadcrumb / Viewport Title */}
-          <div className="flex items-center gap-4">
-            <h2 className="text-base font-bold text-slate-800 tracking-tight leading-none mt-1">
-              {activeTab === 'dashboard' && 'Statistik & Visualisasi Sekolah'}
-              {activeTab === 'siswa' && 'Manajemen Master Data Siswa'}
-              {activeTab === 'guru' && 'Manajemen Pendidik & Guru'}
-              {activeTab === 'tabungan' && 'Tabungan Siswa Kreatif'}
-              {activeTab === 'absensi' && 'Rekap Kehadiran X-Degan Qr'}
-              {activeTab === 'surat_masuk' && 'Agenda Surat Masuk Sekolah'}
-              {activeTab === 'surat_keluar' && 'Agenda Surat Keluar Sekolah'}
-              {activeTab === 'dapodik' && 'Koneksi WebService Dapodik'}
-              {activeTab === 'settings' && 'Pengaturan & Hak Akses Sistem'}
+          <div className="flex items-center gap-3 min-w-0">
+            <h2 className="text-base font-extrabold text-slate-900 tracking-tight leading-none whitespace-nowrap">
+              {activeTab === 'dashboard' && 'Ringkasan'}
+              {activeTab === 'siswa' && 'Master Data Siswa'}
+              {activeTab === 'mutasi' && 'Mutasi Siswa'}
+              {activeTab === 'guru' && 'Daftar Guru / GTK'}
+              {activeTab === 'tabungan' && 'Tabungan Siswa'}
+              {activeTab === 'absensi' && 'Rekap Kehadiran QR'}
+              {activeTab === 'surat_masuk' && 'Agenda Surat Masuk'}
+              {activeTab === 'surat_keluar' && 'Agenda Surat Keluar'}
+              {activeTab === 'dapodik' && 'Koneksi Dapodik'}
+              {activeTab === 'settings' && 'Pengaturan Sistem'}
             </h2>
+            <span className="hidden lg:inline-flex items-center px-3 py-1 rounded-full bg-[#17469e] text-white text-[10px] font-bold tracking-wide whitespace-nowrap shrink-0">
+              UPTD SDN LOMBANG LAOK 1
+            </span>
           </div>
 
           {/* User Profile & Actions */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 shrink-0">
             
             {/* Integrity Validation Notifier */}
             <NotificationCenter
@@ -3134,14 +3180,14 @@ export default function App() {
             <button
               onClick={loadAllData}
               disabled={isDataLoading}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-blue-700 font-bold text-xs shadow-xs transition-all ${
-                isDataLoading ? 'cursor-not-allowed opacity-50' : 'cursor-pointer active:scale-95'
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#17469e] hover:bg-[#10357a] text-white font-bold text-xs shadow-sm shadow-[#17469e]/20 transition-all whitespace-nowrap shrink-0 ${
+                isDataLoading ? 'cursor-not-allowed opacity-60' : 'cursor-pointer active:scale-95'
               }`}
               title="Ambil / Sinkronkan data terbaru dari Google Spreadsheet"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? 'animate-spin text-blue-600' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isDataLoading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">
-                {isDataLoading ? 'Menyinkronkan...' : 'Sync Manual'}
+                {isDataLoading ? 'Menyinkronkan...' : 'Sync Data'}
               </span>
             </button>
 
@@ -3484,7 +3530,9 @@ export default function App() {
                 >
                   <DapodikConnectionPanel
                     onImportSiswa={handleBatchImportSiswa}
+                    onImportGuru={handleBatchImportGuru}
                     currentSiswaCount={siswa.length}
+                    currentGuruCount={guru.length}
                     currentUserRole={currentUserRole}
                   />
                 </motion.div>
