@@ -55,6 +55,7 @@ import NotificationCenter from './components/NotificationCenter';
 import TabunganSiswa from './components/TabunganSiswa';
 import AbsensiRecap from './components/AbsensiRecap';
 import MutasiSiswa from './components/MutasiSiswa';
+import DapodikConnectionPanel from './components/DapodikConnectionPanel';
 import OfflineStatusBanner from './components/OfflineStatusBanner';
 import { subscribePwaUpdate, forceUpdatePwa } from './lib/pwaRegister';
 import {
@@ -86,6 +87,7 @@ import {
   Globe,
   ClipboardList,
   ArrowLeftRight,
+  Plug,
 } from 'lucide-react';
 
 export default function App() {
@@ -136,7 +138,7 @@ export default function App() {
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi' | 'dapodik'>('dashboard');
   const [initialAgenda, setInitialAgenda] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -592,6 +594,9 @@ export default function App() {
     const userEmail = user?.email?.toLowerCase();
     if (!userEmail) return false;
     const isQrGuest = userEmail === 'pembaca.qr@lombanglaok1.sch.id';
+    if (tab === 'dapodik') {
+      return !isQrGuest && (currentUserRole === 'Admin' || currentUserRole === 'Kepala Sekolah');
+    }
     if (!isQrGuest && currentUserRole === 'Guru' && (tab === 'siswa' || tab === 'guru')) {
       return true;
     }
@@ -2825,6 +2830,26 @@ export default function App() {
                 </button>
               )}
 
+              {isTabVisible('dapodik') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('dapodik');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-all text-left ${
+                    activeTab === 'dapodik'
+                      ? 'bg-blue-50 text-blue-600 font-semibold shadow-md shadow-blue-50/10'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  }`}
+                >
+                  <Plug className="w-4 h-4 shrink-0" />
+                  Koneksi Dapodik
+                  <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-blue-50 text-blue-600 rounded-full">
+                    WS
+                  </span>
+                </button>
+              )}
+
               {isSuperadmin && (
                 <button
                   onClick={() => {
@@ -3019,6 +3044,23 @@ export default function App() {
             </button>
           )}
 
+          {isTabVisible('dapodik') && (
+            <button
+              onClick={() => setActiveTab('dapodik')}
+              className={`w-full flex items-center gap-3 px-6 py-3 text-xs font-bold transition-all text-left border-l-4 ${
+                activeTab === 'dapodik'
+                  ? 'bg-blue-50 text-blue-600 border-blue-600 font-semibold'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 border-transparent'
+              }`}
+            >
+              <Plug className="w-4.5 h-4.5 shrink-0" />
+              Koneksi Dapodik
+              <span className="ml-auto px-1.5 py-0.5 text-[9px] font-bold bg-blue-50 text-blue-600 rounded-full">
+                WS
+              </span>
+            </button>
+          )}
+
           {isSuperadmin && (
             <button
               onClick={() => setActiveTab('settings')}
@@ -3074,6 +3116,7 @@ export default function App() {
               {activeTab === 'absensi' && 'Rekap Kehadiran X-Degan Qr'}
               {activeTab === 'surat_masuk' && 'Agenda Surat Masuk Sekolah'}
               {activeTab === 'surat_keluar' && 'Agenda Surat Keluar Sekolah'}
+              {activeTab === 'dapodik' && 'Koneksi WebService Dapodik'}
               {activeTab === 'settings' && 'Pengaturan & Hak Akses Sistem'}
             </h2>
           </div>
@@ -3427,6 +3470,22 @@ export default function App() {
                     guruList={guru}
                     userEmail={user?.email || ''}
                     accessToken={token}
+                  />
+                </motion.div>
+              )}
+
+              {activeTab === 'dapodik' && isTabVisible('dapodik') && (
+                <motion.div
+                  key="dapodik"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.15, ease: 'easeInOut' }}
+                >
+                  <DapodikConnectionPanel
+                    onImportSiswa={handleBatchImportSiswa}
+                    currentSiswaCount={siswa.length}
+                    currentUserRole={currentUserRole}
                   />
                 </motion.div>
               )}
