@@ -379,13 +379,16 @@ export default function SiswaTable({
     setDetailsError(null);
   };
 
-  // Process details fields based on standard 61 Dapodik columns from DAPODIK_FIELDS_META
+  // Process details fields based on standard Dapodik columns from DAPODIK_FIELDS_META
   const detailFields = useMemo(() => {
     if (!selectedDetailStudent) return [];
     const headers = selectedDetailStudent.headers || [];
     const rawRow = loadedRawRows[selectedDetailStudent.rowNumber || 0] || selectedDetailStudent.rawRow || [];
-    
-    // Map all 61 Dapodik fields
+
+    // Track already-mapped indices to guarantee unique colIndex keys
+    const knownIndices = new Set<number>(DAPODIK_FIELDS_META.map((meta) => meta.index));
+
+    // Map all standard Dapodik fields
     const fields = DAPODIK_FIELDS_META.map((meta) => {
       const studentVal = (selectedDetailStudent as any)[meta.propName];
       const rawVal = rawRow[meta.index];
@@ -403,21 +406,20 @@ export default function SiswaTable({
       };
     });
 
-    // If there are additional columns in raw spreadsheet row (beyond column index 60)
-    if (rawRow.length > 61) {
-      for (let c = 61; c < rawRow.length; c++) {
-        const colLetter = getColumnLetter(c);
-        const rawHeader = headers[c] || `Kolom ${colLetter}`;
-        fields.push({
-          colIndex: c,
-          colLetter,
-          header: rawHeader,
-          category: 'akademik' as any,
-          categoryTitle: 'Kolom Tambahan',
-          propName: `col_${c}` as any,
-          value: rawRow[c] || '',
-        });
-      }
+    // Append only genuinely unmapped extra columns from the raw spreadsheet row
+    for (let c = 0; c < rawRow.length; c++) {
+      if (knownIndices.has(c)) continue;
+      const colLetter = getColumnLetter(c);
+      const rawHeader = headers[c] || `Kolom ${colLetter}`;
+      fields.push({
+        colIndex: c,
+        colLetter,
+        header: rawHeader,
+        category: 'akademik' as any,
+        categoryTitle: 'Kolom Tambahan',
+        propName: `col_${c}` as any,
+        value: rawRow[c] || '',
+      });
     }
 
     return fields;
