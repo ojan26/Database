@@ -58,6 +58,7 @@ import MutasiSiswa from './components/MutasiSiswa';
 import DapodikConnectionPanel from './components/DapodikConnectionPanel';
 import ProfilSekolahView from './components/ProfilSekolahView';
 import OfflineStatusBanner from './components/OfflineStatusBanner';
+import DesktopUpdateBanner from './components/DesktopUpdateBanner';
 import {
   DapodikRombel,
   DapodikSekolah,
@@ -2647,6 +2648,7 @@ export default function App() {
           </div>
         </div>
         <OfflineStatusBanner />
+        <DesktopUpdateBanner />
       </div>
     );
   }
@@ -3215,6 +3217,7 @@ export default function App() {
           onSyncRequested={loadAllData} 
           onSyncComplete={loadAllData} 
         />
+        <DesktopUpdateBanner />
         
         {/* Top Header Row (Desktop Layout) */}
         <header className="h-16 bg-white border-b border-[#e2ebf7] flex items-center justify-between px-6 shrink-0 sticky top-0 z-20 print:hidden shadow-[0_1px_4px_rgba(21,65,146,0.04)]">

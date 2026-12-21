@@ -1,8 +1,16 @@
-const { app, BrowserWindow, shell, dialog, Menu } = require('electron');
+const { app, BrowserWindow, shell, dialog, Menu, ipcMain } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
 const express = require('express');
+const {
+  isConfiguredGitHubPublish,
+  parseAppUpdateYml,
+  normalizeReleaseNotes,
+  formatUpdateError,
+  createInitialUpdaterState,
+} = require('./updaterConfig.cjs');
 
 // ============================================================================
 // Configuration
@@ -20,6 +28,193 @@ if (!gotTheLock) {
 let mainWindow = null;
 let localServer = null;
 let localServerPort = null;
+let updateCheckInterval = null;
+let updaterState = createInitialUpdaterState('0.0.0', false);
+let isUpdaterConfigured = false;
+let isManualUpdateCheck = false;
+
+// ============================================================================
+// GitHub Auto-Updater (Electron NSIS .exe)
+// ============================================================================
+function resolveUpdaterConfigured() {
+  if (!app.isPackaged) return false;
+  try {
+    const appUpdatePath = path.join(process.resourcesPath, 'app-update.yml');
+    if (fs.existsSync(appUpdatePath)) {
+      const parsed = parseAppUpdateYml(fs.readFileSync(appUpdatePath, 'utf8'));
+      return isConfiguredGitHubPublish(parsed);
+    }
+  } catch {
+    // ignore read failure
+  }
+  try {
+    const builderCfgPath = path.join(__dirname, '..', 'electron-builder.json');
+    if (fs.existsSync(builderCfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(builderCfgPath, 'utf8'));
+      const firstPublish = Array.isArray(cfg.publish) ? cfg.publish[0] : cfg.publish;
+      return isConfiguredGitHubPublish(firstPublish);
+    }
+  } catch {
+    // ignore read failure
+  }
+  return false;
+}
+
+function broadcastUpdaterState(patch) {
+  updaterState = { ...updaterState, ...patch };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('updater:status', updaterState);
+  }
+}
+
+async function runUpdateCheck(manual = false) {
+  if (!app.isPackaged) {
+    if (manual) {
+      broadcastUpdaterState({
+        status: 'disabled',
+        configured: false,
+        error: 'Auto-update hanya aktif pada aplikasi desktop hasil instalasi (.exe).',
+        lastCheckedAt: new Date().toISOString(),
+      });
+    }
+    return updaterState;
+  }
+
+  if (!isUpdaterConfigured) {
+    if (manual) {
+      broadcastUpdaterState({
+        status: 'disabled',
+        configured: false,
+        error: 'Repositori GitHub belum dikonfigurasi pada rilis ini (owner/repo masih placeholder).',
+        lastCheckedAt: new Date().toISOString(),
+      });
+    }
+    return updaterState;
+  }
+
+  if (updaterState.status === 'checking' || updaterState.status === 'downloading') {
+    return updaterState;
+  }
+
+  isManualUpdateCheck = manual;
+  try {
+    await autoUpdater.checkForUpdates();
+  } catch (err) {
+    broadcastUpdaterState({
+      status: 'error',
+      error: formatUpdateError(err),
+      lastCheckedAt: new Date().toISOString(),
+    });
+  }
+  return updaterState;
+}
+
+function setupAutoUpdater() {
+  isUpdaterConfigured = resolveUpdaterConfigured();
+  updaterState = createInitialUpdaterState(app.getVersion(), isUpdaterConfigured);
+
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.allowPrerelease = false;
+  autoUpdater.logger = console;
+
+  autoUpdater.on('checking-for-update', () => {
+    broadcastUpdaterState({
+      status: 'checking',
+      error: null,
+      lastCheckedAt: new Date().toISOString(),
+    });
+  });
+
+  autoUpdater.on('update-available', (info) => {
+    broadcastUpdaterState({
+      status: 'available',
+      availableVersion: info?.version || null,
+      releaseNotes: normalizeReleaseNotes(info?.releaseNotes),
+      percent: 0,
+      transferred: 0,
+      total: 0,
+      bytesPerSecond: 0,
+      error: null,
+      lastCheckedAt: new Date().toISOString(),
+    });
+  });
+
+  autoUpdater.on('update-not-available', () => {
+    broadcastUpdaterState({
+      status: isManualUpdateCheck ? 'not-available' : 'idle',
+      availableVersion: null,
+      error: null,
+      lastCheckedAt: new Date().toISOString(),
+    });
+    isManualUpdateCheck = false;
+  });
+
+  autoUpdater.on('download-progress', (progress) => {
+    broadcastUpdaterState({
+      status: 'downloading',
+      percent: Math.min(100, Math.max(0, Math.round(progress?.percent || 0))),
+      bytesPerSecond: Math.max(0, Math.round(progress?.bytesPerSecond || 0)),
+      transferred: Math.max(0, progress?.transferred || 0),
+      total: Math.max(0, progress?.total || 0),
+      error: null,
+    });
+  });
+
+  autoUpdater.on('update-downloaded', (info) => {
+    broadcastUpdaterState({
+      status: 'downloaded',
+      availableVersion: info?.version || updaterState.availableVersion,
+      releaseNotes: normalizeReleaseNotes(info?.releaseNotes) || updaterState.releaseNotes,
+      percent: 100,
+      error: null,
+    });
+  });
+
+  autoUpdater.on('error', (err) => {
+    const friendly = formatUpdateError(err);
+    broadcastUpdaterState({
+      status: isManualUpdateCheck ? 'error' : 'idle',
+      error: isManualUpdateCheck ? friendly : null,
+      lastCheckedAt: new Date().toISOString(),
+    });
+    isManualUpdateCheck = false;
+  });
+
+  ipcMain.handle('app:get-version', () => app.getVersion());
+  ipcMain.handle('updater:get-state', () => updaterState);
+  ipcMain.handle('updater:check', async () => runUpdateCheck(true));
+  ipcMain.handle('updater:download', async () => {
+    if (!app.isPackaged || !isUpdaterConfigured) {
+      return { ok: false, error: 'Pembaruan otomatis belum dikonfigurasi.' };
+    }
+    try {
+      broadcastUpdaterState({ status: 'downloading', percent: 0, error: null });
+      await autoUpdater.downloadUpdate();
+      return { ok: true };
+    } catch (err) {
+      const error = formatUpdateError(err);
+      broadcastUpdaterState({ status: 'error', error });
+      return { ok: false, error };
+    }
+  });
+  ipcMain.handle('updater:install', () => {
+    if (app.isPackaged && updaterState.status === 'downloaded') {
+      setImmediate(() => {
+        autoUpdater.quitAndInstall(false, true);
+      });
+    }
+  });
+
+  if (app.isPackaged && isUpdaterConfigured) {
+    setTimeout(() => {
+      runUpdateCheck(false);
+    }, 5000);
+    updateCheckInterval = setInterval(() => {
+      runUpdateCheck(false);
+    }, 6 * 60 * 60 * 1000);
+  }
+}
 
 // ============================================================================
 // Official Dapodik WebService Proxy (Built-in Server Bridge PC)
@@ -397,6 +592,7 @@ app.whenReady().then(async () => {
   if (!gotTheLock) return;
   try {
     const startUrl = DEV_SERVER_URL || (await startEmbeddedServer());
+    setupAutoUpdater();
     await createMainWindow(startUrl);
   } catch (err) {
     dialog.showErrorBox(
@@ -415,6 +611,10 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  if (updateCheckInterval) {
+    clearInterval(updateCheckInterval);
+    updateCheckInterval = null;
+  }
   if (localServer) {
     try {
       localServer.close();
