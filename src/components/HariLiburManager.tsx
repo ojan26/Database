@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { HariLibur } from '../types';
 import {
+  isSupabaseConfigured,
+  getSupabaseClient,
   fetchHariLiburFromSupabase,
   upsertHariLiburToSupabase,
   deleteHariLiburFromSupabase,
   generateZanId,
+  subscribeHariLiburRealtime,
   SQL_HARI_LIBUR_TABLE_EDITOR
 } from '../lib/supabase';
+import { enqueueOfflineAction } from '../lib/offlineDb';
 import {
   Calendar as CalendarIcon,
   CalendarDays,
@@ -112,6 +116,16 @@ export default function HariLiburManager({ currentUserRole = 'Admin' }: HariLibu
 
   useEffect(() => {
     loadHolidays();
+    if (!isSupabaseConfigured()) return;
+    const channel = subscribeHariLiburRealtime(() => {
+      loadHolidays();
+    });
+    return () => {
+      const client = getSupabaseClient();
+      if (client && channel) {
+        client.removeChannel(channel);
+      }
+    };
   }, []);
 
   // Show temporary notification
@@ -186,19 +200,17 @@ export default function HariLiburManager({ currentUserRole = 'Admin' }: HariLibu
     }
 
     setIsSaving(true);
-    try {
-      const payload: HariLibur = {
-        id: idTrimmed,
-        nama: namaTrimmed,
-        tanggal: tanggalTrimmed,
-        npsn: npsnTrimmed || DEFAULT_NPSN,
-        keterangan: formData.keterangan.trim(),
-        createdAt: new Date().toISOString()
-      };
+    const payload: HariLibur = {
+      id: idTrimmed,
+      nama: namaTrimmed,
+      tanggal: tanggalTrimmed,
+      npsn: npsnTrimmed || DEFAULT_NPSN,
+      keterangan: formData.keterangan.trim(),
+      createdAt: new Date().toISOString()
+    };
 
+    try {
       await upsertHariLiburToSupabase(payload);
-      
-      // Reload list
       await loadHolidays();
 
       setShowModal(false);
@@ -206,7 +218,14 @@ export default function HariLiburManager({ currentUserRole = 'Admin' }: HariLibu
       showToast('success', isEditing ? 'Hari libur berhasil diperbarui di Supabase!' : 'Hari libur baru berhasil disimpan ke Supabase!');
     } catch (err: any) {
       console.error('Save error:', err);
-      setFormError(err.message || 'Gagal menyimpan ke Supabase.');
+      if (err?.code !== 'TABLE_NOT_FOUND') {
+        await enqueueOfflineAction({ type: 'hari_libur', action: isEditing ? 'update' : 'create', payload }).catch(() => {});
+        setShowModal(false);
+        setSelectedDateStr(tanggalTrimmed);
+        showToast('success', 'Disimpan lokal & masuk antrian sinkron ke Cloud Supabase.');
+      } else {
+        setFormError(err.message || 'Gagal menyimpan ke Supabase.');
+      }
     } finally {
       setIsSaving(false);
     }
@@ -215,15 +234,23 @@ export default function HariLiburManager({ currentUserRole = 'Admin' }: HariLibu
   // Handle delete
   const handleDeleteConfirm = async () => {
     if (!holidayToDelete) return;
+    const target = holidayToDelete;
     setIsSaving(true);
     try {
-      await deleteHariLiburFromSupabase(holidayToDelete.id);
+      await deleteHariLiburFromSupabase(target.id);
       await loadHolidays();
       setHolidayToDelete(null);
-      showToast('success', `Hari libur "${holidayToDelete.nama}" berhasil dihapus.`);
+      showToast('success', `Hari libur "${target.nama}" berhasil dihapus.`);
     } catch (err: any) {
       console.error('Delete error:', err);
-      showToast('error', err.message || 'Gagal menghapus data dari Supabase.');
+      if (err?.code !== 'TABLE_NOT_FOUND') {
+        await enqueueOfflineAction({ type: 'hari_libur', action: 'delete', payload: target }).catch(() => {});
+        setHolidays((prev) => prev.filter((h) => h.id !== target.id));
+        setHolidayToDelete(null);
+        showToast('success', `Dihapus lokal & masuk antrian sinkron hapus ke Cloud Supabase.`);
+      } else {
+        showToast('error', err.message || 'Gagal menghapus data dari Supabase.');
+      }
     } finally {
       setIsSaving(false);
     }

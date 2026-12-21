@@ -8,14 +8,18 @@ import {
 } from '../types';
 import {
   isSupabaseConfigured,
+  getSupabaseClient,
   fetchAccountsFromSupabase,
   fetchTransactionsFromSupabase,
   fetchGoalsFromSupabase,
   upsertAccountToSupabase,
   insertTransactionToSupabase,
   upsertGoalToSupabase,
-  syncLocalDataToSupabase
+  syncLocalDataToSupabase,
+  subscribeTabunganRealtime,
+  SQL_SUPABASE_FULL_MIGRATION
 } from '../lib/supabase';
+import { enqueueOfflineAction } from '../lib/offlineDb';
 import {
   PiggyBank,
   TrendingUp,
@@ -353,6 +357,20 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
     loadInitialData();
   }, [siswa, currentUserName]);
 
+  // Subscribe to realtime tabungan changes across devices
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    const channel = subscribeTabunganRealtime(() => {
+      loadInitialData();
+    });
+    return () => {
+      const client = getSupabaseClient();
+      if (client && channel) {
+        client.removeChannel(channel);
+      }
+    };
+  }, []);
+
   // Sync to local and potentially update isSupabase status dynamically if config changes
   useEffect(() => {
     setIsSupabase(isSupabaseConfigured());
@@ -630,17 +648,18 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
     setShowTxModal(false);
     resetTxForm();
     
-    // Save to Supabase if active
-    if (isSupabase) {
+    // Save to Supabase if online & configured, else enqueue offline queue
+    const updatedAcc = updatedAccounts.find(a => a.nisn === targetNisn);
+    const modifiedGoals = updatedGoals.filter(g => g.nisn === targetNisn);
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+
+    if (isSupabase && isOnline) {
       try {
-        const updatedAcc = updatedAccounts.find(a => a.nisn === targetNisn);
         if (updatedAcc) {
           await upsertAccountToSupabase(updatedAcc);
         }
         await insertTransactionToSupabase(newTx);
 
-        // Also update any goals modified for this student
-        const modifiedGoals = updatedGoals.filter(g => g.nisn === targetNisn);
         for (const g of modifiedGoals) {
           await upsertGoalToSupabase(g);
         }
@@ -656,20 +675,36 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
         });
       } catch (err: any) {
         console.error('Failed to sync transaction to Supabase:', err);
+        if (updatedAcc) {
+          await enqueueOfflineAction({ type: 'tabungan_account', action: 'update', payload: updatedAcc }).catch(() => {});
+        }
+        await enqueueOfflineAction({ type: 'tabungan_tx', action: 'create', payload: newTx }).catch(() => {});
+        for (const g of modifiedGoals) {
+          await enqueueOfflineAction({ type: 'tabungan_goal', action: 'update', payload: g }).catch(() => {});
+        }
         setToast({
           show: true,
-          message: `Tercatat lokal. Gagal sinkronisasi Supabase: ${err.message || 'Error'}`,
+          message: `Tercatat lokal & masuk antrian sinkron Supabase: ${err.message || 'Error'}`,
           type: 'error',
           studentName: studentAcc.namaSiswa,
           amount: amountNum
         });
       }
     } else {
+      if (isSupabaseConfigured()) {
+        if (updatedAcc) {
+          await enqueueOfflineAction({ type: 'tabungan_account', action: 'update', payload: updatedAcc }).catch(() => {});
+        }
+        await enqueueOfflineAction({ type: 'tabungan_tx', action: 'create', payload: newTx }).catch(() => {});
+        for (const g of modifiedGoals) {
+          await enqueueOfflineAction({ type: 'tabungan_goal', action: 'update', payload: g }).catch(() => {});
+        }
+      }
       setToast({
         show: true,
         message: txModalType === 'setor' 
-          ? 'Setoran tabungan berhasil dicatat!' 
-          : 'Penarikan tabungan berhasil dicatat!',
+          ? 'Setoran tabungan berhasil dicatat (Antrian Sinkron Supabase)!' 
+          : 'Penarikan tabungan berhasil dicatat (Antrian Sinkron Supabase)!',
         type: 'success',
         studentName: studentAcc.namaSiswa,
         amount: amountNum
@@ -718,8 +753,9 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
     setGoalTarget('');
     setGoalDeadline('');
     
-    // Save to Supabase if active
-    if (isSupabase) {
+    // Save to Supabase if active & online, else enqueue offline queue
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    if (isSupabase && isOnline) {
       try {
         await upsertGoalToSupabase(newGoal);
         setToast({
@@ -731,19 +767,22 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
         });
       } catch (err: any) {
         console.error('Failed to sync target to Supabase:', err);
+        await enqueueOfflineAction({ type: 'tabungan_goal', action: 'create', payload: newGoal }).catch(() => {});
         setToast({
           show: true,
-          message: `Disimpan lokal. Gagal sinkronisasi Supabase: ${err.message || 'Error'}`,
+          message: `Disimpan lokal & masuk antrian sinkron Supabase: ${err.message || 'Error'}`,
           type: 'error',
           studentName: studentAcc.namaSiswa,
           amount: targetNum
         });
       }
     } else {
-      // Set custom toast for target impian
+      if (isSupabaseConfigured()) {
+        await enqueueOfflineAction({ type: 'tabungan_goal', action: 'create', payload: newGoal }).catch(() => {});
+      }
       setToast({
         show: true,
-        message: `Target impian "${goalName}" berhasil ditambahkan!`,
+        message: `Target impian "${goalName}" berhasil ditambahkan (Antrian Sinkron Supabase)!`,
         type: 'success',
         studentName: studentAcc.namaSiswa,
         amount: targetNum
@@ -2303,80 +2342,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
                 <pre 
                   id="supabase-sql-code"
                   className="bg-slate-950 text-slate-100 font-mono text-[10px] p-4 rounded-2xl overflow-x-auto max-h-48 overflow-y-auto whitespace-pre border border-slate-800"
-                >{`-- 1. Buat tabel akun tabungan
-CREATE TABLE IF NOT EXISTS public.tabungan_accounts (
-    nisn TEXT PRIMARY KEY,
-    nama_siswa TEXT NOT NULL,
-    kelas TEXT,
-    saldo NUMERIC DEFAULT 0,
-    total_setor NUMERIC DEFAULT 0,
-    total_tarik NUMERIC DEFAULT 0,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
-);
-
--- 2. Buat tabel transaksi tabungan
-CREATE TABLE IF NOT EXISTS public.tabungan_transactions (
-    id TEXT PRIMARY KEY,
-    nisn TEXT REFERENCES public.tabungan_accounts(nisn) ON DELETE CASCADE,
-    nama_siswa TEXT NOT NULL,
-    tipe TEXT NOT NULL CHECK (tipe IN ('setor', 'tarik')),
-    jumlah NUMERIC NOT NULL,
-    kategori TEXT NOT NULL,
-    keterangan TEXT,
-    tanggal TIMESTAMP WITH TIME ZONE NOT NULL,
-    petugas TEXT NOT NULL
-);
-
--- 3. Buat tabel target impian tabungan
-CREATE TABLE IF NOT EXISTS public.tabungan_goals (
-    id TEXT PRIMARY KEY,
-    nisn TEXT REFERENCES public.tabungan_accounts(nisn) ON DELETE CASCADE,
-    nama_target TEXT NOT NULL,
-    nominal_target NUMERIC NOT NULL,
-    nominal_terkumpul NUMERIC DEFAULT 0,
-    tenggat_waktu TEXT,
-    status TEXT NOT NULL CHECK (status IN ('aktif', 'tercapai')),
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
-);
-
--- 4. Buat tabel surat masuk
-CREATE TABLE IF NOT EXISTS public.surat_masuk (
-    no_agenda TEXT PRIMARY KEY,
-    no_surat TEXT,
-    tanggal_surat TEXT,
-    tanggal_diterima TEXT,
-    pengirim TEXT,
-    perihal TEXT,
-    disposisi TEXT,
-    status TEXT,
-    arsip_link TEXT,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
-);
-
--- 5. Buat tabel surat keluar
-CREATE TABLE IF NOT EXISTS public.surat_keluar (
-    no_agenda TEXT PRIMARY KEY,
-    no_surat TEXT,
-    tanggal_surat TEXT,
-    tanggal_dikirim TEXT,
-    penerima TEXT,
-    perihal TEXT,
-    pembuat TEXT,
-    status TEXT,
-    arsip_link TEXT,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
-);
-
--- Matikan RLS atau buat policy RLS jika dibutuhkan untuk publik
-ALTER TABLE public.tabungan_accounts DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tabungan_transactions DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tabungan_goals DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.surat_masuk DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.surat_keluar DISABLE ROW LEVEL SECURITY;
-
--- Aktifkan Realtime Replication untuk sinkronisasi otomatis antar pengguna/perangkat
-ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_masuk;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_keluar;`}</pre>
+                >{SQL_SUPABASE_FULL_MIGRATION}</pre>
               </div>
             </div>
 

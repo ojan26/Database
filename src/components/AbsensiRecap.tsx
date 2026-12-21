@@ -1,9 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Siswa, Guru, Kehadiran, HariLibur } from '../types';
 import {
+  isSupabaseConfigured,
+  getSupabaseClient,
   fetchKehadiranFromSupabase,
   fetchHariLiburFromSupabase,
-  getLocalHariLibur
+  getLocalHariLibur,
+  subscribeKehadiranRealtime,
+  subscribeHariLiburRealtime
 } from '../lib/supabase';
 import {
   getOfflineStore,
@@ -211,7 +215,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     return arr.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
   }, [siswaList, uniqueRecords]);
 
-  // Load cached attendance records on mount without making automatic network fetch
+  // Load cached attendance records immediately on mount, then auto-fetch from Cloud Supabase + Realtime
   useEffect(() => {
     getOfflineStore<Kehadiran>('kehadiran').then((cached) => {
       if (cached && cached.length > 0) {
@@ -225,6 +229,50 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
         setRecords(sorted);
       }
     }).catch(e => console.warn('Gagal membaca cache kehadiran:', e));
+
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    if (isSupabaseConfigured() && isOnline) {
+      loadAttendanceData();
+    }
+
+    if (!isSupabaseConfigured()) return;
+
+    const channelKehadiran = subscribeKehadiranRealtime(
+      (incoming) => {
+        setRecords((prev) => {
+          const key = incoming.idLog || incoming.id;
+          const exists = prev.some((r) => (r.idLog || r.id) === key);
+          const next = exists
+            ? prev.map((r) => ((r.idLog || r.id) === key ? { ...r, ...incoming } : r))
+            : [incoming, ...prev];
+          saveOfflineStore('kehadiran', next, 'id').catch(() => {});
+          return next;
+        });
+      },
+      (deletedIdLog) => {
+        setRecords((prev) => {
+          const next = prev.filter((r) => (r.idLog || r.id) !== deletedIdLog);
+          saveOfflineStore('kehadiran', next, 'id').catch(() => {});
+          return next;
+        });
+      }
+    );
+
+    const channelHariLibur = subscribeHariLiburRealtime(() => {
+      fetchHariLiburFromSupabase()
+        .then((h) => {
+          if (Array.isArray(h)) setHariLiburList(h);
+        })
+        .catch(() => {});
+    });
+
+    return () => {
+      const client = getSupabaseClient();
+      if (client) {
+        if (channelKehadiran) client.removeChannel(channelKehadiran);
+        if (channelHariLibur) client.removeChannel(channelHariLibur);
+      }
+    };
   }, []);
 
   // Fetch data from Supabase & Hari Libur

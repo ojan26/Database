@@ -10,7 +10,10 @@ import {
   Guru,
   Kehadiran,
   MutasiSiswa,
-  AuditLog
+  AuditLog,
+  ProfilSekolah,
+  RombelRingkas,
+  AppUser
 } from '../types';
 import { cleanExcelNis, cleanExcelYear, cleanExcelNumericField } from '../utils/excelData';
 
@@ -343,6 +346,7 @@ CREATE TABLE IF NOT EXISTS public.hari_libur (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
+-- 8. TABEL AUDIT LOG AKTIVITAS
 CREATE TABLE IF NOT EXISTS public.audit_logs (
     id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
     timestamp TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
@@ -350,6 +354,46 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
     action TEXT NOT NULL,
     details TEXT,
     ip_address TEXT DEFAULT '-'
+);
+
+-- 9. TABEL PENGATURAN & KONFIGURASI CLOUD (Prefix Surat, Hak Akses Menu, Sinkronisasi Lintas Perangkat)
+CREATE TABLE IF NOT EXISTS public.app_settings (
+    key TEXT PRIMARY KEY,
+    value JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 10. TABEL PROFIL SEKOLAH & SANITASI DAPODIK
+CREATE TABLE IF NOT EXISTS public.profil_sekolah (
+    id TEXT PRIMARY KEY DEFAULT '20530923',
+    npsn TEXT NOT NULL DEFAULT '20530923',
+    nama_sekolah TEXT NOT NULL,
+    data JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 11. TABEL DAFTAR ROMBONGAN BELAJAR (ROMBEL)
+CREATE TABLE IF NOT EXISTS public.rombel (
+    id TEXT PRIMARY KEY,
+    nama TEXT NOT NULL,
+    tingkat TEXT DEFAULT '-',
+    wali_kelas TEXT DEFAULT '-',
+    kurikulum TEXT DEFAULT '-',
+    ruang TEXT DEFAULT '-',
+    jumlah_anggota INTEGER DEFAULT 0,
+    sumber TEXT DEFAULT 'Manual',
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- 12. TABEL PENGGUNA & HAK AKSES SISTEM
+CREATE TABLE IF NOT EXISTS public.app_users (
+    email TEXT PRIMARY KEY,
+    id TEXT,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'Guru',
+    allowed_menus JSONB,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
 -- ==============================================================================
@@ -366,6 +410,10 @@ ALTER TABLE public.surat_masuk DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.surat_keluar DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hari_libur DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_settings DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profil_sekolah DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rombel DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_users DISABLE ROW LEVEL SECURITY;
 
 -- ==============================================================================
 -- INDEKS OPTIMASI QUERY CEPAT
@@ -377,17 +425,29 @@ CREATE INDEX IF NOT EXISTS idx_kehadiran_bulan ON public.kehadiran(bulan);
 CREATE INDEX IF NOT EXISTS idx_siswa_kelas ON public.siswa(kelas);
 CREATE INDEX IF NOT EXISTS idx_mutasi_nisn ON public.mutasi_siswa(nisn);
 CREATE INDEX IF NOT EXISTS idx_hari_libur_tanggal ON public.hari_libur(tanggal);
+CREATE INDEX IF NOT EXISTS idx_rombel_nama ON public.rombel(nama);
 
 -- ==============================================================================
 -- AKTIFKAN REALTIME REPLICATION SUPABASE UNTUK SINKRONISASI OTOMATIS
 -- ==============================================================================
-ALTER PUBLICATION supabase_realtime ADD TABLE public.kehadiran;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.siswa;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.guru;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.mutasi_siswa;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_masuk;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.surat_keluar;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.hari_libur;
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'kehadiran', 'siswa', 'guru', 'mutasi_siswa',
+        'tabungan_accounts', 'tabungan_transactions', 'tabungan_goals',
+        'surat_masuk', 'surat_keluar', 'hari_libur',
+        'app_settings', 'profil_sekolah', 'rombel', 'app_users'
+    ]
+    LOOP
+        BEGIN
+            EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
+        EXCEPTION WHEN duplicate_object THEN
+            NULL;
+        END;
+    END LOOP;
+END $$;
 `;
 
 // Fetch all accounts from Supabase
@@ -490,14 +550,14 @@ export async function upsertAccountToSupabase(acc: TabunganAccount): Promise<voi
   }
 }
 
-// Save single transaction to Supabase (Insert)
+// Save single transaction to Supabase (Upsert for idempotent offline retries)
 export async function insertTransactionToSupabase(tx: TransaksiTabungan): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
 
   const { error } = await client
     .from('tabungan_transactions')
-    .insert({
+    .upsert({
       id: tx.id,
       nisn: tx.nisn,
       nama_siswa: tx.namaSiswa,
@@ -507,10 +567,10 @@ export async function insertTransactionToSupabase(tx: TransaksiTabungan): Promis
       keterangan: tx.keterangan,
       tanggal: tx.tanggal,
       petugas: tx.petugas
-    });
+    }, { onConflict: 'id' });
 
   if (error) {
-    console.error('Error inserting tabungan_transactions:', error);
+    console.error('Error upserting tabungan_transactions:', error);
     throw error;
   }
 }
@@ -1484,22 +1544,36 @@ export function getLocalGuruLifecycleMap(): Record<string, GuruLifecycleRecord> 
   }
 }
 
-export function saveGuruLifecycleRecord(guru: Guru): void {
+export function saveGuruLifecycleMapToLocal(map: Record<string, GuruLifecycleRecord>): void {
   if (typeof window === 'undefined') return;
   try {
-    const map = getLocalGuruLifecycleMap();
-    const record: GuruLifecycleRecord = {
-      statusKeaktifan: guru.statusKeaktifan || 'Aktif',
-      tanggalStatus: guru.tanggalStatus || '',
-      alasanStatus: guru.alasanStatus || '',
-      sekolahTujuan: guru.sekolahTujuan || '',
-      keteranganStatus: guru.keteranganStatus || '',
-      skStatus: guru.skStatus || '',
-      gelarDepan: guru.gelarDepan || '',
-      gelarBelakang: guru.gelarBelakang || '',
-      updatedAt: new Date().toISOString()
-    };
+    localStorage.setItem(GURU_LIFECYCLE_STORAGE_KEY, JSON.stringify(map));
+  } catch (err) {
+    console.warn('Gagal menyimpan lifecycle map lokal:', err);
+  }
+}
 
+export function buildGuruLifecycleRecord(guru: Guru): GuruLifecycleRecord {
+  return {
+    statusKeaktifan: guru.statusKeaktifan || 'Aktif',
+    tanggalStatus: guru.tanggalStatus || '',
+    alasanStatus: guru.alasanStatus || '',
+    sekolahTujuan: guru.sekolahTujuan || '',
+    keteranganStatus: guru.keteranganStatus || '',
+    skStatus: guru.skStatus || '',
+    gelarDepan: guru.gelarDepan || '',
+    gelarBelakang: guru.gelarBelakang || '',
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function mergeGuruLifecycleEntries(
+  baseMap: Record<string, GuruLifecycleRecord>,
+  guruList: Guru[]
+): Record<string, GuruLifecycleRecord> {
+  const map: Record<string, GuruLifecycleRecord> = { ...baseMap };
+  for (const guru of guruList) {
+    const record = buildGuruLifecycleRecord(guru);
     if (guru.nip && guru.nip !== '-') {
       map[`nip_${guru.nip.trim()}`] = record;
     }
@@ -1509,15 +1583,55 @@ export function saveGuruLifecycleRecord(guru: Guru): void {
     if (guru.nama) {
       map[`nama_${guru.nama.trim().toLowerCase()}`] = record;
     }
-
-    localStorage.setItem(GURU_LIFECYCLE_STORAGE_KEY, JSON.stringify(map));
-  } catch (err) {
-    console.warn('Gagal menyimpan lifecycle status lokal:', err);
   }
+  return map;
 }
 
-export function mapSupabaseRowToGuru(r: any): Guru {
-  const lifecycleMap = getLocalGuruLifecycleMap();
+export function saveGuruLifecycleRecord(guru: Guru): Record<string, GuruLifecycleRecord> {
+  const nextMap = mergeGuruLifecycleEntries(getLocalGuruLifecycleMap(), [guru]);
+  saveGuruLifecycleMapToLocal(nextMap);
+  return nextMap;
+}
+
+export function buildGuruPayloadTiers(guru: Guru) {
+  const basic = {
+    nip: guru.nip,
+    nama: guru.nama,
+    jenis_kelamin: guru.jenisKelamin || 'L',
+    jenis_ptk: guru.jenisPtk || '',
+    golongan: guru.golongan || '',
+    telepon: guru.telepon || '',
+    status: guru.status || '',
+    tempat_lahir: guru.tempatLahir || '',
+    tanggal_lahir: guru.tanggalLahir || '',
+    nuptk: guru.nuptk || '',
+    tugas_tambahan: guru.tugasTambahan || ''
+  };
+
+  const withLifecycle = {
+    ...basic,
+    status_keaktifan: guru.statusKeaktifan || 'Aktif',
+    tanggal_status: guru.tanggalStatus || '',
+    alasan_status: guru.alasanStatus || '',
+    sekolah_tujuan: guru.sekolahTujuan || '',
+    keterangan_status: guru.keteranganStatus || '',
+    sk_status: guru.skStatus || ''
+  };
+
+  const full = {
+    ...withLifecycle,
+    gelar_depan: guru.gelarDepan || '',
+    gelar_belakang: guru.gelarBelakang || ''
+  };
+
+  return { full, withLifecycle, basic };
+}
+
+export function mapSupabaseRowToGuru(
+  r: any,
+  overrideLifecycleMap?: Record<string, GuruLifecycleRecord>
+): Guru {
+  const lifecycleMap = overrideLifecycleMap || getLocalGuruLifecycleMap();
   const keyNip = r.nip && r.nip !== '-' ? `nip_${String(r.nip).trim()}` : '';
   const keyNuptk = r.nuptk && r.nuptk !== '-' ? `nuptk_${String(r.nuptk).trim()}` : '';
   const keyNama = r.nama ? `nama_${String(r.nama).trim().toLowerCase()}` : '';
@@ -1584,10 +1698,10 @@ export async function fetchGuruFromSupabase(): Promise<Guru[]> {
   const client = getSupabaseClient();
   if (!client) return [];
 
-  const { data, error } = await client
-    .from('guru')
-    .select('*')
-    .order('nama', { ascending: true });
+  const [{ data, error }, remoteExtras] = await Promise.all([
+    client.from('guru').select('*').order('nama', { ascending: true }),
+    fetchAppSettingFromSupabase<Record<string, GuruLifecycleRecord>>('guru_lifecycle_map').catch(() => null),
+  ]);
 
   if (error) {
     if (error.code === '42P01') {
@@ -1598,122 +1712,97 @@ export async function fetchGuruFromSupabase(): Promise<Guru[]> {
     throw error;
   }
 
-  return (data || []).map(mapSupabaseRowToGuru);
+  const mergedLifecycleMap = {
+    ...getLocalGuruLifecycleMap(),
+    ...(remoteExtras && typeof remoteExtras === 'object' ? remoteExtras : {}),
+  };
+  if (Object.keys(mergedLifecycleMap).length > 0) {
+    saveGuruLifecycleMapToLocal(mergedLifecycleMap);
+  }
+
+  return (data || []).map((row) => mapSupabaseRowToGuru(row, mergedLifecycleMap));
+}
+
+function isMissingColumnError(error: any): boolean {
+  return Boolean(
+    error &&
+    (error.code === '42703' ||
+      error.code === 'PGRST204' ||
+      error.message?.includes('status_keaktifan') ||
+      error.message?.includes('gelar_') ||
+      error.message?.includes('column'))
+  );
 }
 
 export async function upsertGuruToSupabase(guru: Guru): Promise<void> {
-  // Always persist lifecycle status locally first so it can never be lost
-  saveGuruLifecycleRecord(guru);
+  // Always persist lifecycle status & gelar locally first so it can never be lost
+  const nextLifecycleMap = saveGuruLifecycleRecord(guru);
 
   const client = getSupabaseClient();
   if (!client) return;
 
-  const fullPayload = {
-    nip: guru.nip,
-    nama: guru.nama,
-    jenis_kelamin: guru.jenisKelamin || 'L',
-    jenis_ptk: guru.jenisPtk || '',
-    golongan: guru.golongan || '',
-    telepon: guru.telepon || '',
-    status: guru.status || '',
-    tempat_lahir: guru.tempatLahir || '',
-    tanggal_lahir: guru.tanggalLahir || '',
-    nuptk: guru.nuptk || '',
-    tugas_tambahan: guru.tugasTambahan || '',
-    status_keaktifan: guru.statusKeaktifan || 'Aktif',
-    tanggal_status: guru.tanggalStatus || '',
-    alasan_status: guru.alasanStatus || '',
-    sekolah_tujuan: guru.sekolahTujuan || '',
-    keterangan_status: guru.keteranganStatus || '',
-    sk_status: guru.skStatus || '',
-    gelar_depan: guru.gelarDepan || '',
-    gelar_belakang: guru.gelarBelakang || ''
-  };
+  const { full, withLifecycle, basic } = buildGuruPayloadTiers(guru);
 
-  const { error } = await client.from('guru').upsert(fullPayload, { onConflict: 'nip' });
+  let { error } = await client.from('guru').upsert(full, { onConflict: 'nip' });
 
-  if (error) {
-    // Fallback if extended status columns have not been added yet in remote Postgres (42703) or schema cache (PGRST204)
-    if (
-      error.code === '42703' || 
-      error.code === 'PGRST204' || 
-      error.message?.includes('status_keaktifan') || 
-      error.message?.includes('column')
-    ) {
-      console.warn('Tabel guru di Supabase belum memiliki kolom status_keaktifan. Menyimpan profil ke Supabase & status pensiun/mutasi diamankan di cache lokal.', error.message);
-      const basicPayload = {
-        nip: guru.nip,
-        nama: guru.nama,
-        jenis_kelamin: guru.jenisKelamin || 'L',
-        jenis_ptk: guru.jenisPtk || '',
-        golongan: guru.golongan || '',
-        telepon: guru.telepon || '',
-        status: guru.status || '',
-        tempat_lahir: guru.tempatLahir || '',
-        tanggal_lahir: guru.tanggalLahir || '',
-        nuptk: guru.nuptk || '',
-        tugas_tambahan: guru.tugasTambahan || ''
-      };
-      const { error: fallbackError } = await client.from('guru').upsert(basicPayload, { onConflict: 'nip' });
-      if (fallbackError) throw fallbackError;
-      return;
-    }
-    throw error;
+  if (error && isMissingColumnError(error)) {
+    // Tier 2: Keep status_keaktifan..sk_status columns (already in live DB), strip only gelar_depan/gelar_belakang
+    const tier2 = await client.from('guru').upsert(withLifecycle, { onConflict: 'nip' });
+    error = tier2.error;
   }
+
+  if (error && isMissingColumnError(error)) {
+    // Tier 3: Minimal legacy schema fallback
+    console.warn('Tabel guru di Supabase memakai skema minimal. Status/gelar tetap diamankan di cloud app_settings & lokal.', error.message);
+    const tier3 = await client.from('guru').upsert(basic, { onConflict: 'nip' });
+    error = tier3.error;
+  }
+
+  if (error) throw error;
+
+  // Mirror gelar & lifecycle extras to Cloud app_settings so all devices share them even before ALTER TABLE
+  upsertAppSettingToSupabase('guru_lifecycle_map', nextLifecycleMap).catch((e) =>
+    console.warn('Gagal mirror guru_lifecycle_map ke app_settings:', e)
+  );
 }
 
 export async function batchUpsertGuruToSupabase(guruList: Guru[]): Promise<number> {
   const client = getSupabaseClient();
   if (!client || guruList.length === 0) return 0;
 
-  // Persist lifecycle locally
-  guruList.forEach(g => saveGuruLifecycleRecord(g));
+  // Persist lifecycle & gelar locally first
+  const nextLifecycleMap = mergeGuruLifecycleEntries(getLocalGuruLifecycleMap(), guruList);
+  saveGuruLifecycleMapToLocal(nextLifecycleMap);
 
-  const rows = guruList.map(g => ({
-    nip: g.nip,
-    nama: g.nama,
-    jenis_kelamin: g.jenisKelamin || 'L',
-    jenis_ptk: g.jenisPtk || '',
-    golongan: g.golongan || '',
-    telepon: g.telepon || '',
-    status: g.status || '',
-    tempat_lahir: g.tempatLahir || '',
-    tanggal_lahir: g.tanggalLahir || '',
-    nuptk: g.nuptk || '',
-    tugas_tambahan: g.tugasTambahan || '',
-    status_keaktifan: g.statusKeaktifan || 'Aktif',
-    tanggal_status: g.tanggalStatus || '',
-    alasan_status: g.alasanStatus || '',
-    sekolah_tujuan: g.sekolahTujuan || '',
-    keterangan_status: g.keteranganStatus || '',
-    sk_status: g.skStatus || '',
-    gelar_depan: g.gelarDepan || '',
-    gelar_belakang: g.gelarBelakang || ''
-  }));
+  const tiers = guruList.map(buildGuruPayloadTiers);
+  const fullRows = tiers.map((t) => t.full);
+  const lifecycleRows = tiers.map((t) => t.withLifecycle);
+  const basicRows = tiers.map((t) => t.basic);
 
   const chunkSize = 200;
-  for (let i = 0; i < rows.length; i += chunkSize) {
-    const chunk = rows.slice(i, i + chunkSize);
-    const { error } = await client.from('guru').upsert(chunk, { onConflict: 'nip' });
-    if (error) {
-      if (
-        error.code === '42703' || 
-        error.code === 'PGRST204' || 
-        error.message?.includes('status_keaktifan') || 
-        error.message?.includes('column')
-      ) {
-        const fallbackChunk = chunk.map(c => {
-          const { status_keaktifan, tanggal_status, alasan_status, sekolah_tujuan, keterangan_status, sk_status, gelar_depan, gelar_belakang, ...rest } = c;
-          return rest;
-        });
-        const { error: fbErr } = await client.from('guru').upsert(fallbackChunk, { onConflict: 'nip' });
-        if (fbErr) throw fbErr;
-      } else {
-        throw error;
-      }
+  for (let i = 0; i < fullRows.length; i += chunkSize) {
+    const end = i + chunkSize;
+    let { error } = await client.from('guru').upsert(fullRows.slice(i, end), { onConflict: 'nip' });
+
+    if (error && isMissingColumnError(error)) {
+      const tier2 = await client.from('guru').upsert(lifecycleRows.slice(i, end), { onConflict: 'nip' });
+      error = tier2.error;
     }
+
+    if (error && isMissingColumnError(error)) {
+      const tier3 = await client.from('guru').upsert(basicRows.slice(i, end), { onConflict: 'nip' });
+      error = tier3.error;
+    }
+
+    if (error) throw error;
   }
-  return rows.length;
+
+  // Mirror gelar & lifecycle extras to Cloud app_settings
+  upsertAppSettingToSupabase('guru_lifecycle_map', nextLifecycleMap).catch((e) =>
+    console.warn('Gagal mirror batch guru_lifecycle_map ke app_settings:', e)
+  );
+
+  return fullRows.length;
 }
 
 export async function deleteGuruFromSupabase(identifier: string): Promise<void> {
@@ -1980,6 +2069,10 @@ export interface MigrationSummary {
   suratMasukCount: number;
   suratKeluarCount: number;
   hariLiburCount: number;
+  profilSekolahSynced: boolean;
+  rombelCount: number;
+  appUsersCount: number;
+  configSynced: boolean;
   success: boolean;
   errors: string[];
 }
@@ -1996,6 +2089,11 @@ export async function migrateFullDatabaseToSupabase(
     suratMasukList?: SuratMasuk[];
     suratKeluarList?: SuratKeluar[];
     hariLiburList?: HariLibur[];
+    profilSekolah?: ProfilSekolah | null;
+    rombelList?: RombelRingkas[];
+    appUsers?: AppUser[];
+    menuPermissions?: Record<string, string[]>;
+    suratConfig?: SuratCloudConfig | null;
   },
   onProgress?: (step: number, total: number, message: string, detail?: string) => void
 ): Promise<MigrationSummary> {
@@ -2010,6 +2108,10 @@ export async function migrateFullDatabaseToSupabase(
     suratMasukCount: 0,
     suratKeluarCount: 0,
     hariLiburCount: 0,
+    profilSekolahSynced: false,
+    rombelCount: 0,
+    appUsersCount: 0,
+    configSynced: false,
     success: true,
     errors: []
   };
@@ -2019,13 +2121,16 @@ export async function migrateFullDatabaseToSupabase(
     throw new Error('Klien Supabase belum terkonfigurasi. Periksa URL dan Anon Key.');
   }
 
-  const totalSteps = 7;
+  const totalSteps = 10;
 
   // STEP 1: SISWA
   try {
-    onProgress?.(1, totalSteps, 'Memigrasikan Data Siswa ke Supabase...', `Jumlah: ${data.siswaList?.length || 0}`);
+    onProgress?.(1, totalSteps, 'Memigrasikan Data Siswa (66 Kolom Dapodik) ke Supabase...', `Jumlah: ${data.siswaList?.length || 0}`);
     if (data.siswaList && data.siswaList.length > 0) {
       summary.siswaCount = await batchUpsertSiswaToSupabase(data.siswaList);
+    } else {
+      const { count } = await client.from('siswa').select('*', { count: 'exact', head: true });
+      summary.siswaCount = count || 0;
     }
   } catch (err: any) {
     summary.errors.push(`Tabel Siswa: ${err?.message}`);
@@ -2033,9 +2138,12 @@ export async function migrateFullDatabaseToSupabase(
 
   // STEP 2: GURU
   try {
-    onProgress?.(2, totalSteps, 'Memigrasikan Data Guru & PTK ke Supabase...', `Jumlah: ${data.guruList?.length || 0}`);
+    onProgress?.(2, totalSteps, 'Memigrasikan Data Guru & PTK + Status ke Supabase...', `Jumlah: ${data.guruList?.length || 0}`);
     if (data.guruList && data.guruList.length > 0) {
       summary.guruCount = await batchUpsertGuruToSupabase(data.guruList);
+    } else {
+      const { count } = await client.from('guru').select('*', { count: 'exact', head: true });
+      summary.guruCount = count || 0;
     }
   } catch (err: any) {
     summary.errors.push(`Tabel Guru: ${err?.message}`);
@@ -2046,6 +2154,9 @@ export async function migrateFullDatabaseToSupabase(
     onProgress?.(3, totalSteps, 'Memigrasikan Data Mutasi Siswa (Masuk & Keluar)...', `Jumlah: ${data.mutasiList?.length || 0}`);
     if (data.mutasiList && data.mutasiList.length > 0) {
       summary.mutasiCount = await batchUpsertMutasiSiswaToSupabase(data.mutasiList);
+    } else {
+      const { count } = await client.from('mutasi_siswa').select('*', { count: 'exact', head: true });
+      summary.mutasiCount = count || 0;
     }
   } catch (err: any) {
     summary.errors.push(`Tabel Mutasi: ${err?.message}`);
@@ -2056,6 +2167,9 @@ export async function migrateFullDatabaseToSupabase(
     onProgress?.(4, totalSteps, 'Memigrasikan Log Kehadiran 12 Kolom ke Supabase...', `Jumlah: ${data.kehadiranList?.length || 0}`);
     if (data.kehadiranList && data.kehadiranList.length > 0) {
       summary.kehadiranCount = await batchUpsertKehadiranToSupabase(data.kehadiranList);
+    } else {
+      const { count } = await client.from('kehadiran').select('*', { count: 'exact', head: true });
+      summary.kehadiranCount = count || 0;
     }
   } catch (err: any) {
     summary.errors.push(`Tabel Kehadiran: ${err?.message}`);
@@ -2064,23 +2178,25 @@ export async function migrateFullDatabaseToSupabase(
   // STEP 5: TABUNGAN
   try {
     onProgress?.(5, totalSteps, 'Memigrasikan Tabungan (Akun, Transaksi, Target)...', '');
-    if (data.tabunganAccounts && data.tabunganAccounts.length > 0) {
-      for (const acc of data.tabunganAccounts) {
-        await upsertAccountToSupabase(acc);
-      }
-      summary.tabunganAccountCount = data.tabunganAccounts.length;
-    }
-    if (data.tabunganTransactions && data.tabunganTransactions.length > 0) {
-      for (const tx of data.tabunganTransactions) {
-        await insertTransactionToSupabase(tx);
-      }
-      summary.tabunganTxCount = data.tabunganTransactions.length;
-    }
-    if (data.tabunganGoals && data.tabunganGoals.length > 0) {
-      for (const g of data.tabunganGoals) {
-        await upsertGoalToSupabase(g);
-      }
-      summary.tabunganGoalCount = data.tabunganGoals.length;
+    const accs = data.tabunganAccounts || [];
+    const txs = data.tabunganTransactions || [];
+    const goals = data.tabunganGoals || [];
+
+    if (accs.length > 0 || txs.length > 0 || goals.length > 0) {
+      const res = await syncLocalDataToSupabase(accs, txs, goals);
+      if (!res.success) throw new Error(res.message);
+      summary.tabunganAccountCount = accs.length;
+      summary.tabunganTxCount = txs.length;
+      summary.tabunganGoalCount = goals.length;
+    } else {
+      const [remoteAccs, remoteTxs, remoteGoals] = await Promise.all([
+        fetchAccountsFromSupabase().catch(() => []),
+        fetchTransactionsFromSupabase().catch(() => []),
+        fetchGoalsFromSupabase().catch(() => [])
+      ]);
+      summary.tabunganAccountCount = remoteAccs.length;
+      summary.tabunganTxCount = remoteTxs.length;
+      summary.tabunganGoalCount = remoteGoals.length;
     }
   } catch (err: any) {
     summary.errors.push(`Tabungan: ${err?.message}`);
@@ -2088,18 +2204,51 @@ export async function migrateFullDatabaseToSupabase(
 
   // STEP 6: SURAT MASUK & KELUAR
   try {
-    onProgress?.(6, totalSteps, 'Memigrasikan Arsip Persuratan...', '');
+    onProgress?.(6, totalSteps, 'Memigrasikan Arsip Persuratan (Surat Masuk & Keluar)...', '');
     if (data.suratMasukList && data.suratMasukList.length > 0) {
-      for (const m of data.suratMasukList) {
-        await upsertSuratMasukToSupabase(m);
+      const chunkSize = 200;
+      for (let i = 0; i < data.suratMasukList.length; i += chunkSize) {
+        const chunk = data.suratMasukList.slice(i, i + chunkSize).map(m => ({
+          no_agenda: m.noAgenda,
+          no_surat: m.noSurat,
+          tanggal_surat: m.tanggalSurat,
+          tanggal_diterima: m.tanggalDiterima,
+          pengirim: m.pengirim,
+          perihal: m.perihal,
+          disposisi: m.disposisi,
+          status: m.status,
+          arsip_link: m.arsipLink
+        }));
+        const { error } = await client.from('surat_masuk').upsert(chunk, { onConflict: 'no_agenda' });
+        if (error) throw error;
       }
       summary.suratMasukCount = data.suratMasukList.length;
+    } else {
+      const { count } = await client.from('surat_masuk').select('*', { count: 'exact', head: true });
+      summary.suratMasukCount = count || 0;
     }
+
     if (data.suratKeluarList && data.suratKeluarList.length > 0) {
-      for (const k of data.suratKeluarList) {
-        await upsertSuratKeluarToSupabase(k);
+      const chunkSize = 200;
+      for (let i = 0; i < data.suratKeluarList.length; i += chunkSize) {
+        const chunk = data.suratKeluarList.slice(i, i + chunkSize).map(k => ({
+          no_agenda: k.noAgenda,
+          no_surat: k.noSurat,
+          tanggal_surat: k.tanggalSurat,
+          tanggal_dikirim: k.tanggalDikirim,
+          penerima: k.penerima,
+          perihal: k.perihal,
+          pembuat: k.pembuat,
+          status: k.status,
+          arsip_link: k.arsipLink
+        }));
+        const { error } = await client.from('surat_keluar').upsert(chunk, { onConflict: 'no_agenda' });
+        if (error) throw error;
       }
       summary.suratKeluarCount = data.suratKeluarList.length;
+    } else {
+      const { count } = await client.from('surat_keluar').select('*', { count: 'exact', head: true });
+      summary.suratKeluarCount = count || 0;
     }
   } catch (err: any) {
     summary.errors.push(`Persuratan: ${err?.message}`);
@@ -2113,13 +2262,599 @@ export async function migrateFullDatabaseToSupabase(
         await upsertHariLiburToSupabase(h);
       }
       summary.hariLiburCount = data.hariLiburList.length;
+    } else {
+      const remoteHolidays = await fetchHariLiburFromSupabase().catch(() => []);
+      summary.hariLiburCount = remoteHolidays.length;
     }
   } catch (err: any) {
     summary.errors.push(`Hari Libur: ${err?.message}`);
   }
 
+  // STEP 8: PROFIL SEKOLAH
+  try {
+    onProgress?.(8, totalSteps, 'Menyinkronkan Profil Sekolah & Sanitasi ke Cloud Supabase...', '');
+    if (data.profilSekolah) {
+      await upsertProfilSekolahToSupabase(data.profilSekolah);
+      summary.profilSekolahSynced = true;
+    } else {
+      const existingProfile = await fetchProfilSekolahFromSupabase();
+      summary.profilSekolahSynced = Boolean(existingProfile);
+    }
+  } catch (err: any) {
+    summary.errors.push(`Profil Sekolah: ${err?.message}`);
+  }
+
+  // STEP 9: DAFTAR ROMBEL
+  try {
+    onProgress?.(9, totalSteps, 'Menyinkronkan Daftar Rombongan Belajar (Rombel) ke Cloud Supabase...', `Jumlah: ${data.rombelList?.length || 0}`);
+    if (data.rombelList && data.rombelList.length > 0) {
+      await upsertRombelListToSupabase(data.rombelList);
+      summary.rombelCount = data.rombelList.length;
+    } else {
+      const remoteRombel = await fetchRombelFromSupabase().catch(() => []);
+      summary.rombelCount = remoteRombel.length;
+    }
+  } catch (err: any) {
+    summary.errors.push(`Daftar Rombel: ${err?.message}`);
+  }
+
+  // STEP 10: PENGGUNA, HAK AKSES & KONFIGURASI PERSURATAN
+  try {
+    onProgress?.(10, totalSteps, 'Menyinkronkan Pengguna, Hak Akses & Konfigurasi Agenda ke Cloud Supabase...', '');
+    if (data.appUsers && data.appUsers.length > 0) {
+      await upsertAppUsersToSupabase(data.appUsers);
+      summary.appUsersCount = data.appUsers.length;
+    } else {
+      const remoteUsers = await fetchAppUsersFromSupabase().catch(() => []);
+      summary.appUsersCount = remoteUsers.length;
+    }
+    if (data.menuPermissions) {
+      await upsertMenuPermissionsToSupabase(data.menuPermissions);
+    }
+    if (data.suratConfig) {
+      await upsertSuratConfigToSupabase(data.suratConfig);
+    }
+    summary.configSynced = true;
+  } catch (err: any) {
+    summary.errors.push(`Pengguna & Konfigurasi: ${err?.message}`);
+  }
+
   summary.success = summary.errors.length === 0;
   return summary;
+}
+
+// ==============================================================================
+// MODUL CLOUD SETTINGS BRIDGE (app_settings), PROFIL SEKOLAH, ROMBEL, USERS
+// ==============================================================================
+export interface SuratCloudConfig {
+  masukPrefix: string;
+  keluarPrefix: string;
+  masukStartNum: number;
+  keluarStartNum: number;
+  updatedAt?: string;
+}
+
+export function isTableMissingError(error: any): boolean {
+  if (!error) return false;
+  return Boolean(
+    error.code === '42P01' ||
+    error.code === 'PGRST205' ||
+    error.message?.includes('Could not find the table') ||
+    error.message?.includes('does not exist')
+  );
+}
+
+export async function fetchAppSettingFromSupabase<T = any>(key: string): Promise<T | null> {
+  const client = getSupabaseClient();
+  if (!client || !key) return null;
+
+  const { data, error } = await client
+    .from('app_settings')
+    .select('value')
+    .eq('key', key)
+    .maybeSingle();
+
+  if (error) {
+    if (isTableMissingError(error)) return null;
+    throw error;
+  }
+
+  return (data?.value as T) ?? null;
+}
+
+export async function upsertAppSettingToSupabase<T = any>(key: string, value: T): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !key) return;
+
+  const { error } = await client
+    .from('app_settings')
+    .upsert({
+      key,
+      value,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'key' });
+
+  if (error) throw error;
+}
+
+export async function fetchAllAppSettingsFromSupabase(): Promise<Record<string, any>> {
+  const client = getSupabaseClient();
+  if (!client) return {};
+
+  const { data, error } = await client.from('app_settings').select('key, value');
+  if (error) {
+    if (isTableMissingError(error)) return {};
+    throw error;
+  }
+
+  const out: Record<string, any> = {};
+  for (const row of data || []) {
+    if (row?.key) out[row.key] = row.value;
+  }
+  return out;
+}
+
+export function subscribeAppSettingsRealtime(
+  onSettingChange: (key: string, value: any) => void
+) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    return client
+      .channel('realtime:app_settings')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'app_settings' },
+        (payload: any) => {
+          const row = payload.new;
+          if (row?.key && row.value !== undefined) {
+            onSettingChange(String(row.key), row.value);
+          }
+        }
+      )
+      .subscribe();
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener app_settings:', err);
+    return null;
+  }
+}
+
+// --- PROFIL SEKOLAH ---
+export async function fetchProfilSekolahFromSupabase(): Promise<ProfilSekolah | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('profil_sekolah')
+      .select('*')
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!error && data) {
+      const payload = (data.data && typeof data.data === 'object') ? data.data : {};
+      if (payload.namaSekolah) {
+        return payload as ProfilSekolah;
+      }
+    }
+    if (error && !isTableMissingError(error)) {
+      console.warn('Gagal fetch tabel profil_sekolah, memeriksa app_settings:', error.message);
+    }
+  } catch (err) {
+    console.warn('Fallback fetch profil_sekolah ke app_settings:', err);
+  }
+
+  const bridge = await fetchAppSettingFromSupabase<ProfilSekolah>('profil_sekolah');
+  return bridge && bridge.namaSekolah ? bridge : null;
+}
+
+export async function upsertProfilSekolahToSupabase(profile: ProfilSekolah): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  const nowIso = new Date().toISOString();
+  const payloadWithTimestamp: ProfilSekolah = {
+    ...profile,
+    updatedAt: profile.updatedAt || nowIso,
+  };
+
+  // Selalu simpan ke cloud app_settings agar sinkron langsung tanpa menunggu DDL tabel baru
+  await upsertAppSettingToSupabase('profil_sekolah', payloadWithTimestamp);
+
+  // Jika tabel dedicated public.profil_sekolah sudah tersedia di Supabase, simpan juga ke sana
+  const { error } = await client.from('profil_sekolah').upsert({
+    id: payloadWithTimestamp.npsn || '20530923',
+    npsn: payloadWithTimestamp.npsn || '20530923',
+    nama_sekolah: payloadWithTimestamp.namaSekolah,
+    data: payloadWithTimestamp,
+    updated_at: nowIso,
+  }, { onConflict: 'id' });
+
+  if (error && !isTableMissingError(error)) {
+    throw error;
+  }
+}
+
+export function subscribeProfilSekolahRealtime(onChange: (profile: ProfilSekolah) => void) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    return client
+      .channel('realtime:profil_sekolah')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profil_sekolah' },
+        (payload: any) => {
+          const row = payload.new;
+          if (row?.data && row.data.namaSekolah) {
+            onChange(row.data as ProfilSekolah);
+          }
+        }
+      )
+      .subscribe();
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener profil_sekolah:', err);
+    return null;
+  }
+}
+
+// --- DAFTAR ROMBEL ---
+function mapSupabaseRowToRombel(r: any): RombelRingkas {
+  return {
+    id: String(r.id),
+    nama: String(r.nama || ''),
+    tingkat: String(r.tingkat || '-'),
+    waliKelas: String(r.wali_kelas || '-'),
+    kurikulum: String(r.kurikulum || '-'),
+    ruang: String(r.ruang || '-'),
+    jumlahAnggota: Number(r.jumlah_anggota || 0),
+    sumber: (r.sumber || 'Manual') as RombelRingkas['sumber'],
+  };
+}
+
+export async function fetchRombelFromSupabase(): Promise<RombelRingkas[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  try {
+    const { data, error } = await client
+      .from('rombel')
+      .select('*')
+      .order('nama', { ascending: true });
+
+    if (!error && Array.isArray(data) && data.length > 0) {
+      return data.map(mapSupabaseRowToRombel);
+    }
+    if (error && !isTableMissingError(error)) {
+      console.warn('Gagal fetch tabel rombel, memeriksa app_settings:', error.message);
+    }
+  } catch (err) {
+    console.warn('Fallback fetch rombel ke app_settings:', err);
+  }
+
+  const bridge = await fetchAppSettingFromSupabase<RombelRingkas[]>('rombel_list');
+  return Array.isArray(bridge) ? bridge : [];
+}
+
+export async function upsertRombelListToSupabase(rombelList: RombelRingkas[]): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  // Selalu simpan daftar lengkap di cloud app_settings
+  await upsertAppSettingToSupabase('rombel_list', rombelList);
+
+  const nowIso = new Date().toISOString();
+  const rows = rombelList.map((r) => ({
+    id: r.id,
+    nama: r.nama,
+    tingkat: r.tingkat || '-',
+    wali_kelas: r.waliKelas || '-',
+    kurikulum: r.kurikulum || '-',
+    ruang: r.ruang || '-',
+    jumlah_anggota: Number(r.jumlahAnggota || 0),
+    sumber: r.sumber || 'Manual',
+    updated_at: nowIso,
+  }));
+
+  if (rows.length > 0) {
+    const { error } = await client.from('rombel').upsert(rows, { onConflict: 'id' });
+    if (error && !isTableMissingError(error)) {
+      throw error;
+    }
+    if (!error) {
+      // Remove stale rows in dedicated table if user deleted a rombel
+      const { data: existingRows } = await client.from('rombel').select('id');
+      if (Array.isArray(existingRows)) {
+        const keepIds = new Set(rows.map((r) => r.id));
+        const staleIds = existingRows.map((x: any) => x.id).filter((id: string) => !keepIds.has(id));
+        if (staleIds.length > 0) {
+          await client.from('rombel').delete().in('id', staleIds);
+        }
+      }
+    }
+  } else {
+    const { error } = await client.from('rombel').delete().neq('id', '__never__');
+    if (error && !isTableMissingError(error)) {
+      throw error;
+    }
+  }
+}
+
+export function subscribeRombelRealtime(onReloadNeeded: () => void) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    return client
+      .channel('realtime:rombel')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'rombel' },
+        () => {
+          onReloadNeeded();
+        }
+      )
+      .subscribe();
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener rombel:', err);
+    return null;
+  }
+}
+
+// --- KONFIGURASI PERSURATAN, USERS & MENU PERMISSIONS ---
+export async function fetchSuratConfigFromSupabase(): Promise<SuratCloudConfig | null> {
+  return fetchAppSettingFromSupabase<SuratCloudConfig>('surat_config');
+}
+
+export async function upsertSuratConfigToSupabase(config: SuratCloudConfig): Promise<void> {
+  await upsertAppSettingToSupabase('surat_config', {
+    ...config,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function fetchAppUsersFromSupabase(): Promise<AppUser[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  try {
+    const { data, error } = await client
+      .from('app_users')
+      .select('*')
+      .order('name', { ascending: true });
+
+    if (!error && Array.isArray(data) && data.length > 0) {
+      return data.map((r: any) => ({
+        id: r.id || r.email,
+        name: r.name,
+        email: String(r.email || '').toLowerCase(),
+        role: r.role,
+        allowedMenus: Array.isArray(r.allowed_menus) ? r.allowed_menus : undefined,
+        createdAt: r.created_at || new Date().toISOString(),
+      }));
+    }
+    if (error && !isTableMissingError(error)) {
+      console.warn('Gagal fetch tabel app_users, memeriksa app_settings:', error.message);
+    }
+  } catch (err) {
+    console.warn('Fallback fetch app_users ke app_settings:', err);
+  }
+
+  const bridge = await fetchAppSettingFromSupabase<AppUser[]>('app_users');
+  return Array.isArray(bridge) ? bridge : [];
+}
+
+export async function upsertAppUsersToSupabase(users: AppUser[]): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  await upsertAppSettingToSupabase('app_users', users);
+
+  if (users.length === 0) return;
+
+  const nowIso = new Date().toISOString();
+  const rows = users
+    .filter((u) => u?.email)
+    .map((u) => ({
+      email: u.email.trim().toLowerCase(),
+      id: u.id || u.email.trim().toLowerCase(),
+      name: u.name,
+      role: u.role,
+      allowed_menus: Array.isArray(u.allowedMenus) ? u.allowedMenus : null,
+      created_at: u.createdAt || nowIso,
+      updated_at: nowIso,
+    }));
+
+  const { error } = await client.from('app_users').upsert(rows, { onConflict: 'email' });
+  if (error && !isTableMissingError(error)) {
+    throw error;
+  }
+  if (!error) {
+    const { data: existingRows } = await client.from('app_users').select('email');
+    if (Array.isArray(existingRows)) {
+      const keepEmails = new Set(rows.map((r) => r.email));
+      const staleEmails = existingRows.map((x: any) => String(x.email).toLowerCase()).filter((em: string) => !keepEmails.has(em));
+      if (staleEmails.length > 0) {
+        await client.from('app_users').delete().in('email', staleEmails);
+      }
+    }
+  }
+}
+
+export async function fetchMenuPermissionsFromSupabase(): Promise<Record<string, string[]> | null> {
+  return fetchAppSettingFromSupabase<Record<string, string[]>>('menu_permissions');
+}
+
+export async function upsertMenuPermissionsToSupabase(permissions: Record<string, string[]>): Promise<void> {
+  await upsertAppSettingToSupabase('menu_permissions', permissions);
+}
+
+// --- REALTIME: KEHADIRAN, HARI LIBUR, TABUNGAN ---
+export function subscribeKehadiranRealtime(
+  onInsertOrUpdate: (record: Kehadiran) => void,
+  onDelete: (idLog: string) => void
+) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const mapRow = (r: any): Kehadiran => ({
+    id: r.id_log,
+    idLog: r.id_log,
+    npsn: r.npsn || '20530923',
+    nisn: r.uid_nisn,
+    uidNisn: r.uid_nisn,
+    nama: r.nama,
+    kelas: r.kelas || '-',
+    waktuTimestamp: r.waktu_timestamp,
+    timestampMs: Number(r.waktu_timestamp),
+    tanggal: r.tanggal,
+    bulan: r.bulan,
+    waktuAbsen: r.waktu_timestamp ? new Date(Number(r.waktu_timestamp)).toLocaleTimeString('id-ID') : '',
+    tipe: r.tipe as 'MASUK' | 'PULANG',
+    status: r.status,
+    sesi: r.sesi,
+    sesiLokasi: r.sesi,
+    iddevice: r.iddevice,
+    idDevice: r.iddevice,
+    createdAt: r.created_at
+  });
+
+  try {
+    return client
+      .channel('realtime:kehadiran')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'kehadiran' },
+        (payload: any) => {
+          if ((payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') && payload.new) {
+            onInsertOrUpdate(mapRow(payload.new));
+          } else if (payload.eventType === 'DELETE' && payload.old?.id_log) {
+            onDelete(String(payload.old.id_log));
+          }
+        }
+      )
+      .subscribe();
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener kehadiran:', err);
+    return null;
+  }
+}
+
+export function subscribeHariLiburRealtime(onReloadNeeded: () => void) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    return client
+      .channel('realtime:hari_libur')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'hari_libur' },
+        () => {
+          onReloadNeeded();
+        }
+      )
+      .subscribe();
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener hari_libur:', err);
+    return null;
+  }
+}
+
+export function subscribeTabunganRealtime(onReloadNeeded: () => void) {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    return client
+      .channel('realtime:tabungan')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tabungan_accounts' }, () => onReloadNeeded())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tabungan_transactions' }, () => onReloadNeeded())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tabungan_goals' }, () => onReloadNeeded())
+      .subscribe();
+  } catch (err) {
+    console.warn('Gagal mengaktifkan realtime listener tabungan:', err);
+    return null;
+  }
+}
+
+// --- AUDIT STATUS KONEKSI SEMUA TABEL CLOUD SUPABASE ---
+export interface SupabaseTableHealth {
+  name: string;
+  label: string;
+  exists: boolean;
+  rowCount: number;
+  cloudBridgeReady?: boolean;
+  errorMessage?: string;
+}
+
+export async function auditAllSupabaseTables(): Promise<SupabaseTableHealth[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+
+  const defs: Array<{ name: string; label: string; bridgeKey?: string }> = [
+    { name: 'siswa', label: 'Master Siswa' },
+    { name: 'guru', label: 'Data Guru & PTK' },
+    { name: 'kehadiran', label: 'Presensi / Kehadiran' },
+    { name: 'mutasi_siswa', label: 'Mutasi Siswa' },
+    { name: 'tabungan_accounts', label: 'Akun Tabungan' },
+    { name: 'tabungan_transactions', label: 'Transaksi Tabungan' },
+    { name: 'tabungan_goals', label: 'Target Impian' },
+    { name: 'surat_masuk', label: 'Surat Masuk' },
+    { name: 'surat_keluar', label: 'Surat Keluar' },
+    { name: 'hari_libur', label: 'Hari Libur' },
+    { name: 'audit_logs', label: 'Jejak Audit' },
+    { name: 'app_settings', label: 'Pengaturan Cloud' },
+    { name: 'profil_sekolah', label: 'Profil Sekolah', bridgeKey: 'profil_sekolah' },
+    { name: 'rombel', label: 'Daftar Rombel', bridgeKey: 'rombel_list' },
+    { name: 'app_users', label: 'Daftar Pengguna', bridgeKey: 'app_users' },
+  ];
+
+  const appSettingsAll = await fetchAllAppSettingsFromSupabase().catch(() => ({} as Record<string, any>));
+
+  const results = await Promise.all(
+    defs.map(async (d): Promise<SupabaseTableHealth> => {
+      try {
+        const { count, error } = await client
+          .from(d.name)
+          .select('*', { count: 'exact', head: true });
+
+        if (error) {
+          const missing = isTableMissingError(error);
+          const hasBridge = Boolean(d.bridgeKey && appSettingsAll[d.bridgeKey] !== undefined);
+          return {
+            name: d.name,
+            label: d.label,
+            exists: false,
+            rowCount: 0,
+            cloudBridgeReady: hasBridge || Boolean(d.bridgeKey && appSettingsAll !== null),
+            errorMessage: missing ? 'Tabel belum dibuat (tersinkron via app_settings)' : error.message,
+          };
+        }
+
+        return {
+          name: d.name,
+          label: d.label,
+          exists: true,
+          rowCount: count || 0,
+          cloudBridgeReady: true,
+        };
+      } catch (err: any) {
+        return {
+          name: d.name,
+          label: d.label,
+          exists: false,
+          rowCount: 0,
+          errorMessage: err?.message || 'Gagal memeriksa tabel',
+        };
+      }
+    })
+  );
+
+  return results;
 }
 
 // ==============================================================================
@@ -2185,4 +2920,5 @@ export async function clearAuditLogsInSupabase(): Promise<void> {
     console.warn('Gagal membersihkan audit logs di Supabase:', err);
   }
 }
+
 

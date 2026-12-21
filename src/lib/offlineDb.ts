@@ -6,7 +6,21 @@ const DB_VERSION = 3;
 
 export interface SyncQueueItem {
   id: string;
-  type: 'siswa' | 'guru' | 'surat_masuk' | 'surat_keluar' | 'kehadiran' | 'audit_log' | 'mutasi_siswa';
+  type:
+    | 'siswa'
+    | 'guru'
+    | 'surat_masuk'
+    | 'surat_keluar'
+    | 'kehadiran'
+    | 'audit_log'
+    | 'mutasi_siswa'
+    | 'profil_sekolah'
+    | 'rombel'
+    | 'hari_libur'
+    | 'tabungan_account'
+    | 'tabungan_tx'
+    | 'tabungan_goal'
+    | 'app_settings';
   action: 'create' | 'update' | 'delete';
   payload: any;
   timestamp: string;

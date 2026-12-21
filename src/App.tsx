@@ -44,6 +44,22 @@ import {
   fetchAuditLogsFromSupabase,
   addAuditLogToSupabase,
   clearAuditLogsInSupabase,
+  fetchProfilSekolahFromSupabase,
+  upsertProfilSekolahToSupabase,
+  subscribeProfilSekolahRealtime,
+  fetchRombelFromSupabase,
+  upsertRombelListToSupabase,
+  subscribeRombelRealtime,
+  fetchSuratConfigFromSupabase,
+  upsertSuratConfigToSupabase,
+  fetchAppUsersFromSupabase,
+  upsertAppUsersToSupabase,
+  fetchMenuPermissionsFromSupabase,
+  upsertMenuPermissionsToSupabase,
+  subscribeAppSettingsRealtime,
+  fetchHariLiburFromSupabase,
+  upsertHariLiburToSupabase,
+  getLocalHariLibur,
 } from './lib/supabase';
 import Dashboard from './components/Dashboard';
 import SiswaTable from './components/SiswaTable';
@@ -500,6 +516,22 @@ export default function App() {
     return parsed;
   });
 
+  const syncUsersToSupabaseCloud = async (updatedUsers: AppUser[]) => {
+    setAllowedUsers(updatedUsers);
+    if (!isSupabaseConfigured()) return;
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    if (!isOnline) {
+      await enqueueOfflineAction({ type: 'app_settings', action: 'update', payload: { key: 'app_users', value: updatedUsers } }).catch(() => {});
+      return;
+    }
+    try {
+      await upsertAppUsersToSupabase(updatedUsers);
+    } catch (err) {
+      console.warn('[Cloud Supabase] Gagal menyinkronkan users, masuk antrian offline:', err);
+      await enqueueOfflineAction({ type: 'app_settings', action: 'update', payload: { key: 'app_users', value: updatedUsers } }).catch(() => {});
+    }
+  };
+
   // User management callback handlers
   const handleAddUser = async (newUserData: Omit<AppUser, 'id' | 'createdAt'>) => {
     const emailLower = newUserData.email.trim().toLowerCase();
@@ -509,10 +541,15 @@ export default function App() {
       id: emailLower,
       createdAt: new Date().toISOString()
     };
-    await saveLl1Login(newUser);
     const updated = [...users, newUser];
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
+    try {
+      await saveLl1Login(newUser);
+    } catch (err) {
+      console.warn('Firestore saveLl1Login warning:', err);
+    }
+    await syncUsersToSupabaseCloud(updated);
   };
 
   const handleUpdateUser = async (id: string, updatedFields: Partial<AppUser>) => {
@@ -521,48 +558,116 @@ export default function App() {
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
     const updatedUser = updated.find(u => u.id === id);
     if (updatedUser) {
-      await saveLl1Login(updatedUser);
+      try {
+        await saveLl1Login(updatedUser);
+      } catch (err) {
+        console.warn('Firestore saveLl1Login warning:', err);
+      }
     }
+    await syncUsersToSupabaseCloud(updated);
   };
 
   const handleDeleteUser = async (id: string) => {
     const userToDelete = users.find(u => u.id === id);
-    if (userToDelete) {
-      await deleteLl1Login(userToDelete.email);
-    }
     const updated = users.filter(u => u.id !== id);
     setUsers(updated);
     localStorage.setItem('edumaster_users', JSON.stringify(updated));
+    if (userToDelete) {
+      try {
+        await deleteLl1Login(userToDelete.email);
+      } catch (err) {
+        console.warn('Firestore deleteLl1Login warning:', err);
+      }
+    }
+    await syncUsersToSupabaseCloud(updated);
   };
 
-  const handleUpdatePrefixes = (masuk: string, keluar: string) => {
+  const handleUpdatePrefixes = async (masuk: string, keluar: string) => {
     setSuratMasukPrefix(masuk);
     setSuratKeluarPrefix(keluar);
     localStorage.setItem('edumaster_surat_masuk_prefix', masuk);
     localStorage.setItem('edumaster_surat_keluar_prefix', keluar);
+
+    const masukStartNum = Math.max(1, parseInt(localStorage.getItem('edumaster_surat_masuk_start_num') || '1', 10) || 1);
+    const keluarStartNum = Math.max(1, parseInt(localStorage.getItem('edumaster_surat_keluar_start_num') || '1', 10) || 1);
+    const configPayload = {
+      masukPrefix: masuk,
+      keluarPrefix: keluar,
+      masukStartNum,
+      keluarStartNum,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (!isSupabaseConfigured()) return;
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    if (!isOnline) {
+      await enqueueOfflineAction({ type: 'app_settings', action: 'update', payload: { key: 'surat_config', value: configPayload } }).catch(() => {});
+      return;
+    }
+    try {
+      await upsertSuratConfigToSupabase(configPayload);
+    } catch (err) {
+      console.warn('[Cloud Supabase] Gagal menyinkronkan surat_config, masuk antrian offline:', err);
+      await enqueueOfflineAction({ type: 'app_settings', action: 'update', payload: { key: 'surat_config', value: configPayload } }).catch(() => {});
+    }
+  };
+
+  const syncProfilSekolahToCloud = async (profileToSave: ProfilSekolah) => {
+    if (!isSupabaseConfigured()) return;
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    if (!isOnline) {
+      await enqueueOfflineAction({ type: 'profil_sekolah', action: 'update', payload: profileToSave }).catch(() => {});
+      return;
+    }
+    try {
+      await upsertProfilSekolahToSupabase(profileToSave);
+    } catch (err) {
+      console.warn('[Cloud Supabase] Gagal menyinkronkan profil_sekolah, masuk antrian offline:', err);
+      await enqueueOfflineAction({ type: 'profil_sekolah', action: 'update', payload: profileToSave }).catch(() => {});
+    }
   };
 
   const handleSaveProfilSekolah = (updated: ProfilSekolah) => {
     const saved = saveProfilSekolah(updated);
     setProfilSekolah(saved);
+    syncProfilSekolahToCloud(saved).catch(() => {});
   };
 
   const handleSyncProfilFromDapodik = (sekolah: DapodikSekolah) => {
     setProfilSekolah((prev) => {
       const merged = mergeDapodikSekolahIntoProfile(prev, sekolah);
-      return saveProfilSekolah(merged);
+      const saved = saveProfilSekolah(merged);
+      syncProfilSekolahToCloud(saved).catch(() => {});
+      return saved;
     });
+  };
+
+  const syncRombelToCloud = async (rombelToSave: RombelRingkas[]) => {
+    if (!isSupabaseConfigured()) return;
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    if (!isOnline) {
+      await enqueueOfflineAction({ type: 'rombel', action: 'update', payload: rombelToSave }).catch(() => {});
+      return;
+    }
+    try {
+      await upsertRombelListToSupabase(rombelToSave);
+    } catch (err) {
+      console.warn('[Cloud Supabase] Gagal menyinkronkan rombel, masuk antrian offline:', err);
+      await enqueueOfflineAction({ type: 'rombel', action: 'update', payload: rombelToSave }).catch(() => {});
+    }
   };
 
   const handleSyncRombelFromDapodik = (rombelList: DapodikRombel[]) => {
     const mapped = mapDapodikRombelToRingkas(rombelList);
     setDapodikRombel(mapped);
     saveRombelList(mapped);
+    syncRombelToCloud(mapped).catch(() => {});
   };
 
   const handleSaveRombelList = (updated: RombelRingkas[]) => {
     setDapodikRombel(updated);
     saveRombelList(updated);
+    syncRombelToCloud(updated).catch(() => {});
   };
 
   const rombelBadgeCount = useMemo(
@@ -592,41 +697,60 @@ export default function App() {
     setMenuPermissions(updated);
     localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(updated));
 
-    try {
-      const savePromises = users.map(async (u) => {
-        // Calculate allowedMenus for this user
-        const allowedMenusForUser: string[] = [];
-        const menuIds = ['dashboard', 'siswa', 'guru', 'mutasi', 'tabungan', 'surat_masuk', 'surat_keluar'];
-        
-        menuIds.forEach(mId => {
-          const allowedList = updated[mId];
-          const isSuper = u.role === 'Superadmin';
-          const uEmailLower = (u?.email || '').toLowerCase();
-          const isDefaultSuperadmin = uEmailLower === 'ahmadfawzanrohman@gmail.com' ||
-                                      uEmailLower === 'fasen.syl@gmail.com' ||
-                                      uEmailLower === 'fazan.syl@gmail.com' ||
-                                      uEmailLower === 'ahmadrohman66@guru.sd.belajar.id';
-          
-          const allowedListSafe = (allowedList || []).filter((e): e is string => typeof e === 'string' && !!e).map(e => e.toLowerCase());
-          const isAllowedByDefault = !allowedList && mId !== 'tabungan';
-          const isGuruCoreMenu = u.role === 'Guru' && (mId === 'siswa' || mId === 'guru');
-          if (isSuper || isDefaultSuperadmin || isGuruCoreMenu || isAllowedByDefault || (uEmailLower && allowedListSafe.includes(uEmailLower))) {
-            allowedMenusForUser.push(mId);
-          }
-        });
+    const updatedUsersWithMenus: AppUser[] = users.map((u) => {
+      const allowedMenusForUser: string[] = [];
+      const menuIds = ['dashboard', 'siswa', 'guru', 'mutasi', 'tabungan', 'surat_masuk', 'surat_keluar'];
 
-        // Save to firestore
-        await saveLl1Login({
-          ...u,
-          allowedMenus: allowedMenusForUser
-        });
+      menuIds.forEach((mId) => {
+        const allowedList = updated[mId];
+        const isSuper = u.role === 'Superadmin';
+        const uEmailLower = (u?.email || '').toLowerCase();
+        const isDefaultSuperadmin =
+          uEmailLower === 'ahmadfawzanrohman@gmail.com' ||
+          uEmailLower === 'fasen.syl@gmail.com' ||
+          uEmailLower === 'fazan.syl@gmail.com' ||
+          uEmailLower === 'ahmadrohman66@guru.sd.belajar.id';
+
+        const allowedListSafe = (allowedList || []).filter((e): e is string => typeof e === 'string' && !!e).map((e) => e.toLowerCase());
+        const isAllowedByDefault = !allowedList && mId !== 'tabungan';
+        const isGuruCoreMenu = u.role === 'Guru' && (mId === 'siswa' || mId === 'guru');
+        if (isSuper || isDefaultSuperadmin || isGuruCoreMenu || isAllowedByDefault || (uEmailLower && allowedListSafe.includes(uEmailLower))) {
+          allowedMenusForUser.push(mId);
+        }
       });
 
-      await Promise.all(savePromises);
-      console.log('Successfully saved menu permissions to ll1login in Firestore.');
+      return {
+        ...u,
+        allowedMenus: allowedMenusForUser,
+      };
+    });
+
+    setUsers(updatedUsersWithMenus);
+    localStorage.setItem('edumaster_users', JSON.stringify(updatedUsersWithMenus));
+
+    let supabaseOk = false;
+    if (isSupabaseConfigured()) {
+      try {
+        await Promise.all([
+          upsertMenuPermissionsToSupabase(updated),
+          upsertAppUsersToSupabase(updatedUsersWithMenus),
+        ]);
+        supabaseOk = true;
+      } catch (supaErr) {
+        console.warn('[Cloud Supabase] Gagal menyimpan menu_permissions ke Supabase, masuk antrian offline:', supaErr);
+        await enqueueOfflineAction({ type: 'app_settings', action: 'update', payload: { key: 'menu_permissions', value: updated } }).catch(() => {});
+        await enqueueOfflineAction({ type: 'app_settings', action: 'update', payload: { key: 'app_users', value: updatedUsersWithMenus } }).catch(() => {});
+      }
+    }
+
+    try {
+      await Promise.all(updatedUsersWithMenus.map((u) => saveLl1Login(u)));
+      console.log('Successfully saved menu permissions to Firestore & Supabase.');
     } catch (err) {
-      console.error('Error saving menu permissions to Firestore:', err);
-      throw err;
+      console.warn('Firestore saveLl1Login warning during permissions update:', err);
+      if (!supabaseOk) {
+        throw err;
+      }
     }
   };
 
@@ -753,11 +877,18 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Load users from Firestore
+  // Load users from Firestore & Cloud Supabase
   const loadUsersFromFirestore = async () => {
     try {
-      const dbUsers = await fetchLl1Logins();
-      
+      const [dbUsersResult, supaUsersResult, supaMenuPerms] = await Promise.all([
+        fetchLl1Logins().catch(() => null),
+        isSupabaseConfigured() ? fetchAppUsersFromSupabase().catch(() => []) : Promise.resolve([]),
+        isSupabaseConfigured() ? fetchMenuPermissionsFromSupabase().catch(() => null) : Promise.resolve(null),
+      ]);
+
+      const dbUsers: AppUser[] = Array.isArray(dbUsersResult) ? dbUsersResult : [];
+      const supaUsers: AppUser[] = Array.isArray(supaUsersResult) ? supaUsersResult : [];
+
       // Default/pre-seeded users list to ensure they always show up in settings
       const defaultUsers: AppUser[] = [
         {
@@ -867,63 +998,78 @@ export default function App() {
         }
       ];
 
-      // Merge: For each default user, if their email is not present in dbUsers (case-insensitive), add them
-      const mergedUsers = [...(dbUsers || [])];
-      defaultUsers.forEach(defUser => {
-        const alreadyExists = mergedUsers.some(u => u?.email && u.email.toLowerCase() === defUser.email.toLowerCase());
-        if (!alreadyExists) {
-          mergedUsers.push(defUser);
+      // Merge: prefer Firestore + Cloud Supabase + defaults
+      const mergedByEmail = new Map<string, AppUser>();
+      for (const u of [...supaUsers, ...dbUsers]) {
+        if (!u?.email) continue;
+        mergedByEmail.set(u.email.toLowerCase(), u);
+      }
+      for (const defUser of defaultUsers) {
+        const key = defUser.email.toLowerCase();
+        if (!mergedByEmail.has(key)) {
+          mergedByEmail.set(key, defUser);
         }
-      });
+      }
+      const mergedUsers = Array.from(mergedByEmail.values());
 
       if (mergedUsers.length > 0) {
         setUsers(mergedUsers);
+        setAllowedUsers(mergedUsers);
         localStorage.setItem('edumaster_users', JSON.stringify(mergedUsers));
 
-        // Reconstruct menu permissions from each user's allowedMenus!
-        const reconstructedPermissions: Record<string, string[]> = {
-          dashboard: [],
-          siswa: [],
-          guru: [],
-          mutasi: [],
-          tabungan: [],
-          surat_masuk: [],
-          surat_keluar: []
-        };
+        if (isSupabaseConfigured() && supaUsers.length === 0) {
+          upsertAppUsersToSupabase(mergedUsers).catch(() => {});
+        }
 
-        let hasCustomPermission = false;
-        mergedUsers.forEach(u => {
-          if (u.allowedMenus && u.email) {
-            hasCustomPermission = true;
-            u.allowedMenus.forEach(menuId => {
-              if (reconstructedPermissions[menuId] && !reconstructedPermissions[menuId].some(e => e.toLowerCase() === u.email.toLowerCase())) {
-                reconstructedPermissions[menuId].push(u.email);
-              }
-            });
-          }
-        });
+        if (supaMenuPerms && Object.keys(supaMenuPerms).length > 0) {
+          setMenuPermissions(supaMenuPerms);
+          localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(supaMenuPerms));
+        } else {
+          // Reconstruct menu permissions from each user's allowedMenus!
+          const reconstructedPermissions: Record<string, string[]> = {
+            dashboard: [],
+            siswa: [],
+            guru: [],
+            mutasi: [],
+            tabungan: [],
+            surat_masuk: [],
+            surat_keluar: []
+          };
 
-        // Only overwrite if at least one user has customized permissions, while preserving default access and Guru access to Siswa & Guru
-        if (hasCustomPermission) {
-          const defaultMenus = ['dashboard', 'siswa', 'guru', 'mutasi', 'surat_masuk', 'surat_keluar'];
+          let hasCustomPermission = false;
           mergedUsers.forEach(u => {
-            if (!u.email) return;
-            if (!u.allowedMenus) {
-              defaultMenus.forEach(menuId => {
-                if (!reconstructedPermissions[menuId].some(e => e.toLowerCase() === u.email.toLowerCase())) {
-                  reconstructedPermissions[menuId].push(u.email);
-                }
-              });
-            } else if (u.role === 'Guru') {
-              ['siswa', 'guru'].forEach(menuId => {
-                if (!reconstructedPermissions[menuId].some(e => e.toLowerCase() === u.email.toLowerCase())) {
+            if (u.allowedMenus && u.email) {
+              hasCustomPermission = true;
+              u.allowedMenus.forEach(menuId => {
+                if (reconstructedPermissions[menuId] && !reconstructedPermissions[menuId].some(e => e.toLowerCase() === u.email.toLowerCase())) {
                   reconstructedPermissions[menuId].push(u.email);
                 }
               });
             }
           });
-          setMenuPermissions(reconstructedPermissions);
-          localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(reconstructedPermissions));
+
+          // Only overwrite if at least one user has customized permissions, while preserving default access and Guru access to Siswa & Guru
+          if (hasCustomPermission) {
+            const defaultMenus = ['dashboard', 'siswa', 'guru', 'mutasi', 'surat_masuk', 'surat_keluar'];
+            mergedUsers.forEach(u => {
+              if (!u.email) return;
+              if (!u.allowedMenus) {
+                defaultMenus.forEach(menuId => {
+                  if (!reconstructedPermissions[menuId].some(e => e.toLowerCase() === u.email.toLowerCase())) {
+                    reconstructedPermissions[menuId].push(u.email);
+                  }
+                });
+              } else if (u.role === 'Guru') {
+                ['siswa', 'guru'].forEach(menuId => {
+                  if (!reconstructedPermissions[menuId].some(e => e.toLowerCase() === u.email.toLowerCase())) {
+                    reconstructedPermissions[menuId].push(u.email);
+                  }
+                });
+              }
+            });
+            setMenuPermissions(reconstructedPermissions);
+            localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(reconstructedPermissions));
+          }
         }
       }
     } catch (err: any) {
@@ -938,7 +1084,7 @@ export default function App() {
           console.warn('Gagal memuat profil pengguna mandiri:', subErr);
         }
       } else {
-        console.error('Gagal memuat pengguna dari Firestore:', err);
+        console.error('Gagal memuat pengguna dari Firestore/Supabase:', err);
       }
     }
   };
@@ -946,10 +1092,11 @@ export default function App() {
   // Sync logged in user in 'll1login' collection and fetch all users
   useEffect(() => {
     if (user && user.email) {
-      syncUserOnLogin(user.email, user.displayName || 'User').then(() => {
-        // After syncing current user, load all users to get updated roles
-        loadUsersFromFirestore();
-      });
+      syncUserOnLogin(user.email, user.displayName || 'User')
+        .catch(() => {})
+        .finally(() => {
+          loadUsersFromFirestore();
+        });
     }
   }, [user]);
 
@@ -967,9 +1114,8 @@ export default function App() {
     }
   }, [isAuthChecking, needsAuth, user?.email]);
 
-  // Initialize cached users
+  // Initialize cached & Cloud Supabase allowed users on login screen
   useEffect(() => {
-    // Load allowed users from cache if available, don't query Firestore when unauthenticated
     try {
       const cached = localStorage.getItem('edumaster_users');
       if (cached) {
@@ -977,6 +1123,17 @@ export default function App() {
       }
     } catch (e) {
       console.warn('Failed to load allowed users from cache:', e);
+    }
+    if (isSupabaseConfigured() && (typeof navigator === 'undefined' || navigator.onLine)) {
+      fetchAppUsersFromSupabase()
+        .then((supaUsers) => {
+          if (Array.isArray(supaUsers) && supaUsers.length > 0) {
+            setAllowedUsers(supaUsers);
+            setUsers(supaUsers);
+            localStorage.setItem('edumaster_users', JSON.stringify(supaUsers));
+          }
+        })
+        .catch(() => {});
     }
   }, []);
 
@@ -1144,6 +1301,54 @@ export default function App() {
       }
     );
 
+    const channelProfil = subscribeProfilSekolahRealtime((remoteProfil) => {
+      const saved = saveProfilSekolah(remoteProfil);
+      setProfilSekolah(saved);
+    });
+
+    const channelRombel = subscribeRombelRealtime(() => {
+      fetchRombelFromSupabase()
+        .then((remoteList) => {
+          if (Array.isArray(remoteList)) {
+            setDapodikRombel(remoteList);
+            saveRombelList(remoteList);
+          }
+        })
+        .catch(() => {});
+    });
+
+    const channelAppSettings = subscribeAppSettingsRealtime((key, value) => {
+      if (key === 'profil_sekolah' && value?.namaSekolah) {
+        const saved = saveProfilSekolah(value as ProfilSekolah);
+        setProfilSekolah(saved);
+      } else if (key === 'rombel_list' && Array.isArray(value)) {
+        setDapodikRombel(value as RombelRingkas[]);
+        saveRombelList(value as RombelRingkas[]);
+      } else if (key === 'surat_config' && value) {
+        if (value.masukPrefix) {
+          setSuratMasukPrefix(String(value.masukPrefix));
+          localStorage.setItem('edumaster_surat_masuk_prefix', String(value.masukPrefix));
+        }
+        if (value.keluarPrefix) {
+          setSuratKeluarPrefix(String(value.keluarPrefix));
+          localStorage.setItem('edumaster_surat_keluar_prefix', String(value.keluarPrefix));
+        }
+        if (value.masukStartNum) {
+          localStorage.setItem('edumaster_surat_masuk_start_num', String(value.masukStartNum));
+        }
+        if (value.keluarStartNum) {
+          localStorage.setItem('edumaster_surat_keluar_start_num', String(value.keluarStartNum));
+        }
+      } else if (key === 'app_users' && Array.isArray(value)) {
+        setUsers(value as AppUser[]);
+        setAllowedUsers(value as AppUser[]);
+        localStorage.setItem('edumaster_users', JSON.stringify(value));
+      } else if (key === 'menu_permissions' && value && typeof value === 'object') {
+        setMenuPermissions(value as Record<string, string[]>);
+        localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(value));
+      }
+    });
+
     return () => {
       const client = getSupabaseClient();
       if (client) {
@@ -1152,6 +1357,9 @@ export default function App() {
         if (channelSiswa) client.removeChannel(channelSiswa);
         if (channelGuru) client.removeChannel(channelGuru);
         if (channelMutasi) client.removeChannel(channelMutasi);
+        if (channelProfil) client.removeChannel(channelProfil);
+        if (channelRombel) client.removeChannel(channelRombel);
+        if (channelAppSettings) client.removeChannel(channelAppSettings);
       }
     };
   }, []);
@@ -1172,13 +1380,19 @@ export default function App() {
 
       if (isSupabaseConfigured()) {
         try {
-          const [s, g, a, m, sm, sk] = await Promise.all([
+          const [s, g, a, m, sm, sk, remoteProfil, remoteRombel, remoteSuratCfg, remoteUsers, remoteMenuPerms] = await Promise.all([
             fetchSiswaFromSupabase(),
             fetchGuruFromSupabase(),
             fetchAuditLogsFromSupabase(),
             fetchMutasiSiswaFromSupabase(),
             fetchSuratMasukFromSupabase(),
             fetchSuratKeluarFromSupabase(),
+            fetchProfilSekolahFromSupabase().catch(() => null),
+            fetchRombelFromSupabase().catch(() => []),
+            fetchSuratConfigFromSupabase().catch(() => null),
+            fetchAppUsersFromSupabase().catch(() => []),
+            fetchMenuPermissionsFromSupabase().catch(() => null),
+            fetchHariLiburFromSupabase().catch(() => []),
           ]);
           siswaList = s || [];
           guruList = g || [];
@@ -1186,6 +1400,79 @@ export default function App() {
           mutasiList = m || [];
           finalSuratMasuk = sm || [];
           finalSuratKeluar = sk || [];
+
+          if (remoteProfil && remoteProfil.namaSekolah) {
+            const saved = saveProfilSekolah(remoteProfil);
+            setProfilSekolah(saved);
+          } else {
+            const localProfil = loadProfilSekolah();
+            upsertProfilSekolahToSupabase(localProfil).catch(() => {});
+          }
+
+          if (Array.isArray(remoteRombel) && remoteRombel.length > 0) {
+            setDapodikRombel(remoteRombel);
+            saveRombelList(remoteRombel);
+          } else {
+            const localRombel = loadSavedRombel();
+            if (localRombel.length > 0) {
+              upsertRombelListToSupabase(localRombel).catch(() => {});
+            }
+          }
+
+          if (remoteSuratCfg) {
+            if (remoteSuratCfg.masukPrefix) {
+              setSuratMasukPrefix(remoteSuratCfg.masukPrefix);
+              localStorage.setItem('edumaster_surat_masuk_prefix', remoteSuratCfg.masukPrefix);
+            }
+            if (remoteSuratCfg.keluarPrefix) {
+              setSuratKeluarPrefix(remoteSuratCfg.keluarPrefix);
+              localStorage.setItem('edumaster_surat_keluar_prefix', remoteSuratCfg.keluarPrefix);
+            }
+            if (remoteSuratCfg.masukStartNum) {
+              localStorage.setItem('edumaster_surat_masuk_start_num', String(remoteSuratCfg.masukStartNum));
+            }
+            if (remoteSuratCfg.keluarStartNum) {
+              localStorage.setItem('edumaster_surat_keluar_start_num', String(remoteSuratCfg.keluarStartNum));
+            }
+          } else {
+            const currentMasukPrefix = localStorage.getItem('edumaster_surat_masuk_prefix') || suratMasukPrefix;
+            const currentKeluarPrefix = localStorage.getItem('edumaster_surat_keluar_prefix') || suratKeluarPrefix;
+            const currentMasukStart = Math.max(1, parseInt(localStorage.getItem('edumaster_surat_masuk_start_num') || '1', 10) || 1);
+            const currentKeluarStart = Math.max(1, parseInt(localStorage.getItem('edumaster_surat_keluar_start_num') || '1', 10) || 1);
+            upsertSuratConfigToSupabase({
+              masukPrefix: currentMasukPrefix,
+              keluarPrefix: currentKeluarPrefix,
+              masukStartNum: currentMasukStart,
+              keluarStartNum: currentKeluarStart,
+            }).catch(() => {});
+          }
+
+          if (Array.isArray(remoteUsers) && remoteUsers.length > 0) {
+            setUsers(remoteUsers);
+            setAllowedUsers(remoteUsers);
+            localStorage.setItem('edumaster_users', JSON.stringify(remoteUsers));
+          } else if (users.length > 0) {
+            upsertAppUsersToSupabase(users).catch(() => {});
+          }
+
+          if (remoteMenuPerms && Object.keys(remoteMenuPerms).length > 0) {
+            setMenuPermissions(remoteMenuPerms);
+            localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(remoteMenuPerms));
+          } else if (Object.keys(menuPermissions).length > 0) {
+            upsertMenuPermissionsToSupabase(menuPermissions).catch(() => {});
+          }
+
+          // Seed local hari libur to Cloud if Cloud is empty and local exists
+          const localHolidays = getLocalHariLibur();
+          if (localHolidays.length > 0) {
+            fetchHariLiburFromSupabase()
+              .then((cloudH) => {
+                if (!cloudH || cloudH.length === 0) {
+                  Promise.all(localHolidays.map((h) => upsertHariLiburToSupabase(h))).catch(() => {});
+                }
+              })
+              .catch(() => {});
+          }
         } catch (supaErr: any) {
           console.warn('Supabase fetch error, will fallback to local cache:', supaErr);
         }
@@ -3804,6 +4091,9 @@ export default function App() {
                     guru={guru}
                     suratMasuk={suratMasuk}
                     suratKeluar={suratKeluar}
+                    mutasi={mutasi}
+                    profilSekolah={profilSekolah}
+                    rombelList={dapodikRombel}
                     menuPermissions={menuPermissions}
                     onUpdateMenuPermissions={handleUpdateMenuPermissions}
                   />

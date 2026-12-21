@@ -1,19 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { AppUser, AppUserRole } from '../types';
+import { AppUser, AppUserRole, MutasiSiswa, ProfilSekolah, RombelRingkas } from '../types';
 import { 
   getSupabaseClient,
   getSupabaseConfig,
   setSupabaseConfig,
+  isSupabaseConfigured,
   testSupabaseConnection,
   SQL_SUPABASE_FULL_MIGRATION,
-  fetchHariLiburFromSupabase,
-  upsertHariLiburToSupabase,
-  fetchAccountsFromSupabase,
-  fetchTransactionsFromSupabase,
-  fetchGoalsFromSupabase,
+  migrateFullDatabaseToSupabase,
+  auditAllSupabaseTables,
+  SupabaseTableHealth,
+  upsertSuratConfigToSupabase,
+  getLocalHariLibur,
   addAuditLogToSupabase,
 } from '../lib/supabase';
-import { getOfflineStore } from '../lib/offlineDb';
+import { getOfflineStore, enqueueOfflineAction } from '../lib/offlineDb';
 import HariLiburManager from './HariLiburManager';
 import { clearPwaCache, forceUpdatePwa } from '../lib/pwaRegister';
 import {
@@ -74,6 +75,9 @@ interface SettingsPanelProps {
   guru: any[];
   suratMasuk: any[];
   suratKeluar: any[];
+  mutasi?: MutasiSiswa[];
+  profilSekolah?: ProfilSekolah;
+  rombelList?: RombelRingkas[];
   menuPermissions: Record<string, string[]>;
   onUpdateMenuPermissions: (permissions: Record<string, string[]>) => Promise<void> | void;
 }
@@ -94,6 +98,9 @@ export default function SettingsPanel({
   guru,
   suratMasuk,
   suratKeluar,
+  mutasi = [],
+  profilSekolah,
+  rombelList = [],
   menuPermissions,
   onUpdateMenuPermissions,
 }: SettingsPanelProps) {
@@ -110,6 +117,8 @@ export default function SettingsPanel({
   const [showSqlMigrationViewer, setShowSqlMigrationViewer] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
   const [saveSupabaseSuccess, setSaveSupabaseSuccess] = useState(false);
+  const [tableHealthList, setTableHealthList] = useState<SupabaseTableHealth[]>([]);
+  const [isAuditingTables, setIsAuditingTables] = useState(false);
 
   // Supabase Sync & Verification States
   const [isSyncing, setIsSyncing] = useState(false);
@@ -124,7 +133,30 @@ export default function SettingsPanel({
     tabungan: number;
     persuratan: number;
     hariLibur: number;
+    profilSekolah: boolean;
+    rombel: number;
+    appUsers: number;
+    configSynced: boolean;
   } | null>(null);
+
+  const handleAuditTables = async () => {
+    if (!isSupabaseConfigured()) return;
+    setIsAuditingTables(true);
+    try {
+      const results = await auditAllSupabaseTables();
+      setTableHealthList(results);
+    } catch (err) {
+      console.warn('Gagal mengaudit tabel Supabase:', err);
+    } finally {
+      setIsAuditingTables(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSubTab === 'supabase_sync' && isSupabaseConfigured()) {
+      handleAuditTables();
+    }
+  }, [activeSubTab]);
 
   const handleTestSupabase = async () => {
     setIsTestingSupabase(true);
@@ -167,191 +199,130 @@ export default function SettingsPanel({
   const handleTriggerSync = async () => {
     setIsSyncing(true);
     setSyncProgress(5);
-    setSyncLogs(["[INFO] Memulai sinkronisasi & verifikasi database Supabase...", `[INFO] Timestamp: ${new Date().toLocaleString('id-ID')}`]);
+    setSyncLogs([
+      '[INFO] Memulai sinkronisasi & migrasi penuh ke Cloud Supabase...',
+      `[INFO] Timestamp: ${new Date().toLocaleString('id-ID')}`,
+    ]);
     setSyncResult(null);
     setMigrationBreakdown(null);
 
-    const breakdown = {
-      siswa: 0,
-      guru: 0,
-      mutasi: 0,
-      kehadiran: 0,
-      tabungan: 0,
-      persuratan: 0,
-      hariLibur: 0
-    };
-
     try {
-      // 1. Initialize Supabase Client
       const supabaseClient = getSupabaseClient();
       if (!supabaseClient) {
-        throw new Error("Client Supabase tidak terkonfigurasi. Harap periksa URL dan Anon Key di formulir konfigurasi.");
+        throw new Error('Client Supabase tidak terkonfigurasi. Harap periksa URL dan Anon Key di formulir konfigurasi.');
       }
-      
+
       setSyncProgress(10);
-      setSyncLogs(prev => [...prev, "[OK] Klien Supabase terverifikasi & aktif."]);
+      setSyncLogs((prev) => [...prev, '[OK] Klien Cloud Supabase terverifikasi & aktif.']);
 
-      // STEP 1: Sync Siswa
-      setSyncProgress(15);
-      setSyncLogs(prev => [...prev, "[STEP 1/7] Memproses Data Siswa..."]);
-      let currentSiswa = siswa;
-      if (!currentSiswa || currentSiswa.length === 0) {
+      // Gather complete local datasets (props + IndexedDB + localStorage)
+      const [cachedSiswa, cachedGuru, cachedMutasi, cachedKehadiran, cachedSuratMasuk, cachedSuratKeluar] = await Promise.all([
+        getOfflineStore<any>('siswa').catch(() => []),
+        getOfflineStore<any>('guru').catch(() => []),
+        getOfflineStore<any>('mutasi_siswa').catch(() => []),
+        getOfflineStore<any>('kehadiran').catch(() => []),
+        getOfflineStore<any>('surat_masuk').catch(() => []),
+        getOfflineStore<any>('surat_keluar').catch(() => []),
+      ]);
+
+      const readJsonStorage = <T,>(key: string, fallback: T): T => {
         try {
-          const cached = await getOfflineStore<any>('siswa');
-          if (cached && cached.length > 0) currentSiswa = cached;
+          const raw = localStorage.getItem(key);
+          return raw ? (JSON.parse(raw) as T) : fallback;
         } catch {
-          // ignore
+          return fallback;
         }
-      }
-      setSyncLogs(prev => [...prev, `[INFO] Ditemukan ${currentSiswa?.length || 0} data siswa.`]);
+      };
 
-      if (currentSiswa && currentSiswa.length > 0) {
-        const formattedSiswa = currentSiswa.map(s => ({
-          nisn: s.nisn,
-          nis: s.nis || '',
-          nama: s.nama,
-          jenis_kelamin: s.jenisKelamin,
-          kelas: s.kelas,
-          tempat_lahir: s.tempatLahir || '',
-          tanggal_lahir: s.tanggalLahir || '',
-          alamat: s.alamat || '',
-          wali: s.wali || ''
-        }));
+      const allSiswa = siswa && siswa.length > 0 ? siswa : cachedSiswa;
+      const allGuru = guru && guru.length > 0 ? guru : cachedGuru;
+      const allMutasi = mutasi && mutasi.length > 0 ? mutasi : cachedMutasi;
+      const allKehadiran = cachedKehadiran || [];
+      const allSuratMasuk = suratMasuk && suratMasuk.length > 0 ? suratMasuk : cachedSuratMasuk;
+      const allSuratKeluar = suratKeluar && suratKeluar.length > 0 ? suratKeluar : cachedSuratKeluar;
+      const allTabunganAccounts = readJsonStorage<any[]>('edumaster_tabungan_accounts', []);
+      const allTabunganTxs = readJsonStorage<any[]>('edumaster_tabungan_txs', []);
+      const allTabunganGoals = readJsonStorage<any[]>('edumaster_tabungan_goals', []);
+      const allHariLibur = getLocalHariLibur();
 
-        const chunkSize = 200;
-        for (let i = 0; i < formattedSiswa.length; i += chunkSize) {
-          const chunk = formattedSiswa.slice(i, i + chunkSize);
-          const { error: siswaErr } = await supabaseClient.from('siswa').upsert(chunk, { onConflict: 'nisn' });
-          if (siswaErr) {
-            setSyncLogs(prev => [...prev, `[WARNING] Gagal batch siswa: ${siswaErr.message}`]);
-          }
+      const summary = await migrateFullDatabaseToSupabase(
+        {
+          siswaList: allSiswa,
+          guruList: allGuru,
+          mutasiList: allMutasi,
+          kehadiranList: allKehadiran,
+          tabunganAccounts: allTabunganAccounts,
+          tabunganTransactions: allTabunganTxs,
+          tabunganGoals: allTabunganGoals,
+          suratMasukList: allSuratMasuk,
+          suratKeluarList: allSuratKeluar,
+          hariLiburList: allHariLibur,
+          profilSekolah: profilSekolah || null,
+          rombelList: rombelList,
+          appUsers: users,
+          menuPermissions: menuPermissions,
+          suratConfig: {
+            masukPrefix: tempMasukPrefix || suratMasukPrefix,
+            keluarPrefix: tempKeluarPrefix || suratKeluarPrefix,
+            masukStartNum: tempMasukStartNum,
+            keluarStartNum: tempKeluarStartNum,
+          },
+        },
+        (step, total, message, detail) => {
+          const pct = Math.min(95, Math.round(10 + (step / total) * 85));
+          setSyncProgress(pct);
+          setSyncLogs((prev) => [
+            ...prev,
+            `[STEP ${step}/${total}] ${message}${detail ? ` (${detail})` : ''}`,
+          ]);
         }
-        breakdown.siswa = formattedSiswa.length;
-        setSyncLogs(prev => [...prev, `[OK] Berhasil menyinkronkan ${formattedSiswa.length} siswa ke tabel "siswa" Supabase.`]);
-      } else {
-        const { count } = await supabaseClient.from('siswa').select('*', { count: 'exact', head: true });
-        breakdown.siswa = count || 0;
-        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${count || 0} data siswa di tabel "siswa" Supabase.`]);
+      );
+
+      if (summary.errors.length > 0) {
+        summary.errors.forEach((errLine) => {
+          setSyncLogs((prev) => [...prev, `[WARNING] ${errLine}`]);
+        });
       }
 
-      // STEP 2: Sync Guru
-      setSyncProgress(30);
-      setSyncLogs(prev => [...prev, "[STEP 2/7] Memproses Data Guru & Tenaga Kependidikan..."]);
-      let currentGuru = guru;
-      if (!currentGuru || currentGuru.length === 0) {
-        try {
-          const cached = await getOfflineStore<any>('guru');
-          if (cached && cached.length > 0) currentGuru = cached;
-        } catch {
-          // ignore
-        }
-      }
-
-      if (currentGuru && currentGuru.length > 0) {
-        const formattedGuru = currentGuru.map(g => ({
-          nip: g.nip,
-          nama: g.nama,
-          jenis_kelamin: g.jenisKelamin,
-          jenis_ptk: g.jenisPtk || '',
-          golongan: g.golongan || '',
-          telepon: g.telepon || '',
-          status: g.status || '',
-          tempat_lahir: g.tempatLahir || '',
-          tanggal_lahir: g.tanggalLahir || '',
-          nuptk: g.nuptk || '',
-          tugas_tambahan: g.tugasTambahan || ''
-        }));
-
-        const { error: guruErr } = await supabaseClient.from('guru').upsert(formattedGuru, { onConflict: 'nip' });
-        if (guruErr) {
-          setSyncLogs(prev => [...prev, `[WARNING] Gagal sinkron guru: ${guruErr.message}`]);
-        } else {
-          breakdown.guru = formattedGuru.length;
-          setSyncLogs(prev => [...prev, `[OK] Berhasil menyinkronkan ${formattedGuru.length} guru ke tabel "guru" Supabase.`]);
-        }
-      } else {
-        const { count } = await supabaseClient.from('guru').select('*', { count: 'exact', head: true });
-        breakdown.guru = count || 0;
-        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${count || 0} data guru di tabel "guru" Supabase.`]);
-      }
-
-      // STEP 3: Sync Mutasi Siswa
-      setSyncProgress(45);
-      setSyncLogs(prev => [...prev, "[STEP 3/7] Memeriksa Data Mutasi Siswa (Masuk & Keluar)..."]);
-      try {
-        const { count } = await supabaseClient.from('mutasi_siswa').select('*', { count: 'exact', head: true });
-        breakdown.mutasi = count || 0;
-        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${count || 0} riwayat mutasi di tabel "mutasi_siswa" Supabase.`]);
-      } catch (err: any) {
-        setSyncLogs(prev => [...prev, `[WARNING] Pemeriksaan mutasi: ${err.message}`]);
-      }
-
-      // STEP 4: Sync Kehadiran (12 Kolom)
-      setSyncProgress(60);
-      setSyncLogs(prev => [...prev, "[STEP 4/7] Memeriksa Log Presensi / Kehadiran 12 Kolom..."]);
-      try {
-        const { count } = await supabaseClient.from('kehadiran').select('*', { count: 'exact', head: true });
-        breakdown.kehadiran = count || 0;
-        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${count || 0} log presensi di tabel "kehadiran" Supabase.`]);
-      } catch (err: any) {
-        setSyncLogs(prev => [...prev, `[WARNING] Pemeriksaan kehadiran: ${err.message}`]);
-      }
-
-      // STEP 5: Sync Tabungan (Accounts, Transactions, Goals)
-      setSyncProgress(75);
-      setSyncLogs(prev => [...prev, "[STEP 5/7] Memeriksa Data Tabungan Siswa..."]);
-      try {
-        const [accs, txs, goals] = await Promise.all([
-          fetchAccountsFromSupabase().catch(() => []),
-          fetchTransactionsFromSupabase().catch(() => []),
-          fetchGoalsFromSupabase().catch(() => [])
-        ]);
-        breakdown.tabungan = accs.length + txs.length + goals.length;
-        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${accs.length} akun tabungan, ${txs.length} transaksi, ${goals.length} target impian di Supabase.`]);
-      } catch (err: any) {
-        setSyncLogs(prev => [...prev, `[INFO] Tabungan diproses: ${err.message}`]);
-      }
-
-      // STEP 6: Sync Persuratan
-      setSyncProgress(85);
-      setSyncLogs(prev => [...prev, "[STEP 6/7] Memeriksa Arsip Persuratan (Surat Masuk & Keluar)..."]);
-      let totalSurat = 0;
-      try {
-        const { count: masukCount } = await supabaseClient.from('surat_masuk').select('*', { count: 'exact', head: true });
-        const { count: keluarCount } = await supabaseClient.from('surat_keluar').select('*', { count: 'exact', head: true });
-        totalSurat = (masukCount || 0) + (keluarCount || 0);
-        breakdown.persuratan = totalSurat;
-        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${masukCount || 0} surat masuk & ${keluarCount || 0} surat keluar di Supabase.`]);
-      } catch (e: any) {
-        setSyncLogs(prev => [...prev, `[WARNING] Persuratan: ${e.message}`]);
-      }
-
-      // STEP 7: Sync Hari Libur & Audit Log
-      setSyncProgress(92);
-      setSyncLogs(prev => [...prev, "[STEP 7/7] Menyinkronkan Hari Libur & Mencatat Jejak Audit..."]);
-      try {
-        const holidays = await fetchHariLiburFromSupabase().catch(() => []);
-        breakdown.hariLibur = holidays.length;
-        setSyncLogs(prev => [...prev, `[OK] Terverifikasi ${holidays.length} hari libur aktif di Supabase.`]);
-      } catch (e: any) {
-        console.warn('Hari Libur sync notice:', e);
-      }
+      const breakdown = {
+        siswa: summary.siswaCount,
+        guru: summary.guruCount,
+        mutasi: summary.mutasiCount,
+        kehadiran: summary.kehadiranCount,
+        tabungan: summary.tabunganAccountCount + summary.tabunganTxCount + summary.tabunganGoalCount,
+        persuratan: summary.suratMasukCount + summary.suratKeluarCount,
+        hariLibur: summary.hariLiburCount,
+        profilSekolah: summary.profilSekolahSynced,
+        rombel: summary.rombelCount,
+        appUsers: summary.appUsersCount,
+        configSynced: summary.configSynced,
+      };
 
       await addAuditLogToSupabase({
         userEmail: currentUserEmail || 'system@edumaster.id',
         action: 'SINKRONISASI',
         category: 'DATABASE',
-        detail: `Sinkronisasi Supabase berhasil: ${breakdown.siswa} Siswa, ${breakdown.guru} Guru, ${breakdown.mutasi} Mutasi, ${breakdown.kehadiran} Kehadiran, ${breakdown.persuratan} Persuratan.`
+        details: `Migrasi Cloud Supabase: ${breakdown.siswa} Siswa, ${breakdown.guru} Guru, ${breakdown.mutasi} Mutasi, ${breakdown.kehadiran} Kehadiran, ${breakdown.tabungan} Tabungan, ${breakdown.persuratan} Persuratan, ${breakdown.rombel} Rombel, ${breakdown.appUsers} User.`,
       });
 
       setSyncProgress(100);
       setMigrationBreakdown(breakdown);
-      setSyncLogs(prev => [...prev, "✓ [SUKSES BESAR] Seluruh database berhasil diverifikasi & diselaraskan ke Supabase!"]);
-      setSyncResult({ success: true, message: "Sinkronisasi Database ke Supabase berhasil diselesaikan dengan sempurna!" });
+      await handleAuditTables();
+
+      if (summary.success) {
+        setSyncLogs((prev) => [...prev, '✓ [SUKSES BESAR] Seluruh 15 database EduMaster berhasil disinkronkan ke Cloud Supabase!']);
+        setSyncResult({ success: true, message: 'Sinkronisasi & migrasi seluruh database ke Cloud Supabase berhasil diselesaikan!' });
+      } else {
+        setSyncLogs((prev) => [...prev, '[INFO] Sinkronisasi selesai dengan beberapa catatan kolom/tabel opsional.']);
+        setSyncResult({
+          success: true,
+          message: `Sinkronisasi selesai (${summary.errors.length} catatan). Jalankan Script SQL terbaru di SQL Editor jika ada tabel baru yang belum dibuat.`,
+        });
+      }
     } catch (err: any) {
-      console.error("Migration error:", err);
-      setSyncLogs(prev => [...prev, `[FATAL ERROR] Gagal: ${err.message}`]);
-      setSyncResult({ success: false, message: err.message || "Gagal melakukan sinkronisasi database." });
+      console.error('Migration error:', err);
+      setSyncLogs((prev) => [...prev, `[FATAL ERROR] Gagal: ${err.message}`]);
+      setSyncResult({ success: false, message: err.message || 'Gagal melakukan sinkronisasi database.' });
     } finally {
       setIsSyncing(false);
     }
@@ -363,7 +334,7 @@ export default function SettingsPanel({
     setSaveErrorMessage(null);
     try {
       await onUpdateMenuPermissions(localMenuPermissions);
-      setSaveSuccessMessage('Konfigurasi hak akses menu sidebar berhasil disimpan ke Firestore (ll1login).');
+      setSaveSuccessMessage('Konfigurasi hak akses menu sidebar berhasil disimpan ke Firestore & Cloud Supabase.');
       setTimeout(() => setSaveSuccessMessage(null), 5000);
     } catch (err: any) {
       setSaveErrorMessage(err?.message || 'Gagal menyimpan konfigurasi hak akses.');
@@ -415,13 +386,31 @@ export default function SettingsPanel({
     .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'id', { sensitivity: 'base' }));
 
   // Handle prefixes save
-  const handleSavePrefixes = () => {
+  const handleSavePrefixes = async () => {
     if (!tempMasukPrefix.trim() || !tempKeluarPrefix.trim()) {
       return;
     }
+    const cleanMasuk = tempMasukPrefix.trim();
+    const cleanKeluar = tempKeluarPrefix.trim();
     localStorage.setItem('edumaster_surat_masuk_start_num', String(tempMasukStartNum));
     localStorage.setItem('edumaster_surat_keluar_start_num', String(tempKeluarStartNum));
-    onUpdatePrefixes(tempMasukPrefix.trim(), tempKeluarPrefix.trim());
+    onUpdatePrefixes(cleanMasuk, cleanKeluar);
+
+    if (isSupabaseConfigured()) {
+      const configPayload = {
+        masukPrefix: cleanMasuk,
+        keluarPrefix: cleanKeluar,
+        masukStartNum: tempMasukStartNum,
+        keluarStartNum: tempKeluarStartNum,
+        updatedAt: new Date().toISOString(),
+      };
+      try {
+        await upsertSuratConfigToSupabase(configPayload);
+      } catch {
+        await enqueueOfflineAction({ type: 'app_settings', action: 'update', payload: { key: 'surat_config', value: configPayload } }).catch(() => {});
+      }
+    }
+
     setPrefixSaveSuccess(true);
     setTimeout(() => setPrefixSaveSuccess(false), 3000);
   };
@@ -695,7 +684,7 @@ export default function SettingsPanel({
             {hasManagePermission && (
               <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-4 border-t border-slate-100">
                 <p className="text-xs text-slate-400">
-                  Pastikan Anda mengklik tombol "Simpan Konfigurasi" untuk menerapkan perubahan ke Firestore (ll1login).
+                  Pastikan Anda mengklik tombol "Simpan Konfigurasi" untuk menerapkan perubahan ke Firestore &amp; Cloud Supabase.
                 </p>
                 <button
                   type="button"
@@ -1147,8 +1136,8 @@ export default function SettingsPanel({
                   <Code className="w-4 h-4" />
                 </div>
                 <div>
-                  <h5 className="text-xs font-bold text-slate-800 uppercase tracking-tight">Skema SQL Migrasi Supabase (10 Tabel Lengkap)</h5>
-                  <p className="text-[11px] text-slate-400">Mencakup Siswa, Guru, Kehadiran 12 Kolom, Mutasi, Tabungan, Surat &amp; Hari Libur</p>
+                  <h5 className="text-xs font-bold text-slate-800 uppercase tracking-tight">Skema SQL Migrasi Supabase (15 Tabel &amp; Cloud Bridge Lengkap)</h5>
+                  <p className="text-[11px] text-slate-400">Mencakup Siswa, Guru (+Gelar &amp; Status), Kehadiran, Mutasi, Tabungan, Surat, Hari Libur, Profil Sekolah, Rombel, User &amp; Pengaturan Cloud</p>
                 </div>
               </div>
 
@@ -1175,8 +1164,8 @@ export default function SettingsPanel({
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
-              Jika tabel belum dibuat di Supabase Anda, salin script SQL di bawah ini dan jalankan (<strong>Run</strong>) di 
-              <strong className="text-indigo-600"> Supabase Dashboard &rarr; SQL Editor</strong>. Script ini sudah dilengkapi Primary Key, Foreign Key, Index cepat, serta konfigurasi Realtime.
+              Jika tabel baru belum dibuat di Supabase Anda, salin script SQL di bawah ini dan jalankan (<strong>Run</strong>) di 
+              <strong className="text-indigo-600"> Supabase Dashboard &rarr; SQL Editor</strong>. Script ini sudah dilengkapi kolom lengkap, Index cepat, serta konfigurasi Realtime.
             </p>
 
             <button
@@ -1197,6 +1186,73 @@ export default function SettingsPanel({
             )}
           </div>
 
+          {/* CARD 2.5: AUDIT LIVE 15 TABEL CLOUD SUPABASE */}
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-sky-50 flex items-center justify-center text-sky-600">
+                  <Table className="w-4 h-4" />
+                </div>
+                <div>
+                  <h5 className="text-xs font-bold text-slate-800 uppercase tracking-tight">Status Koneksi 15 Database Cloud Supabase</h5>
+                  <p className="text-[11px] text-slate-400">Pemeriksaan langsung tabel &amp; Cloud Bridge (app_settings) pada server Supabase aktif</p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleAuditTables}
+                disabled={isAuditingTables || !getSupabaseClient()}
+                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isAuditingTables ? 'animate-spin' : ''}`} />
+                {isAuditingTables ? 'Memeriksa...' : 'Periksa Semua Tabel'}
+              </button>
+            </div>
+
+            {tableHealthList.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                {tableHealthList.map((tbl) => (
+                  <div
+                    key={tbl.name}
+                    className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                      tbl.exists
+                        ? 'bg-emerald-50/50 border-emerald-200/80'
+                        : tbl.cloudBridgeReady
+                          ? 'bg-sky-50/60 border-sky-200/80'
+                          : 'bg-amber-50/60 border-amber-200/80'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800 truncate">{tbl.label}</div>
+                      <div className="text-[10px] font-mono text-slate-500 truncate">{tbl.name}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      {tbl.exists ? (
+                        <>
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                            Terhubung
+                          </span>
+                          <div className="text-[10px] font-mono text-slate-500 mt-0.5">{tbl.rowCount} baris</div>
+                        </>
+                      ) : tbl.cloudBridgeReady ? (
+                        <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-700" title={tbl.errorMessage}>
+                          Cloud Bridge
+                        </span>
+                      ) : (
+                        <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800" title={tbl.errorMessage}>
+                          Belum Ada
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">Tekan "Periksa Semua Tabel" untuk melihat status langsung setiap tabel di Cloud Supabase.</p>
+            )}
+          </div>
+
           {/* CARD 3: ORKESTRATOR MIGRASI PENUH */}
           <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-6">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -1211,7 +1267,7 @@ export default function SettingsPanel({
               </div>
             </div>
 
-            {/* Grid 4 Modul Utama */}
+            {/* Grid Modul Utama */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl">
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">1. Kesiswaan</span>
@@ -1224,14 +1280,14 @@ export default function SettingsPanel({
                 <span className="text-[10px] text-emerald-600 font-semibold">Tabel guru</span>
               </div>
               <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">3. Mutasi Siswa</span>
-                <span className="font-extrabold text-slate-800 block mt-0.5">Masuk &amp; Keluar</span>
-                <span className="text-[10px] text-emerald-600 font-semibold">Tabel mutasi_siswa</span>
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">3. Mutasi &amp; Rombel</span>
+                <span className="font-extrabold text-slate-800 block mt-0.5">{mutasi?.length || 0} Mutasi / {rombelList?.length || 0} Rombel</span>
+                <span className="text-[10px] text-emerald-600 font-semibold">mutasi_siswa &amp; rombel</span>
               </div>
               <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">4. Presensi 12 Kolom</span>
-                <span className="font-extrabold text-slate-800 block mt-0.5">Log Kehadiran</span>
-                <span className="text-[10px] text-emerald-600 font-semibold">Tabel kehadiran</span>
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">4. Profil &amp; User</span>
+                <span className="font-extrabold text-slate-800 block mt-0.5">{users?.length || 0} User + Profil</span>
+                <span className="text-[10px] text-emerald-600 font-semibold">profil_sekolah &amp; app_settings</span>
               </div>
             </div>
 
@@ -1276,7 +1332,7 @@ export default function SettingsPanel({
               <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-3 animate-fade-in text-xs">
                 <div className="flex items-center gap-2 text-emerald-900 font-extrabold text-sm">
                   <CheckCircle className="w-5 h-5 text-emerald-600" />
-                  Ringkasan Keberhasilan Migrasi Database ke Supabase
+                  Ringkasan Keberhasilan Migrasi Database ke Cloud Supabase
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-medium text-emerald-800">
                   <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
@@ -1300,8 +1356,14 @@ export default function SettingsPanel({
                   <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
                     Hari Libur: <strong>{migrationBreakdown.hariLibur}</strong> hari
                   </div>
-                  <div className="bg-emerald-600 text-white p-2 rounded-lg flex items-center justify-center font-bold">
-                    Status: Sukses 100%
+                  <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
+                    Profil &amp; Rombel: <strong>{migrationBreakdown.profilSekolah ? 'OK' : '-'} / {migrationBreakdown.rombel}</strong>
+                  </div>
+                  <div className="bg-white/80 p-2 rounded-lg border border-emerald-100">
+                    User &amp; Config: <strong>{migrationBreakdown.appUsers}</strong> akun
+                  </div>
+                  <div className="bg-emerald-600 text-white p-2 rounded-lg flex items-center justify-center font-bold sm:col-span-3">
+                    Status Cloud: Seluruh Database Terhubung &amp; Tersinkronisasi
                   </div>
                 </div>
               </div>

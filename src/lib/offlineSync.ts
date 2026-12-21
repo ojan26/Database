@@ -20,6 +20,14 @@ import {
   upsertMutasiSiswaToSupabase,
   deleteMutasiSiswaFromSupabase,
   addAuditLogToSupabase,
+  upsertProfilSekolahToSupabase,
+  upsertRombelListToSupabase,
+  upsertHariLiburToSupabase,
+  deleteHariLiburFromSupabase,
+  upsertAccountToSupabase,
+  insertTransactionToSupabase,
+  upsertGoalToSupabase,
+  upsertAppSettingToSupabase,
 } from './supabase';
 
 export interface SyncProgressStatus {
@@ -185,6 +193,50 @@ async function processSingleItem(item: SyncQueueItem): Promise<void> {
         if (payload?.id) {
           await deleteMutasiSiswaFromSupabase(payload.id);
         }
+      }
+      break;
+
+    case 'profil_sekolah':
+      if (payload) {
+        await upsertProfilSekolahToSupabase(payload);
+      }
+      break;
+
+    case 'rombel':
+      if (Array.isArray(payload)) {
+        await upsertRombelListToSupabase(payload);
+      }
+      break;
+
+    case 'hari_libur':
+      if (action === 'create' || action === 'update') {
+        await upsertHariLiburToSupabase(payload);
+      } else if (action === 'delete' && payload?.id) {
+        await deleteHariLiburFromSupabase(payload.id);
+      }
+      break;
+
+    case 'tabungan_account':
+      if (payload) {
+        await upsertAccountToSupabase(payload);
+      }
+      break;
+
+    case 'tabungan_tx':
+      if (payload) {
+        await insertTransactionToSupabase(payload);
+      }
+      break;
+
+    case 'tabungan_goal':
+      if (payload) {
+        await upsertGoalToSupabase(payload);
+      }
+      break;
+
+    case 'app_settings':
+      if (payload?.key !== undefined && payload?.value !== undefined) {
+        await upsertAppSettingToSupabase(payload.key, payload.value);
       }
       break;
 
