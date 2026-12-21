@@ -4,12 +4,18 @@ import {
   extractParentInfoFromSiswa,
   formatAlamatSiswa,
   formatDefaultNomorSurat,
+  formatHariIndonesia,
   formatJenisKelaminLabel,
   formatKelasRomawi,
   formatNipSpaced,
   formatNisNisn,
   formatTanggalSlash,
+  formatTanggalSlashSpaced,
+  formatUnitKerjaLabel,
+  resolveGuruJabatanDefault,
+  resolveGuruPangkatDefault,
   resolveKotaTtd,
+  stripNonDigitsNip,
   stripRegionPrefix,
 } from './suratKeteranganUtils';
 
@@ -86,3 +92,18 @@ test('formatDefaultNomorSurat, stripRegionPrefix, and resolveKotaTtd match Bangk
   assert.equal(stripRegionPrefix('Prov. Jawa Timur'), 'Jawa Timur');
   assert.equal(resolveKotaTtd({ kabupatenKota: 'Kabupaten Bangkalan' }), 'Bangkalan');
 });
+
+test('teacher Surat Pernyataan helpers format day, spaced slash date, NIP, and Unit Kerja', () => {
+  assert.equal(formatHariIndonesia('2026-11-07'), 'Sabtu');
+  assert.equal(formatHariIndonesia('2026-11-09'), 'Senin');
+  assert.equal(formatHariIndonesia(''), '-');
+  assert.equal(formatTanggalSlashSpaced('2026-11-07'), '07 / 11 / 2026');
+  assert.equal(stripNonDigitsNip('19831011 202121 2 003'), '198310112021212003');
+  assert.equal(stripNonDigitsNip('-'), '-');
+  assert.equal(formatUnitKerjaLabel('UPTD SDN LOMBANG LAOK 1'), 'UPTD SDN Lombang Laok 1');
+  assert.equal(resolveGuruJabatanDefault({ jenisPtk: 'Guru Kelas' }), 'Guru Kelas');
+  assert.equal(resolveGuruJabatanDefault({ jenisPtk: '-' }), 'Guru Kelas');
+  assert.equal(resolveGuruPangkatDefault({ pangkatGolongan: 'Guru Kelas Ahli Pertama/IX' }), 'Guru Kelas Ahli Pertama/IX');
+  assert.equal(resolveGuruPangkatDefault({ pangkatGolongan: '-', golongan: 'III/c' }), 'III/c');
+});
+

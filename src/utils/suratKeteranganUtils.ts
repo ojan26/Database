@@ -174,3 +174,112 @@ export function resolveKotaTtd(profile?: Partial<ProfilSekolah> | null): string 
   if (kotaClean) return kotaClean;
   return 'Bangkalan';
 }
+
+const HARI_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+/**
+ * Mengembalikan nama hari Bahasa Indonesia dari tanggal ISO YYYY-MM-DD tanpa bergeser zona waktu.
+ */
+export function formatHariIndonesia(dateStr?: string | null): string {
+  const raw = cleanValue(dateStr);
+  if (!raw) return '-';
+
+  const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const monthIdx = Number(isoMatch[2]) - 1;
+    const day = Number(isoMatch[3]);
+    const dt = new Date(year, monthIdx, day);
+    if (!Number.isNaN(dt.getTime()) && dt.getFullYear() === year && dt.getMonth() === monthIdx && dt.getDate() === day) {
+      return HARI_ID[dt.getDay()];
+    }
+  }
+
+  const slashMatch = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (slashMatch) {
+    const day = Number(slashMatch[1]);
+    const monthIdx = Number(slashMatch[2]) - 1;
+    const year = Number(slashMatch[3]);
+    const dt = new Date(year, monthIdx, day);
+    if (!Number.isNaN(dt.getTime()) && dt.getFullYear() === year && dt.getMonth() === monthIdx && dt.getDate() === day) {
+      return HARI_ID[dt.getDay()];
+    }
+  }
+
+  return '-';
+}
+
+/**
+ * Memformat tanggal YYYY-MM-DD menjadi "07 / 11 / 2026" sesuai contoh PDF Surat Pernyataan.
+ */
+export function formatTanggalSlashSpaced(dateStr?: string | null): string {
+  const compact = formatTanggalSlash(dateStr);
+  if (compact === '-') return '-';
+  const parts = compact.split('/');
+  if (parts.length !== 3) return compact;
+  return `${parts[0].trim()} / ${parts[1].trim()} / ${parts[2].trim()}`;
+}
+
+/**
+ * Mengembalikan digit NIP tanpa spasi (misal "198310112021212003") sesuai contoh PDF.
+ */
+export function stripNonDigitsNip(nip?: string | null): string {
+  const raw = cleanValue(nip);
+  if (!raw) return '-';
+  const digits = raw.replace(/\D/g, '');
+  return digits || raw;
+}
+
+const ACRONYM_WORDS = new Set([
+  'UPTD',
+  'SDN',
+  'SDI',
+  'SD',
+  'SMPN',
+  'SMP',
+  'SMAN',
+  'SMA',
+  'SMKN',
+  'SMK',
+  'MI',
+  'MIN',
+  'MTS',
+  'MTSN',
+  'MA',
+  'MAN',
+  'TK',
+  'TKN',
+  'PAUD',
+  'SLB',
+]);
+
+/**
+ * Merapikan kapitalisasi nama sekolah untuk baris Unit Kerja, misal "UPTD SDN LOMBANG LAOK 1" -> "UPTD SDN Lombang Laok 1".
+ */
+export function formatUnitKerjaLabel(namaSekolah?: string | null): string {
+  const raw = cleanValue(namaSekolah);
+  if (!raw) return 'UPTD SDN Lombang Laok 1';
+  return raw
+    .split(/\s+/)
+    .map((word) => {
+      const upper = word.toUpperCase();
+      if (ACRONYM_WORDS.has(upper) || /^\d+$/.test(word)) return upper;
+      return upper.charAt(0) + upper.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
+export function resolveGuruJabatanDefault(guru?: { jenisPtk?: string | null; tugasTambahan?: string | null } | null): string {
+  if (!guru) return 'Guru Kelas';
+  const jenis = cleanValue(guru.jenisPtk);
+  if (jenis) return jenis;
+  const tugas = cleanValue(guru.tugasTambahan);
+  if (tugas) return tugas;
+  return 'Guru Kelas';
+}
+
+export function resolveGuruPangkatDefault(guru?: { pangkatGolongan?: string | null; golongan?: string | null } | null): string {
+  if (!guru) return '';
+  return cleanValue(guru.pangkatGolongan) || cleanValue(guru.golongan) || '';
+}
+

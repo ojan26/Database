@@ -74,3 +74,13 @@ test('createInitialUpdaterState returns complete initial state', () => {
   assert.equal(state.configured, true);
   assert.equal(state.availableVersion, null);
 });
+
+test('electron-builder.json embeds ojan26/Database GitHub auto-update target', async () => {
+  const fs = await import('node:fs');
+  const cfg = JSON.parse(fs.readFileSync('electron-builder.json', 'utf8'));
+  const firstPublish = Array.isArray(cfg.publish) ? cfg.publish[0] : cfg.publish;
+  assert.equal(isConfiguredGitHubPublish(firstPublish), true);
+  assert.equal(firstPublish.provider, 'github');
+  assert.equal(firstPublish.owner, 'ojan26');
+  assert.equal(firstPublish.repo, 'Database');
+});

@@ -165,6 +165,8 @@ export default function App() {
   const [isDataLoading, setIsDataLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'profil_sekolah' | 'siswa' | 'rombel' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'surat_keterangan' | 'tabungan' | 'settings' | 'absensi' | 'dapodik'>('dashboard');
   const [initialAgenda, setInitialAgenda] = useState<string | null>(null);
+  const [suratInitialJenis, setSuratInitialJenis] = useState<'pindah' | 'aktif' | 'pernyataan_guru' | undefined>(undefined);
+  const [suratInitialGuruKey, setSuratInitialGuruKey] = useState<string | undefined>(undefined);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // Deep link check from QR scan or shared links
@@ -3590,6 +3592,15 @@ export default function App() {
                     onUpdate={handleUpdateGuru}
                     onDelete={handleDeleteGuru}
                     onBatchImport={handleBatchImportGuru}
+                    onOpenSuratPernyataan={(selectedGuru) => {
+                      const key =
+                        (selectedGuru.nip && selectedGuru.nip !== '-' ? selectedGuru.nip : '') ||
+                        (selectedGuru.nuptk && selectedGuru.nuptk !== '-' ? selectedGuru.nuptk : '') ||
+                        selectedGuru.nama;
+                      setSuratInitialJenis('pernyataan_guru');
+                      setSuratInitialGuruKey(key);
+                      setActiveTab('surat_keterangan');
+                    }}
                     isLoading={isDataLoading}
                     currentUserRole={currentUserRole}
                     isRealtimeActive={isSupabaseConfigured()}
@@ -3742,6 +3753,8 @@ export default function App() {
                     suratKeluarCount={suratKeluar.length}
                     currentUserName={currentUserObj?.name || user?.displayName || user?.email || 'Tata Usaha'}
                     onRecordSuratKeluar={handleAddSuratKeluar}
+                    initialJenisSurat={suratInitialJenis}
+                    initialGuruKey={suratInitialGuruKey}
                   />
                 </motion.div>
               )}

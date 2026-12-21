@@ -49,6 +49,7 @@ interface GuruTableProps {
   onUpdate: (g: Guru) => Promise<void>;
   onDelete: (g: Guru) => Promise<void>;
   onBatchImport?: (importedTeachers: Guru[], mode: 'skip' | 'update') => Promise<void>;
+  onOpenSuratPernyataan?: (g: Guru) => void;
   isLoading: boolean;
   currentUserRole?: string;
   isRealtimeActive?: boolean;
@@ -60,6 +61,7 @@ export default function GuruTable({
   onUpdate,
   onDelete,
   onBatchImport,
+  onOpenSuratPernyataan,
   isLoading,
   currentUserRole,
   isRealtimeActive = true,
@@ -996,11 +998,21 @@ export default function GuruTable({
                       <div className="inline-flex gap-1 items-center">
                         <button
                           onClick={() => setSelectedDetailGuru(g)}
-                          className="p-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
+                          className="p-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors cursor-pointer"
                           title="Lihat Detail Guru (Popup)"
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
+                        {onOpenSuratPernyataan && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenSuratPernyataan(g)}
+                            className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer"
+                            title="Buat Surat Pernyataan Izin / Tidak Rekam Kehadiran"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {currentUserRole !== 'Guru' && (
                           <>
                             {/* Tombol Opsi Status: Mutasi / Pensiun / Berhenti */}

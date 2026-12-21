@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import jsPDF from 'jspdf';
 import {
   FileText,
@@ -6,6 +6,7 @@ import {
   FileDown,
   ArrowRightLeft,
   GraduationCap,
+  ClipboardCheck,
   Send,
   CheckCircle2,
   AlertCircle,
@@ -28,14 +29,21 @@ import {
   extractParentInfoFromSiswa,
   formatAlamatSiswa,
   formatDefaultNomorSurat,
+  formatHariIndonesia,
   formatJenisKelaminLabel,
   formatKelasRomawi,
   formatNipSpaced,
   formatNisNisn,
   formatTanggalSlash,
+  formatTanggalSlashSpaced,
+  formatUnitKerjaLabel,
+  resolveGuruJabatanDefault,
+  resolveGuruPangkatDefault,
   resolveKotaTtd,
+  stripNonDigitsNip,
   stripRegionPrefix,
 } from '../utils/suratKeteranganUtils';
+import { formatNamaGuru } from '../utils/guruUtils';
 
 interface SuratKeteranganViewProps {
   profile: ProfilSekolah;
@@ -45,9 +53,11 @@ interface SuratKeteranganViewProps {
   suratKeluarCount: number;
   currentUserName?: string;
   onRecordSuratKeluar?: (record: SuratKeluar) => Promise<void>;
+  initialJenisSurat?: JenisSurat;
+  initialGuruKey?: string;
 }
 
-type JenisSurat = 'pindah' | 'aktif';
+export type JenisSurat = 'pindah' | 'aktif' | 'pernyataan_guru';
 
 const logoKop = '/logo-bangkalan.png';
 
@@ -57,6 +67,20 @@ const KEPERLUAN_PRESETS = [
   'Persyaratan tunjangan keluarga / gaji orang tua',
   'Persyaratan administrasi pendaftaran lomba / kegiatan',
   'Keperluan administrasi kependudukan / perbankan',
+];
+
+const JENIS_PEREKAMAN_OPTIONS = [
+  'masuk kerja dan pulang kerja',
+  'masuk kerja',
+  'pulang kerja',
+];
+
+const ALASAN_IZIN_PRESETS = [
+  'Sakit',
+  'Izin',
+  'Keperluan Keluarga',
+  'Tugas Dinas Luar',
+  'Gangguan Teknis Mesin Presensi',
 ];
 
 function todayIsoDate(): string {
@@ -172,8 +196,10 @@ export default function SuratKeteranganView({
   suratKeluarCount,
   currentUserName,
   onRecordSuratKeluar,
+  initialJenisSurat,
+  initialGuruKey,
 }: SuratKeteranganViewProps) {
-  const [jenisSurat, setJenisSurat] = useState<JenisSurat>('pindah');
+  const [jenisSurat, setJenisSurat] = useState<JenisSurat>(initialJenisSurat || 'pindah');
   const [studentQuery, setStudentQuery] = useState('');
   const [selectedSiswaKey, setSelectedSiswaKey] = useState('');
 
@@ -211,6 +237,27 @@ export default function SuratKeteranganView({
 
   // Active study fields (Surat Aktif Belajar)
   const [keperluan, setKeperluan] = useState(KEPERLUAN_PRESETS[0]);
+
+  // Teacher statement fields (Surat Pernyataan Izin / Tidak Rekam Kehadiran)
+  const [guruQuery, setGuruQuery] = useState('');
+  const [selectedGuruKey, setSelectedGuruKey] = useState('');
+  const [namaGuru, setNamaGuru] = useState('');
+  const [nipGuru, setNipGuru] = useState('');
+  const [pangkatGuru, setPangkatGuru] = useState('');
+  const [pangkatBawahTtdGuru, setPangkatBawahTtdGuru] = useState('-');
+  const [jabatanGuru, setJabatanGuru] = useState('Guru Kelas');
+  const [unitKerjaGuru, setUnitKerjaGuru] = useState(() => formatUnitKerjaLabel(profile.namaSekolah));
+  const [tanggalIzin, setTanggalIzin] = useState(() => todayIsoDate());
+  const [hariIzinOverride, setHariIzinOverride] = useState('');
+  const [jenisPerekaman, setJenisPerekaman] = useState(JENIS_PEREKAMAN_OPTIONS[0]);
+  const [alasanIzin, setAlasanIzin] = useState('Sakit');
+  const [kotaTtdPernyataan, setKotaTtdPernyataan] = useState(() => resolveKotaTtd(profile));
+  const [tanggalTtdPernyataan, setTanggalTtdPernyataan] = useState(() => todayIsoDate());
+  const [includeKopPernyataan, setIncludeKopPernyataan] = useState(false);
+  const [nipTanpaSpasi, setNipTanpaSpasi] = useState(true);
+  const [namaAtasanOverride, setNamaAtasanOverride] = useState('');
+  const [pangkatAtasanOverride, setPangkatAtasanOverride] = useState('');
+  const [nipAtasanOverride, setNipAtasanOverride] = useState('');
 
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -264,6 +311,85 @@ export default function SuratKeteranganView({
     () => mutasiList.filter((m) => m.tipe === 'KELUAR'),
     [mutasiList]
   );
+
+  const getGuruUniqueKey = (g: Guru) =>
+    (g.nip && g.nip !== '-' ? g.nip : '') ||
+    (g.nuptk && g.nuptk !== '-' ? g.nuptk : '') ||
+    g.nama;
+
+  const sortedGuru = useMemo(() => {
+    const q = guruQuery.trim().toLowerCase();
+    return [...guruList]
+      .filter((g) => (g.statusKeaktifan || 'Aktif') === 'Aktif')
+      .filter((g) => {
+        if (!q) return true;
+        return (
+          (g.nama || '').toLowerCase().includes(q) ||
+          formatNamaGuru(g).toLowerCase().includes(q) ||
+          (g.nip || '').toLowerCase().includes(q) ||
+          (g.jenisPtk || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' }));
+  }, [guruList, guruQuery]);
+
+  const applyGuruData = (g: Guru) => {
+    setSelectedGuruKey(getGuruUniqueKey(g));
+    setNamaGuru(formatNamaGuru(g) || g.nama || '');
+    setNipGuru(g.nip && g.nip !== '-' ? g.nip : '');
+    setPangkatGuru(resolveGuruPangkatDefault(g));
+    setJabatanGuru(resolveGuruJabatanDefault(g));
+    setUnitKerjaGuru(formatUnitKerjaLabel(profile.namaSekolah));
+  };
+
+  const handleSelectGuru = (key: string) => {
+    if (!key) {
+      setSelectedGuruKey('');
+      return;
+    }
+    const found = guruList.find((g) => getGuruUniqueKey(g) === key);
+    if (found) {
+      applyGuruData(found);
+      setErrorMsg(null);
+    }
+  };
+
+  useEffect(() => {
+    if (initialJenisSurat) {
+      setJenisSurat(initialJenisSurat);
+    }
+  }, [initialJenisSurat]);
+
+  useEffect(() => {
+    if (!initialGuruKey) return;
+    const found = guruList.find((g) => getGuruUniqueKey(g) === initialGuruKey);
+    if (found) {
+      applyGuruData(found);
+      setJenisSurat('pernyataan_guru');
+    }
+  }, [initialGuruKey, guruList]);
+
+  const hariIzinComputed = useMemo(() => {
+    const manual = hariIzinOverride.trim();
+    if (manual) return manual;
+    return formatHariIndonesia(tanggalIzin);
+  }, [hariIzinOverride, tanggalIzin]);
+
+  const tanggalIzinFormatted = useMemo(
+    () => formatTanggalSlashSpaced(tanggalIzin),
+    [tanggalIzin]
+  );
+
+  const tanggalTtdPernyataanFormatted = useMemo(
+    () => formatTanggalIndonesia(tanggalTtdPernyataan),
+    [tanggalTtdPernyataan]
+  );
+
+  const effectiveAtasanNama = namaAtasanOverride.trim() || kepalaSekolah.nama;
+  const effectiveAtasanPangkat = pangkatAtasanOverride.trim() || kepalaSekolah.pangkat || '-';
+  const effectiveAtasanNipRaw = nipAtasanOverride.trim() || kepalaSekolah.nip;
+  const formatNipPernyataan = (val?: string | null) =>
+    nipTanpaSpasi ? stripNonDigitsNip(val) : formatNipSpaced(val);
 
   const applySiswaData = (s: Siswa) => {
     const key = s.nisn || s.nis || s.nama;
@@ -332,6 +458,36 @@ export default function SuratKeteranganView({
 
   const handleRecordToSuratKeluar = async () => {
     if (!onRecordSuratKeluar) return;
+    if (jenisSurat === 'pernyataan_guru') {
+      if (!namaGuru.trim()) {
+        setErrorMsg('Pilih atau isi nama guru terlebih dahulu sebelum mencatat ke Agenda Surat Keluar.');
+        return;
+      }
+      setIsRecording(true);
+      setErrorMsg(null);
+      try {
+        const nextNo = String(suratKeluarCount + 1).padStart(3, '0');
+        await onRecordSuratKeluar({
+          noAgenda: `SK-${nextNo}`,
+          noSurat: nomorSurat.trim() || formatDefaultNomorSurat(suratKeluarCount + 1, tanggalTtdPernyataan),
+          tanggalSurat: tanggalTtdPernyataan,
+          tanggalDikirim: tanggalTtdPernyataan,
+          penerima: effectiveAtasanNama || 'Kepala Sekolah',
+          perihal: `Surat Pernyataan Tidak Rekam Kehadiran (${alasanIzin.trim() || 'Izin'}) a.n. ${namaGuru.trim()}`,
+          pembuat: currentUserName || namaGuru.trim() || 'Tata Usaha',
+          status: 'Terkirim',
+          arsipLink: '',
+        });
+        setSuccessMsg('Surat Pernyataan Guru berhasil dicatat ke Agenda Surat Keluar.');
+        setTimeout(() => setSuccessMsg(null), 4000);
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Gagal mencatat ke Agenda Surat Keluar.');
+      } finally {
+        setIsRecording(false);
+      }
+      return;
+    }
+
     if (!namaSiswa.trim()) {
       setErrorMsg('Pilih atau isi nama siswa terlebih dahulu sebelum mencatat ke Agenda Surat Keluar.');
       return;
@@ -681,7 +837,7 @@ export default function SuratKeteranganView({
 
         const safeName = (namaSiswa || 'siswa').toLowerCase().replace(/[^a-z0-9]+/g, '_');
         doc.save(`surat_pindah_${safeName}.pdf`);
-      } else {
+      } else if (jenisSurat === 'aktif') {
         // SURAT KETERANGAN AKTIF BELAJAR
         const kopBottom = drawKopPdf(doc, profile, kopLogoData, kopAddress);
         let y = kopBottom + 12;
@@ -745,6 +901,135 @@ export default function SuratKeteranganView({
 
         const safeName = (namaSiswa || 'siswa').toLowerCase().replace(/[^a-z0-9]+/g, '_');
         doc.save(`surat_aktif_belajar_${safeName}.pdf`);
+      } else if (jenisSurat === 'pernyataan_guru') {
+        // SURAT PERNYATAAN TIDAK MELAKUKAN PEREKAMAN KEHADIRAN (GURU)
+        let y = 26;
+        if (includeKopPernyataan) {
+          const kopBottom = drawKopPdf(doc, profile, kopLogoData, kopAddress);
+          y = kopBottom + 13;
+        }
+
+        doc.setFont('times', 'bold');
+        doc.setFontSize(13.5);
+        const title = 'SURAT PERNYATAAN';
+        doc.text(title, pageWidth / 2, y, { align: 'center' });
+        const tW = doc.getTextWidth(title);
+        doc.setLineWidth(0.45);
+        doc.line(pageWidth / 2 - tW / 2, y + 1.1, pageWidth / 2 + tW / 2, y + 1.1);
+
+        y += 14;
+        doc.setFont('times', 'normal');
+        doc.setFontSize(11.5);
+        doc.text('Yang bertanda tangan dibawah ini :', marginX, y);
+        y += 9;
+
+        const teacherDisplayName = namaGuru.trim() || '........................................';
+        const teacherNipText = formatNipPernyataan(nipGuru);
+        const atasanNipText = formatNipPernyataan(effectiveAtasanNipRaw);
+
+        y = drawKeyValueRows(
+          [
+            ['Nama', teacherDisplayName],
+            ['NIP', teacherNipText],
+            ['Pangkat/Golongan', pangkatGuru.trim() || '-'],
+            ['Jabatan', jabatanGuru.trim() || '-'],
+            ['Unit Kerja', unitKerjaGuru.trim() || formatUnitKerjaLabel(profile.namaSekolah)],
+          ],
+          y,
+          44,
+          marginX,
+          7.6,
+          0
+        );
+
+        y += 8;
+        doc.setFontSize(11.5);
+        const perekamanText = jenisPerekaman.trim() || 'masuk kerja dan pulang kerja';
+        const alasanText = alasanIzin.trim() || 'Sakit';
+        const segments: { text: string; bold: boolean }[] = [
+          {
+            text: `dengan ini menyatakan bahwa pada hari ${hariIzinComputed}, tanggal ${tanggalIzinFormatted}, tidak melakukan perekaman kehadiran (`,
+            bold: false,
+          },
+          { text: perekamanText, bold: true },
+          { text: `) dikarenakan ${alasanText}.`, bold: false },
+        ];
+
+        // Manual mixed-bold word wrap so the attendance phrase renders bold cleanly
+        const tokens: { text: string; bold: boolean }[] = [];
+        segments.forEach((seg) => {
+          const parts = seg.text.split(/(\s+)/);
+          parts.forEach((p) => {
+            if (p.length > 0) tokens.push({ text: p, bold: seg.bold });
+          });
+        });
+
+        const lines: { text: string; bold: boolean }[][] = [[]];
+        let currentWidth = 0;
+        tokens.forEach((tok) => {
+          doc.setFont('times', tok.bold ? 'bold' : 'normal');
+          const w = doc.getTextWidth(tok.text);
+          if (currentWidth + w > contentWidth && lines[lines.length - 1].length > 0 && tok.text.trim() !== '') {
+            lines.push([tok]);
+            currentWidth = w;
+          } else {
+            if (lines[lines.length - 1].length === 0 && tok.text.trim() === '') return;
+            lines[lines.length - 1].push(tok);
+            currentWidth += w;
+          }
+        });
+
+        lines.forEach((lineTokens) => {
+          let cursorX = marginX;
+          lineTokens.forEach((tok) => {
+            doc.setFont('times', tok.bold ? 'bold' : 'normal');
+            doc.text(tok.text, cursorX, y);
+            cursorX += doc.getTextWidth(tok.text);
+          });
+          y += 6.6;
+        });
+
+        y += 5;
+        doc.setFont('times', 'normal');
+        const closingPara =
+          'Demikian surat pernyataan ini saya buat dengan sesungguhnya dengan mengingat sumpah jabatan dan apabila di kemudian hari ternyata isi surat keterangan ini tidak benar yang mengakibatkan kerugian bagi negara, maka saya bersedia menanggung kerugian tersebut.';
+        const closeLines = doc.splitTextToSize(closingPara, contentWidth);
+        doc.text(closeLines, marginX, y);
+        y += closeLines.length * 6.5 + 22;
+
+        // Two-column signature block matching the PDF
+        const leftCenterX = marginX + 38;
+        const rightCenterX = pageWidth - marginX - 38;
+
+        doc.setFont('times', 'normal');
+        doc.setFontSize(11.5);
+        doc.text('Mengetahui,', leftCenterX, y, { align: 'center' });
+        doc.text('Atasan Langsung', leftCenterX, y + 6.2, { align: 'center' });
+
+        const kotaStr = kotaTtdPernyataan.trim() || resolveKotaTtd(profile);
+        doc.text(`${kotaStr}, ${tanggalTtdPernyataanFormatted}`, rightCenterX, y, { align: 'center' });
+        doc.text('Yang Membuat Pernyataan', rightCenterX, y + 6.2, { align: 'center' });
+
+        const signNameY = y + 34;
+        doc.setFont('times', 'bold');
+        doc.text(effectiveAtasanNama, leftCenterX, signNameY, { align: 'center' });
+        const atasanNameW = doc.getTextWidth(effectiveAtasanNama);
+        doc.setLineWidth(0.35);
+        doc.line(leftCenterX - atasanNameW / 2, signNameY + 1, leftCenterX + atasanNameW / 2, signNameY + 1);
+
+        doc.text(teacherDisplayName, rightCenterX, signNameY, { align: 'center' });
+        const teacherNameW = doc.getTextWidth(teacherDisplayName);
+        doc.line(rightCenterX - teacherNameW / 2, signNameY + 1, rightCenterX + teacherNameW / 2, signNameY + 1);
+
+        doc.setFont('times', 'normal');
+        doc.text(effectiveAtasanPangkat || '-', leftCenterX, signNameY + 6.2, { align: 'center' });
+        doc.text(`NIP. ${atasanNipText}`, leftCenterX, signNameY + 12.2, { align: 'center' });
+
+        doc.text(pangkatBawahTtdGuru.trim() || '-', rightCenterX, signNameY + 6.2, { align: 'center' });
+        doc.text(`NIP. ${teacherNipText}`, rightCenterX, signNameY + 12.2, { align: 'center' });
+
+        const safeName = (namaGuru || 'guru').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+        doc.save(`surat_pernyataan_${safeName}_${tanggalIzin || todayIsoDate()}.pdf`);
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Gagal membuat PDF surat keterangan.');
@@ -801,7 +1086,7 @@ export default function SuratKeteranganView({
               Surat Keterangan Resmi
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Terisi otomatis dari Master Siswa, Profil Sekolah, dan tanda tangan Kepala Sekolah aktif.
+              Terisi otomatis dari Master Siswa, Master Guru, Profil Sekolah, dan tanda tangan Kepala Sekolah aktif.
             </p>
           </div>
         </div>
@@ -878,12 +1163,324 @@ export default function SuratKeteranganView({
           <GraduationCap className="w-3.5 h-3.5" />
           <span>Surat Keterangan Aktif Belajar</span>
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            setJenisSurat('pernyataan_guru');
+            if (!unitKerjaGuru) setUnitKerjaGuru(formatUnitKerjaLabel(profile.namaSekolah));
+          }}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            jenisSurat === 'pernyataan_guru'
+              ? 'bg-[#139c64] text-white'
+              : 'text-slate-600 hover:bg-[#f1f6fc] hover:text-slate-900'
+          }`}
+        >
+          <ClipboardCheck className="w-3.5 h-3.5" />
+          <span>Surat Pernyataan Izin Guru</span>
+        </button>
       </div>
 
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start print:block">
         {/* LEFT PANEL: FORM */}
         <aside className="xl:col-span-5 bg-white border border-[#dce6f5] rounded-2xl p-5 space-y-5 print:hidden">
+          {jenisSurat === 'pernyataan_guru' ? (
+            <>
+              {/* Teacher Picker */}
+              <div className="space-y-2.5 pb-4 border-b border-slate-100">
+                <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                  Pilih Guru dari Master Data
+                </h3>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={guruQuery}
+                    onChange={(e) => setGuruQuery(e.target.value)}
+                    placeholder="Cari nama, NIP, atau jabatan..."
+                    className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                  />
+                </div>
+                <select
+                  id="sp-pilih-guru"
+                  value={selectedGuruKey}
+                  onChange={(e) => handleSelectGuru(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                >
+                  <option value="">-- Pilih Guru ({sortedGuru.length} aktif) --</option>
+                  {sortedGuru.map((g) => {
+                    const key = getGuruUniqueKey(g);
+                    return (
+                      <option key={key} value={key}>
+                        {formatNamaGuru(g) || g.nama} — {g.jenisPtk || 'Guru'} ({g.nip && g.nip !== '-' ? g.nip : 'Non-NIP'})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              {/* Teacher Identity */}
+              <div className="space-y-3 pb-4 border-b border-slate-100">
+                <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                  Identitas Guru
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="sm:col-span-2 space-y-1">
+                    <label htmlFor="sp-nama-guru" className="text-[11px] font-semibold text-slate-700 block">
+                      Nama Lengkap (beserta gelar)
+                    </label>
+                    <input
+                      id="sp-nama-guru"
+                      type="text"
+                      value={namaGuru}
+                      onChange={(e) => setNamaGuru(e.target.value)}
+                      placeholder="Contoh: HOMSIATUL FALAH S.Pd"
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 space-y-1">
+                    <label htmlFor="sp-nip-guru" className="text-[11px] font-semibold text-slate-700 block">
+                      NIP
+                    </label>
+                    <input
+                      id="sp-nip-guru"
+                      type="text"
+                      value={nipGuru}
+                      onChange={(e) => setNipGuru(e.target.value)}
+                      placeholder="Contoh: 198310112021212003"
+                      className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sp-pangkat-guru" className="text-[11px] font-semibold text-slate-700 block">
+                      Pangkat / Golongan
+                    </label>
+                    <input
+                      id="sp-pangkat-guru"
+                      type="text"
+                      value={pangkatGuru}
+                      onChange={(e) => setPangkatGuru(e.target.value)}
+                      placeholder="Guru Kelas Ahli Pertama/IX"
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sp-jabatan-guru" className="text-[11px] font-semibold text-slate-700 block">
+                      Jabatan
+                    </label>
+                    <input
+                      id="sp-jabatan-guru"
+                      type="text"
+                      value={jabatanGuru}
+                      onChange={(e) => setJabatanGuru(e.target.value)}
+                      placeholder="Guru Kelas"
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 space-y-1">
+                    <label htmlFor="sp-unit-kerja" className="text-[11px] font-semibold text-slate-700 block">
+                      Unit Kerja
+                    </label>
+                    <input
+                      id="sp-unit-kerja"
+                      type="text"
+                      value={unitKerjaGuru}
+                      onChange={(e) => setUnitKerjaGuru(e.target.value)}
+                      placeholder="UPTD SDN Lombang Laok 1"
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Absence Details */}
+              <div className="space-y-3 pb-4 border-b border-slate-100">
+                <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                  Detail Tidak Rekam Kehadiran
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="sp-tanggal-izin" className="text-[11px] font-semibold text-slate-700 block">
+                      Tanggal Tidak Hadir
+                    </label>
+                    <input
+                      id="sp-tanggal-izin"
+                      type="date"
+                      value={tanggalIzin}
+                      onChange={(e) => setTanggalIzin(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sp-hari-izin" className="text-[11px] font-semibold text-slate-700 block">
+                      Hari (otomatis)
+                    </label>
+                    <input
+                      id="sp-hari-izin"
+                      type="text"
+                      value={hariIzinOverride}
+                      onChange={(e) => setHariIzinOverride(e.target.value)}
+                      placeholder={formatHariIndonesia(tanggalIzin)}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 space-y-1">
+                    <label htmlFor="sp-jenis-perekaman" className="text-[11px] font-semibold text-slate-700 block">
+                      Jenis Perekaman Kehadiran
+                    </label>
+                    <select
+                      id="sp-jenis-perekaman"
+                      value={jenisPerekaman}
+                      onChange={(e) => setJenisPerekaman(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    >
+                      {JENIS_PEREKAMAN_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <label htmlFor="sp-alasan-izin" className="text-[11px] font-semibold text-slate-700 block">
+                      Alasan / Keterangan
+                    </label>
+                    <input
+                      id="sp-alasan-izin"
+                      type="text"
+                      value={alasanIzin}
+                      onChange={(e) => setAlasanIzin(e.target.value)}
+                      placeholder="Contoh: Sakit"
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {ALASAN_IZIN_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setAlasanIzin(preset)}
+                          className={`px-2 py-1 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
+                            alasanIzin === preset
+                              ? 'bg-[#139c64] text-white border-[#139c64]'
+                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Signature & Format Settings */}
+              <div className="space-y-3">
+                <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                  Pengesahan &amp; Format Cetak
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="sp-kota-ttd" className="text-[11px] font-semibold text-slate-700 block">
+                      Kota Tanda Tangan
+                    </label>
+                    <input
+                      id="sp-kota-ttd"
+                      type="text"
+                      value={kotaTtdPernyataan}
+                      onChange={(e) => setKotaTtdPernyataan(e.target.value)}
+                      placeholder="Bangkalan"
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sp-tanggal-ttd" className="text-[11px] font-semibold text-slate-700 block">
+                      Tanggal Surat
+                    </label>
+                    <input
+                      id="sp-tanggal-ttd"
+                      type="date"
+                      value={tanggalTtdPernyataan}
+                      onChange={(e) => setTanggalTtdPernyataan(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 space-y-1">
+                    <label htmlFor="sp-atasan-nama" className="text-[11px] font-semibold text-slate-700 block">
+                      Nama Atasan Langsung (otomatis Kepala Sekolah)
+                    </label>
+                    <input
+                      id="sp-atasan-nama"
+                      type="text"
+                      value={namaAtasanOverride}
+                      onChange={(e) => setNamaAtasanOverride(e.target.value)}
+                      placeholder={kepalaSekolah.nama}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sp-atasan-pangkat" className="text-[11px] font-semibold text-slate-700 block">
+                      Pangkat Atasan
+                    </label>
+                    <input
+                      id="sp-atasan-pangkat"
+                      type="text"
+                      value={pangkatAtasanOverride}
+                      onChange={(e) => setPangkatAtasanOverride(e.target.value)}
+                      placeholder={kepalaSekolah.pangkat || 'Penata Tk 1 / III-c'}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sp-atasan-nip" className="text-[11px] font-semibold text-slate-700 block">
+                      NIP Atasan
+                    </label>
+                    <input
+                      id="sp-atasan-nip"
+                      type="text"
+                      value={nipAtasanOverride}
+                      onChange={(e) => setNipAtasanOverride(e.target.value)}
+                      placeholder={kepalaSekolah.nip}
+                      className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 space-y-1">
+                    <label htmlFor="sp-pangkat-bawah" className="text-[11px] font-semibold text-slate-700 block">
+                      Keterangan di bawah nama guru (tanda tangan)
+                    </label>
+                    <input
+                      id="sp-pangkat-bawah"
+                      type="text"
+                      value={pangkatBawahTtdGuru}
+                      onChange={(e) => setPangkatBawahTtdGuru(e.target.value)}
+                      placeholder="-"
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                    />
+                  </div>
+                </div>
+                <div className="pt-1 space-y-2">
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={nipTanpaSpasi}
+                      onChange={(e) => setNipTanpaSpasi(e.target.checked)}
+                      className="rounded border-slate-300 text-[#17469e] focus:ring-[#17469e]"
+                    />
+                    <span>Format NIP tanpa spasi (sesuai contoh PDF)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeKopPernyataan}
+                      onChange={(e) => setIncludeKopPernyataan(e.target.checked)}
+                      className="rounded border-slate-300 text-[#17469e] focus:ring-[#17469e]"
+                    />
+                    <span>Tampilkan Kop Surat Sekolah</span>
+                  </label>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
           {/* Student Picker */}
           <div className="space-y-2.5 pb-4 border-b border-slate-100">
             <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
@@ -1260,6 +1857,8 @@ export default function SuratKeteranganView({
               </label>
             </div>
           )}
+            </>
+          )}
         </aside>
 
         {/* RIGHT PANEL: LIVE A4 DOCUMENT PREVIEW */}
@@ -1587,6 +2186,95 @@ export default function SuratKeteranganView({
                 </article>
               )}
             </>
+          ) : jenisSurat === 'pernyataan_guru' ? (
+            /* SURAT PERNYATAAN TIDAK MELAKUKAN PEREKAMAN KEHADIRAN (GURU) */
+            <article className="bg-white border border-[#dce6f5] rounded-2xl p-9 sm:p-14 shadow-[0_2px_12px_rgba(21,65,146,0.04)] text-black font-serif text-[14px] leading-[1.75] print:border-0 print:rounded-none print:shadow-none print:p-0">
+              {includeKopPernyataan && <KopHeaderHtml />}
+
+              <div className="text-center mb-9 mt-2">
+                <h3 className="text-[16px] font-bold uppercase underline underline-offset-4 tracking-wide">
+                  SURAT PERNYATAAN
+                </h3>
+              </div>
+
+              <p className="mb-5">Yang bertanda tangan dibawah ini :</p>
+
+              <table className="w-full mb-7 border-collapse text-[14px]">
+                <tbody>
+                  <tr>
+                    <td className="py-1 w-48 align-top">Nama</td>
+                    <td className="py-1 w-5 align-top">:</td>
+                    <td className="py-1 font-bold">
+                      {namaGuru.trim() || '........................................'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 align-top">NIP</td>
+                    <td className="py-1 align-top">:</td>
+                    <td className="py-1 tabular-nums">{formatNipPernyataan(nipGuru)}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 align-top">Pangkat/Golongan</td>
+                    <td className="py-1 align-top">:</td>
+                    <td className="py-1">{pangkatGuru.trim() || '-'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 align-top">Jabatan</td>
+                    <td className="py-1 align-top">:</td>
+                    <td className="py-1">{jabatanGuru.trim() || '-'}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 align-top">Unit Kerja</td>
+                    <td className="py-1 align-top">:</td>
+                    <td className="py-1">
+                      {unitKerjaGuru.trim() || formatUnitKerjaLabel(profile.namaSekolah)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <p className="mb-5 text-justify">
+                dengan ini menyatakan bahwa pada hari {hariIzinComputed}, tanggal{' '}
+                {tanggalIzinFormatted}, tidak melakukan perekaman kehadiran (
+                <strong>{jenisPerekaman.trim() || 'masuk kerja dan pulang kerja'}</strong>)
+                dikarenakan {alasanIzin.trim() || 'Sakit'}.
+              </p>
+
+              <p className="mb-14 text-justify">
+                Demikian surat pernyataan ini saya buat dengan sesungguhnya dengan mengingat sumpah
+                jabatan dan apabila di kemudian hari ternyata isi surat keterangan ini tidak benar
+                yang mengakibatkan kerugian bagi negara, maka saya bersedia menanggung kerugian
+                tersebut.
+              </p>
+
+              <div className="grid grid-cols-2 gap-6 text-[13.5px] break-inside-avoid">
+                <div className="text-center flex flex-col items-center">
+                  <p>Mengetahui,</p>
+                  <p>Atasan Langsung</p>
+                  <div className="h-24" />
+                  <p className="font-bold underline underline-offset-4">
+                    {effectiveAtasanNama}
+                  </p>
+                  <p>{effectiveAtasanPangkat || '-'}</p>
+                  <p className="tabular-nums">
+                    NIP. {formatNipPernyataan(effectiveAtasanNipRaw)}
+                  </p>
+                </div>
+
+                <div className="text-center flex flex-col items-center">
+                  <p>
+                    {kotaTtdPernyataan.trim() || kotaTtd}, {tanggalTtdPernyataanFormatted}
+                  </p>
+                  <p>Yang Membuat Pernyataan</p>
+                  <div className="h-24" />
+                  <p className="font-bold underline underline-offset-4">
+                    {namaGuru.trim() || '........................................'}
+                  </p>
+                  <p>{pangkatBawahTtdGuru.trim() || '-'}</p>
+                  <p className="tabular-nums">NIP. {formatNipPernyataan(nipGuru)}</p>
+                </div>
+              </div>
+            </article>
           ) : (
             /* SURAT KETERANGAN AKTIF BELAJAR */
             <article className="bg-white border border-[#dce6f5] rounded-2xl p-8 sm:p-11 shadow-[0_2px_12px_rgba(21,65,146,0.04)] text-black text-[13px] leading-[1.7] print:border-0 print:rounded-none print:shadow-none print:p-0">
