@@ -147,6 +147,8 @@ export interface DapodikGtk {
   ptk_terdaftar_id?: string;
   tahun_ajaran_id?: string;
   nama?: string;
+  gelar_depan?: string;
+  gelar_belakang?: string;
   nuptk?: string;
   nip?: string;
   nik?: string;
@@ -839,6 +841,8 @@ export function mapDapodikGtkToGuru(gtk: DapodikGtk, index: number): Guru {
   return {
     no: index + 1,
     nama: asText(gtk.nama),
+    gelarDepan: asText(gtk.gelar_depan),
+    gelarBelakang: asText(gtk.gelar_belakang),
     nuptk: asText(gtk.nuptk),
     jenisKelamin,
     jk: jenisKelamin,

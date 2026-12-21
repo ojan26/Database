@@ -41,6 +41,7 @@ import {
 import * as XLSX from 'xlsx';
 import ImportGuruModal from './ImportGuruModal';
 import { SQL_GURU_STATUS_COLUMNS } from '../lib/supabase';
+import { formatNamaGuru, getCleanGelar } from '../utils/guruUtils';
 
 interface GuruTableProps {
   guru: Guru[];
@@ -175,6 +176,9 @@ export default function GuruTable({
 
         const matchSearch =
           (g.nama || '').toLowerCase().includes(q) ||
+          formatNamaGuru(g).toLowerCase().includes(q) ||
+          (g.gelarDepan || '').toLowerCase().includes(q) ||
+          (g.gelarBelakang || '').toLowerCase().includes(q) ||
           nipVal.includes(searchTerm) ||
           nuptkVal.includes(searchTerm) ||
           ptkVal.toLowerCase().includes(q) ||
@@ -252,6 +256,8 @@ export default function GuruTable({
     setFormData({
       no: String(guru.length + 1),
       nama: '',
+      gelarDepan: '',
+      gelarBelakang: '',
       nuptk: '',
       jenisKelamin: 'L',
       jk: 'L',
@@ -323,6 +329,8 @@ export default function GuruTable({
     setFormData({
       ...g,
       nama: g.nama || '',
+      gelarDepan: g.gelarDepan || '',
+      gelarBelakang: g.gelarBelakang || '',
       nip: g.nip || '',
       nuptk: g.nuptk || '',
       jenisKelamin: g.jenisKelamin || g.jk || 'L',
@@ -389,6 +397,8 @@ export default function GuruTable({
       ...formData,
       nip: rawNip,
       nama: rawNama,
+      gelarDepan: getCleanGelar(formData.gelarDepan),
+      gelarBelakang: getCleanGelar(formData.gelarBelakang),
       jenisPtk: rawJenisPtk,
       jenisKelamin: jkValue,
       jk: jkValue,
@@ -471,7 +481,10 @@ export default function GuruTable({
   const handleExportExcel = () => {
     const dataToExport = filteredGuru.map((g, idx) => ({
       No: g.no || idx + 1,
+      'Gelar Depan': getCleanGelar(g.gelarDepan) || '-',
       Nama: g.nama,
+      'Gelar Belakang': getCleanGelar(g.gelarBelakang) || '-',
+      'Nama Lengkap & Gelar': formatNamaGuru(g),
       NUPTK: g.nuptk || '-',
       JK: g.jenisKelamin || g.jk || 'L',
       'Tempat Lahir': g.tempatLahir || '-',
@@ -880,7 +893,7 @@ export default function GuruTable({
                         </div>
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <strong className="text-gray-900 block font-semibold">{g.nama}</strong>
+                            <strong className="text-gray-900 block font-semibold">{formatNamaGuru(g)}</strong>
                             {rowSyncStates[g.nip] === 'saving' && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-blue-50 text-blue-600 border border-blue-100 animate-pulse">
                                 <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-ping"></span>
@@ -1208,17 +1221,72 @@ export default function GuruTable({
                 {formTab === 'identitas' && (
                   <div className="space-y-4 animate-fade-in">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      <div className="space-y-1 sm:col-span-2">
-                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                          Nama Lengkap & Gelar * (Kolom B)
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="Contoh: Dra. Hj. Siti Fatimah, M.Pd."
-                          value={formData.nama || ''}
-                          onChange={(e) => updateField('nama', e.target.value)}
-                          className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
+                      <div className="space-y-2 sm:col-span-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                          <div className="space-y-1 sm:col-span-3">
+                            <label
+                              htmlFor="guru-gelar-depan"
+                              className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block"
+                            >
+                              Gelar Depan
+                            </label>
+                            <input
+                              id="guru-gelar-depan"
+                              type="text"
+                              placeholder="Contoh: Drs. H."
+                              value={formData.gelarDepan || ''}
+                              onChange={(e) => updateField('gelarDepan', e.target.value)}
+                              className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div className="space-y-1 sm:col-span-6">
+                            <label
+                              htmlFor="guru-nama-lengkap"
+                              className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block"
+                            >
+                              Nama Lengkap * (Kolom B)
+                            </label>
+                            <input
+                              id="guru-nama-lengkap"
+                              type="text"
+                              placeholder="Contoh: Siti Fatimah"
+                              value={formData.nama || ''}
+                              onChange={(e) => updateField('nama', e.target.value)}
+                              className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div className="space-y-1 sm:col-span-3">
+                            <label
+                              htmlFor="guru-gelar-belakang"
+                              className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block"
+                            >
+                              Gelar Belakang
+                            </label>
+                            <input
+                              id="guru-gelar-belakang"
+                              type="text"
+                              placeholder="Contoh: S.Pd., M.Pd."
+                              value={formData.gelarBelakang || ''}
+                              onChange={(e) => updateField('gelarBelakang', e.target.value)}
+                              className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                        </div>
+                        {(formData.nama || formData.gelarDepan || formData.gelarBelakang) && (
+                          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-blue-50/70 border border-blue-100 text-[11px]">
+                            <span className="text-blue-700 font-medium">Pratinjau nama &amp; gelar:</span>
+                            <span
+                              id="guru-nama-preview"
+                              className="font-bold text-slate-900 truncate"
+                            >
+                              {formatNamaGuru({
+                                nama: formData.nama || '',
+                                gelarDepan: formData.gelarDepan,
+                                gelarBelakang: formData.gelarBelakang,
+                              }) || '-'}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       <div className="space-y-1">
@@ -2044,7 +2112,7 @@ export default function GuruTable({
                   {selectedDetailGuru.nama.charAt(0)}
                 </div>
                 <div>
-                  <h4 className="font-extrabold text-lg leading-tight">{selectedDetailGuru.nama}</h4>
+                  <h4 className="font-extrabold text-lg leading-tight">{formatNamaGuru(selectedDetailGuru)}</h4>
                   <p className="text-xs text-blue-100 mt-1 font-mono">
                     NIP. {selectedDetailGuru.nip !== '-' ? selectedDetailGuru.nip : 'Non-PNS / Honorer'}
                   </p>
@@ -2154,7 +2222,13 @@ export default function GuruTable({
                 <div className="space-y-2.5 divide-y divide-slate-100">
                   <div className="flex justify-between py-1">
                     <span className="text-slate-400 font-medium">Nama Lengkap & Gelar (Kolom B)</span>
-                    <span className="font-bold text-slate-800 text-right">{selectedDetailGuru.nama}</span>
+                    <span className="font-bold text-slate-800 text-right">{formatNamaGuru(selectedDetailGuru)}</span>
+                  </div>
+                  <div className="flex justify-between py-1">
+                    <span className="text-slate-400 font-medium">Gelar Depan / Belakang</span>
+                    <span className="font-medium text-slate-800 text-right">
+                      {getCleanGelar(selectedDetailGuru.gelarDepan) || '-'} / {getCleanGelar(selectedDetailGuru.gelarBelakang) || '-'}
+                    </span>
                   </div>
                   <div className="flex justify-between py-1">
                     <span className="text-slate-400 font-medium">NUPTK (Kolom C)</span>
@@ -2973,7 +3047,7 @@ export default function GuruTable({
                   <tr>
                     <td className="py-1 w-48 font-semibold">Nama Lengkap & Gelar</td>
                     <td className="py-1 w-4">:</td>
-                    <td className="py-1 font-bold uppercase">{printSuratGuru.guru.nama}</td>
+                    <td className="py-1 font-bold uppercase">{formatNamaGuru(printSuratGuru.guru)}</td>
                   </tr>
                   <tr>
                     <td className="py-1 font-semibold">NIP Pegawai</td>

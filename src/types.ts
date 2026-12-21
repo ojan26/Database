@@ -363,6 +363,8 @@ export interface Guru {
   // 1. Identitas & Biodata
   no?: string | number;
   nama: string;
+  gelarDepan?: string;
+  gelarBelakang?: string;
   nuptk?: string;
   jenisKelamin: 'L' | 'P';
   jk?: string;
@@ -634,6 +636,59 @@ export interface MutasiSiswa {
   rawRow?: string[];
 }
 
+export interface SanitasiKieRow {
+  variabel: string;
+  guru: boolean;
+  ruangKelas: boolean;
+  toilet: boolean;
+  selasar: boolean;
+  ruangUks: boolean;
+  kantin: boolean;
+}
+
+export interface SanitasiSekolah {
+  // SDG (31-42)
+  sumberAir: string;
+  sumberAirMinum: string;
+  kecukupanAirBersih: string;
+  jambanBerkebutuhanKhusus: string;
+  tipeJamban: string;
+  pembalutCadangan: string;
+  hariCuciTanganBerkelompok: string;
+  jumlahTempatCuciTangan: string;
+  jumlahTempatCuciTanganRusak: string;
+  sabunAirMengalir: string;
+  saluranPembuanganAirLimbah: string;
+  pernahMengurasTangkiSeptik: string;
+
+  // Stratifikasi UKS (43-50)
+  selokanHindariGenangan: string;
+  tempatSampahSetiapKelas: string;
+  tempatSampahTertutupJambanPerempuan: string;
+  cerminJambanPerempuan: string;
+  tpsTertutup: string;
+  sampahDiangkutRutin: string;
+  anggaranPemeliharaanSanitasi: string;
+  kegiatanRutinSiswaSanitasi: string;
+
+  // Kemitraan (51)
+  kemitraanPemda: boolean;
+  kemitraanSwasta: boolean;
+  kemitraanPuskesmas: boolean;
+  kemitraanNonPemerintah: boolean;
+
+  // Jamban (52-53)
+  jambanLayakL: string;
+  jambanLayakP: string;
+  jambanLayakBersama: string;
+  jambanRusakL: string;
+  jambanRusakP: string;
+  jambanRusakBersama: string;
+
+  // Kegiatan & Media KIE (53-57)
+  kie: SanitasiKieRow[];
+}
+
 export interface ProfilSekolah {
   // Identitas Satuan Pendidikan
   namaSekolah: string;
@@ -649,11 +704,26 @@ export interface ProfilSekolah {
   tanggalSkPendirian: string;
   skIzinOperasional: string;
   tanggalSkIzinOperasional: string;
+  statusKepemilikan?: string;
+  kebutuhanKhususDilayani?: string;
   waktuPenyelenggaraan: string;
+  bersediaMenerimaBos?: string;
+  sertifikasiIso?: string;
   mbs: string;
   sumberListrik: string;
+  dayaListrik?: string;
   aksesInternet: string;
   luasTanah: string;
+
+  // Data Pelengkap: Rekening & Perpajakan
+  nomorRekening?: string;
+  namaBank?: string;
+  cabangBank?: string;
+  rekeningAtasNama?: string;
+  iuranTahunan?: string;
+  iuranBulanan?: string;
+  namaWajibPajak?: string;
+  npwp?: string;
 
   // Alamat & Lokasi
   alamatJalan: string;
@@ -664,6 +734,7 @@ export interface ProfilSekolah {
   kecamatan: string;
   kabupatenKota: string;
   provinsi: string;
+  negara?: string;
   kodePos: string;
   lintang: string;
   bujur: string;
@@ -673,6 +744,9 @@ export interface ProfilSekolah {
   fax: string;
   email: string;
   website: string;
+
+  // Sanitasi
+  sanitasi?: SanitasiSekolah;
 
   // Kepemimpinan & Kop / TTD Kepala Sekolah
   instansiInduk: string;
@@ -687,6 +761,7 @@ export interface ProfilSekolah {
   // Metadata
   updatedAt?: string;
   sumberData?: 'Manual' | 'Dapodik';
+  profileSeedVersion?: number;
 }
 
 export interface RombelRingkas {
@@ -697,5 +772,5 @@ export interface RombelRingkas {
   kurikulum: string;
   ruang: string;
   jumlahAnggota: number;
-  sumber: 'Dapodik' | 'Master Siswa';
+  sumber: 'Dapodik' | 'Master Siswa' | 'Manual';
 }

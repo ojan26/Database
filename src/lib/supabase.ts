@@ -215,6 +215,8 @@ CREATE TABLE IF NOT EXISTS public.guru (
     sekolah_tujuan TEXT,
     keterangan_status TEXT,
     sk_status TEXT,
+    gelar_depan TEXT,
+    gelar_belakang TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
@@ -224,6 +226,8 @@ ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS alasan_status TEXT;
 ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS sekolah_tujuan TEXT;
 ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS keterangan_status TEXT;
 ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS sk_status TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS gelar_depan TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS gelar_belakang TEXT;
 
 -- 3. TABEL KEHADIRAN / PRESENSI (SKEMA RESMI 12 KOLOM)
 CREATE TABLE IF NOT EXISTS public.kehadiran (
@@ -1448,6 +1452,8 @@ ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS alasan_status TEXT;
 ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS sekolah_tujuan TEXT;
 ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS keterangan_status TEXT;
 ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS sk_status TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS gelar_depan TEXT;
+ALTER TABLE public.guru ADD COLUMN IF NOT EXISTS gelar_belakang TEXT;
 
 -- 2. Nonaktifkan Row Level Security (RLS) agar dapat diakses aplikasi
 ALTER TABLE public.guru DISABLE ROW LEVEL SECURITY;
@@ -1462,6 +1468,8 @@ export interface GuruLifecycleRecord {
   sekolahTujuan?: string;
   keteranganStatus?: string;
   skStatus?: string;
+  gelarDepan?: string;
+  gelarBelakang?: string;
   updatedAt: string;
 }
 
@@ -1487,6 +1495,8 @@ export function saveGuruLifecycleRecord(guru: Guru): void {
       sekolahTujuan: guru.sekolahTujuan || '',
       keteranganStatus: guru.keteranganStatus || '',
       skStatus: guru.skStatus || '',
+      gelarDepan: guru.gelarDepan || '',
+      gelarBelakang: guru.gelarBelakang || '',
       updatedAt: new Date().toISOString()
     };
 
@@ -1542,9 +1552,16 @@ export function mapSupabaseRowToGuru(r: any): Guru {
     ? (r.sk_status || '') 
     : (localRecord?.skStatus || '');
 
+  const hasRemoteGelarDepan = Object.prototype.hasOwnProperty.call(r, 'gelar_depan') && r.gelar_depan !== undefined && r.gelar_depan !== null;
+  const hasRemoteGelarBelakang = Object.prototype.hasOwnProperty.call(r, 'gelar_belakang') && r.gelar_belakang !== undefined && r.gelar_belakang !== null;
+  const gelarDepan = hasRemoteGelarDepan ? String(r.gelar_depan) : (localRecord?.gelarDepan || '');
+  const gelarBelakang = hasRemoteGelarBelakang ? String(r.gelar_belakang) : (localRecord?.gelarBelakang || '');
+
   return {
     nip: r.nip,
     nama: r.nama,
+    gelarDepan,
+    gelarBelakang,
     jenisKelamin: (r.jenis_kelamin || 'L') as 'L' | 'P',
     jenisPtk: r.jenis_ptk || '',
     golongan: r.golongan || '',
@@ -1608,7 +1625,9 @@ export async function upsertGuruToSupabase(guru: Guru): Promise<void> {
     alasan_status: guru.alasanStatus || '',
     sekolah_tujuan: guru.sekolahTujuan || '',
     keterangan_status: guru.keteranganStatus || '',
-    sk_status: guru.skStatus || ''
+    sk_status: guru.skStatus || '',
+    gelar_depan: guru.gelarDepan || '',
+    gelar_belakang: guru.gelarBelakang || ''
   };
 
   const { error } = await client.from('guru').upsert(fullPayload, { onConflict: 'nip' });
@@ -1667,7 +1686,9 @@ export async function batchUpsertGuruToSupabase(guruList: Guru[]): Promise<numbe
     alasan_status: g.alasanStatus || '',
     sekolah_tujuan: g.sekolahTujuan || '',
     keterangan_status: g.keteranganStatus || '',
-    sk_status: g.skStatus || ''
+    sk_status: g.skStatus || '',
+    gelar_depan: g.gelarDepan || '',
+    gelar_belakang: g.gelarBelakang || ''
   }));
 
   const chunkSize = 200;
@@ -1682,7 +1703,7 @@ export async function batchUpsertGuruToSupabase(guruList: Guru[]): Promise<numbe
         error.message?.includes('column')
       ) {
         const fallbackChunk = chunk.map(c => {
-          const { status_keaktifan, tanggal_status, alasan_status, sekolah_tujuan, keterangan_status, sk_status, ...rest } = c;
+          const { status_keaktifan, tanggal_status, alasan_status, sekolah_tujuan, keterangan_status, sk_status, gelar_depan, gelar_belakang, ...rest } = c;
           return rest;
         });
         const { error: fbErr } = await client.from('guru').upsert(fallbackChunk, { onConflict: 'nip' });

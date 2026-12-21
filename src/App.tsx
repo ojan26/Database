@@ -48,6 +48,7 @@ import {
 import Dashboard from './components/Dashboard';
 import SiswaTable from './components/SiswaTable';
 import GuruTable from './components/GuruTable';
+import { formatNamaGuru } from './utils/guruUtils';
 import SuratMasukTable from './components/SuratMasukTable';
 import SuratKeluarTable from './components/SuratKeluarTable';
 import SettingsPanel from './components/SettingsPanel';
@@ -57,6 +58,8 @@ import AbsensiRecap from './components/AbsensiRecap';
 import MutasiSiswa from './components/MutasiSiswa';
 import DapodikConnectionPanel from './components/DapodikConnectionPanel';
 import ProfilSekolahView from './components/ProfilSekolahView';
+import DaftarRombelView from './components/DaftarRombelView';
+import SuratKeteranganView from './components/SuratKeteranganView';
 import OfflineStatusBanner from './components/OfflineStatusBanner';
 import DesktopUpdateBanner from './components/DesktopUpdateBanner';
 import {
@@ -71,6 +74,7 @@ import {
   saveProfilSekolah,
   saveRombelList,
 } from './utils/schoolProfile';
+import { buildMergedRombelRows } from './utils/rombelUtils';
 import { subscribePwaUpdate, forceUpdatePwa } from './lib/pwaRegister';
 import {
   loadInitialOfflineState,
@@ -103,6 +107,8 @@ import {
   ArrowLeftRight,
   Plug,
   Building2,
+  Layers,
+  FileText,
 } from 'lucide-react';
 
 export default function App() {
@@ -157,7 +163,7 @@ export default function App() {
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'profil_sekolah' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi' | 'dapodik'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'profil_sekolah' | 'siswa' | 'rombel' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'surat_keterangan' | 'tabungan' | 'settings' | 'absensi' | 'dapodik'>('dashboard');
   const [initialAgenda, setInitialAgenda] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -552,6 +558,16 @@ export default function App() {
     saveRombelList(mapped);
   };
 
+  const handleSaveRombelList = (updated: RombelRingkas[]) => {
+    setDapodikRombel(updated);
+    saveRombelList(updated);
+  };
+
+  const rombelBadgeCount = useMemo(
+    () => buildMergedRombelRows(dapodikRombel, siswa).length,
+    [dapodikRombel, siswa]
+  );
+
   // Auto-open modal triggers from Quick Actions
   const [autoOpenAddSuratMasuk, setAutoOpenAddSuratMasuk] = useState(false);
   const [autoOpenAddSuratKeluar, setAutoOpenAddSuratKeluar] = useState(false);
@@ -631,7 +647,7 @@ export default function App() {
     const userEmail = user?.email?.toLowerCase();
     if (!userEmail) return false;
     const isQrGuest = userEmail === 'pembaca.qr@lombanglaok1.sch.id';
-    if (tab === 'profil_sekolah') {
+    if (tab === 'profil_sekolah' || tab === 'rombel' || tab === 'surat_keterangan') {
       return !isQrGuest;
     }
     if (tab === 'dapodik') {
@@ -2793,6 +2809,26 @@ export default function App() {
                 </button>
               )}
 
+              {isTabVisible('rombel') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('rombel');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
+                    activeTab === 'rombel'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Layers className="w-4 h-4 shrink-0" />
+                  Daftar Rombel
+                  <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'rombel' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`}>
+                    {rombelBadgeCount}
+                  </span>
+                </button>
+              )}
+
               {isTabVisible('mutasi') && (
                 <button
                   onClick={() => {
@@ -2913,6 +2949,26 @@ export default function App() {
                   Agenda Surat Keluar
                   <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'surat_keluar' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`}>
                     {suratKeluar.length}
+                  </span>
+                </button>
+              )}
+
+              {isTabVisible('surat_keterangan') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('surat_keterangan');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
+                    activeTab === 'surat_keterangan'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <FileText className="w-4 h-4 shrink-0" />
+                  Surat Keterangan
+                  <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keterangan' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-blue-50'}`}>
+                    PDF
                   </span>
                 </button>
               )}
@@ -3048,6 +3104,23 @@ export default function App() {
             </button>
           )}
 
+          {isTabVisible('rombel') && (
+            <button
+              onClick={() => setActiveTab('rombel')}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+                activeTab === 'rombel'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>Daftar Rombel</span>
+              <span className={`ml-auto px-2 py-0.5 text-[10px] font-bold rounded-full tabular-nums ${activeTab === 'rombel' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-white'}`}>
+                {rombelBadgeCount}
+              </span>
+            </button>
+          )}
+
           {isTabVisible('mutasi') && (
             <button
               onClick={() => setActiveTab('mutasi')}
@@ -3154,6 +3227,23 @@ export default function App() {
             </button>
           )}
 
+          {isTabVisible('surat_keterangan') && (
+            <button
+              onClick={() => setActiveTab('surat_keterangan')}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+                activeTab === 'surat_keterangan'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <FileText className="w-4 h-4 shrink-0" />
+              <span>Surat Keterangan</span>
+              <span className={`ml-auto px-1.5 py-0.5 text-[9px] font-bold rounded-full ${activeTab === 'surat_keterangan' ? 'bg-[#e8f0fe] text-[#154192]' : 'bg-white/15 text-blue-50'}`}>
+                PDF
+              </span>
+            </button>
+          )}
+
           {(isTabVisible('dapodik') || isSuperadmin) && (
             <div className="px-3 pt-4 pb-1 text-[10px] font-bold text-blue-200/75 uppercase tracking-wider">Integrasi &amp; Sistem</div>
           )}
@@ -3227,12 +3317,14 @@ export default function App() {
               {activeTab === 'dashboard' && 'Ringkasan'}
               {activeTab === 'profil_sekolah' && 'Profil Sekolah'}
               {activeTab === 'siswa' && 'Master Data Siswa'}
+              {activeTab === 'rombel' && 'Daftar Rombel'}
               {activeTab === 'mutasi' && 'Mutasi Siswa'}
               {activeTab === 'guru' && 'Daftar Guru / GTK'}
               {activeTab === 'tabungan' && 'Tabungan Siswa'}
               {activeTab === 'absensi' && 'Rekap Kehadiran QR'}
               {activeTab === 'surat_masuk' && 'Agenda Surat Masuk'}
               {activeTab === 'surat_keluar' && 'Agenda Surat Keluar'}
+              {activeTab === 'surat_keterangan' && 'Surat Keterangan'}
               {activeTab === 'dapodik' && 'Koneksi Dapodik'}
               {activeTab === 'settings' && 'Pengaturan Sistem'}
             </h2>
@@ -3384,7 +3476,7 @@ export default function App() {
 
         {/* Dynamic Inner Tab Viewport */}
         <main className="flex-1 p-6 space-y-6 overflow-y-auto print:p-0 print:overflow-visible">
-          <div className={activeTab === 'profil_sekolah' ? '' : 'print:hidden'}>
+          <div className={activeTab === 'profil_sekolah' || activeTab === 'rombel' || activeTab === 'surat_keterangan' ? '' : 'print:hidden'}>
             <AnimatePresence mode="wait">
               {activeTab === 'dashboard' && (
                 <motion.div
@@ -3614,6 +3706,46 @@ export default function App() {
                 </motion.div>
               )}
 
+              {activeTab === 'rombel' && isTabVisible('rombel') && (
+                <motion.div
+                  key="rombel"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.15, ease: 'easeInOut' }}
+                >
+                  <DaftarRombelView
+                    profile={profilSekolah}
+                    siswaList={siswa}
+                    guruList={guru}
+                    rombelList={dapodikRombel}
+                    onSaveRombelList={handleSaveRombelList}
+                    currentUserRole={currentUserRole}
+                    onNavigateToDapodik={isTabVisible('dapodik') ? () => setActiveTab('dapodik') : undefined}
+                  />
+                </motion.div>
+              )}
+
+              {activeTab === 'surat_keterangan' && isTabVisible('surat_keterangan') && (
+                <motion.div
+                  key="surat_keterangan"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.15, ease: 'easeInOut' }}
+                >
+                  <SuratKeteranganView
+                    profile={profilSekolah}
+                    siswaList={siswa}
+                    guruList={guru}
+                    mutasiList={mutasi}
+                    suratKeluarCount={suratKeluar.length}
+                    currentUserName={currentUserObj?.name || user?.displayName || user?.email || 'Tata Usaha'}
+                    onRecordSuratKeluar={handleAddSuratKeluar}
+                  />
+                </motion.div>
+              )}
+
               {activeTab === 'dapodik' && isTabVisible('dapodik') && (
                 <motion.div
                   key="dapodik"
@@ -3752,7 +3884,7 @@ export default function App() {
                     {guru.map((g, idx) => (
                       <tr key={`${g.nip}-${idx}`}>
                         <td className="border border-black p-1.5 text-center">{idx + 1}</td>
-                        <td className="border border-black p-1.5 font-bold">{g.nama}</td>
+                        <td className="border border-black p-1.5 font-bold">{formatNamaGuru(g)}</td>
                         <td className="border border-black p-1.5 text-center">{g.nip}</td>
                         <td className="border border-black p-1.5 text-center">{g.jenisKelamin}</td>
                         <td className="border border-black p-1.5">{g.mataPelajaran}</td>

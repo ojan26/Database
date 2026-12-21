@@ -5,6 +5,7 @@ import {
   createDefaultProfilSekolah,
   detectKepalaSekolah,
   formatFullAddress,
+  formatKopAddress,
   formatTanggalIndonesia,
   mapDapodikRombelToRingkas,
   mergeDapodikSekolahIntoProfile,
@@ -195,4 +196,43 @@ test('formatFullAddress omits duplicate dusun and joins parts cleanly', () => {
     addr,
     'Jl. Merdeka 10, RT 02 / RW 05, Desa Lombang Laok, Kec. Blega, Kabupaten Sumenep, Jawa Timur, 69174'
   );
+});
+
+test('default profile and formatKopAddress match official Bangkalan Kop Surat', () => {
+  const def = createDefaultProfilSekolah();
+  assert.equal(def.instansiInduk, 'Pemerintah Kabupaten Bangkalan');
+  assert.equal(def.dinasPendidikan, 'Dinas Pendidikan');
+  assert.equal(def.namaSekolah, 'UPTD SDN LOMBANG LAOK 1');
+  assert.equal(def.email, 'sdnlombanglaok1blega@gmail.com');
+  assert.equal(
+    formatKopAddress(def),
+    'Jl. Asem Manis Desa Lombang Laok Kec. Blega Kab. Bangkalan 69174'
+  );
+});
+
+test('default profile contains complete PDF fields for identitas, rekening, pajak, periodik, and sanitasi', () => {
+  const def = createDefaultProfilSekolah();
+  assert.equal(def.npsn, '20530923');
+  assert.equal(def.rt, '0');
+  assert.equal(def.rw, '0');
+  assert.equal(def.lintang, '-7,1348');
+  assert.equal(def.bujur, '113,0318');
+  assert.equal(def.tanggalSkPendirian, '1975-07-01');
+  assert.equal(def.skIzinOperasional, 'NOMOR 6 TAHUN 2018');
+  assert.equal(def.tanggalSkIzinOperasional, '2018-07-01');
+  assert.equal(def.statusKepemilikan, 'Pemerintah Daerah');
+  assert.equal(def.nomorRekening, '1451000370');
+  assert.equal(def.npwp, '001176775644000');
+  assert.equal(def.waktuPenyelenggaraan, 'Siang/6 hari');
+  assert.equal(def.mbs, 'Tidak');
+  assert.equal(def.dayaListrik, '450');
+  assert.equal(def.aksesInternet, 'Alfanet');
+  assert.equal(def.sanitasi?.sumberAir, 'Sumur terlindungi');
+  assert.equal(def.sanitasi?.jumlahTempatCuciTangan, '7');
+  assert.equal(def.sanitasi?.jumlahTempatCuciTanganRusak, '1');
+  assert.equal(def.sanitasi?.jambanLayakL, '1');
+  assert.equal(def.sanitasi?.kie.length, 5);
+  assert.equal(def.sanitasi?.kie[0].ruangKelas, true);
+  assert.equal(def.sanitasi?.kie[1].toilet, true);
+  assert.equal(def.sanitasi?.kie[1].ruangKelas, false);
 });

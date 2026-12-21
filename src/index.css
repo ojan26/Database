@@ -120,7 +120,7 @@
     display: none !important;
   }
 
-  header:not(#profil-sekolah-print-sheet header) {
+  header:not(#profil-sekolah-print-sheet header):not(#rombel-print-sheet header):not(#surat-keterangan-print-sheet header) {
     display: none !important;
   }
 
@@ -130,8 +130,10 @@
     background: white !important;
   }
 
-  #profil-sekolah-print-sheet header {
-    display: flex !important;
+  #profil-sekolah-print-sheet header,
+  #rombel-print-sheet header,
+  #surat-keterangan-print-sheet header {
+    display: block !important;
   }
 
   /* Expose printed elements */

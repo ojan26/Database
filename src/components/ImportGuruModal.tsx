@@ -13,6 +13,7 @@ import {
   Briefcase,
 } from 'lucide-react';
 import { formatPhoneNumber } from '../utils/excelData';
+import { formatNamaGuru } from '../utils/guruUtils';
 
 interface ImportGuruModalProps {
   isOpen: boolean;
@@ -256,6 +257,8 @@ export default function ImportGuruModal({
           // 1. Identitas & Biodata
           const rawNo = findKey('no', 'nomor', 'nourut');
           const rawNama = findKey('nama', 'namalengkap', 'namaguru', 'namaptk', 'guru');
+          const rawGelarDepan = findKey('gelardepan', 'gelardpn', 'prefix');
+          const rawGelarBelakang = findKey('gelarbelakang', 'gelarblk', 'gelarblkg', 'suffix');
           const rawNuptk = findKey('nuptk', 'nonuptk');
           const rawJk = findKey('jk', 'jeniskelamin', 'gender', 'kelamin', 'sex', 'lp');
           const rawTempatLahir = findKey('tempatlahir', 'tempat', 'kotalahir');
@@ -354,6 +357,8 @@ export default function ImportGuruModal({
             rowIdx: idx + 2,
             no: rawNo || String(idx + 1),
             nama: cleanNama,
+            gelarDepan: rawGelarDepan,
+            gelarBelakang: rawGelarBelakang,
             nuptk: rawNuptk || '-',
             jenisKelamin: cleanJk,
             jk: cleanJk,
@@ -784,7 +789,7 @@ export default function ImportGuruModal({
                               </span>
                             )}
                           </td>
-                          <td className="py-2 px-3 font-semibold text-slate-900">{r.nama}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-900">{formatNamaGuru(r)}</td>
                           <td className="py-2 px-3 font-mono text-[11px]">{r.nip}</td>
                           <td className="py-2 px-2 text-center font-bold">{r.jenisKelamin}</td>
                           <td className="py-2 px-3">{r.jenisPtk}</td>

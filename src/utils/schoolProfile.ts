@@ -1,8 +1,56 @@
-import { Guru, ProfilSekolah, RombelRingkas, Siswa } from '../types';
+import { Guru, ProfilSekolah, RombelRingkas, SanitasiSekolah, Siswa } from '../types';
 import { DapodikRombel, DapodikSekolah } from '../lib/dapodik';
+import { formatNamaGuru } from './guruUtils';
 
 const PROFILE_STORAGE_KEY = 'edumaster_profil_sekolah';
 const ROMBEL_STORAGE_KEY = 'edumaster_dapodik_rombel';
+const CURRENT_PROFILE_SEED_VERSION = 2;
+
+export function createDefaultSanitasiSekolah(): SanitasiSekolah {
+  return {
+    sumberAir: 'Sumur terlindungi',
+    sumberAirMinum: 'Tidak Ada',
+    kecukupanAirBersih: 'Cukup sepanjang waktu',
+    jambanBerkebutuhanKhusus: 'Ya',
+    tipeJamban: 'Leher angsa (toilet duduk/jongkok)',
+    pembalutCadangan: 'Tidak ada',
+    hariCuciTanganBerkelompok: '5 hari',
+    jumlahTempatCuciTangan: '7',
+    jumlahTempatCuciTanganRusak: '1',
+    sabunAirMengalir: 'Ya',
+    saluranPembuanganAirLimbah: 'Ada saluran pembuangan air limbah ke tangki septik atau IPAL',
+    pernahMengurasTangkiSeptik: 'Tidak/Tidak tahu',
+
+    selokanHindariGenangan: 'Ya',
+    tempatSampahSetiapKelas: 'Ya',
+    tempatSampahTertutupJambanPerempuan: 'Ya',
+    cerminJambanPerempuan: 'Tidak',
+    tpsTertutup: 'Ya',
+    sampahDiangkutRutin: 'Ya',
+    anggaranPemeliharaanSanitasi: 'Ya',
+    kegiatanRutinSiswaSanitasi: 'Ya',
+
+    kemitraanPemda: false,
+    kemitraanSwasta: false,
+    kemitraanPuskesmas: false,
+    kemitraanNonPemerintah: false,
+
+    jambanLayakL: '1',
+    jambanLayakP: '0',
+    jambanLayakBersama: '0',
+    jambanRusakL: '0',
+    jambanRusakP: '0',
+    jambanRusakBersama: '0',
+
+    kie: [
+      { variabel: 'Cuci tangan pakai sabun', guru: true, ruangKelas: true, toilet: true, selasar: false, ruangUks: false, kantin: false },
+      { variabel: 'Kebersihan dan kesehatan', guru: true, ruangKelas: false, toilet: true, selasar: false, ruangUks: false, kantin: false },
+      { variabel: 'Pemeliharaan dan perawatan toilet', guru: true, ruangKelas: false, toilet: false, selasar: false, ruangUks: false, kantin: false },
+      { variabel: 'Keamanan pangan', guru: true, ruangKelas: false, toilet: false, selasar: false, ruangUks: false, kantin: false },
+      { variabel: 'Ayo minum air', guru: true, ruangKelas: false, toilet: false, selasar: false, ruangUks: false, kantin: false },
+    ],
+  };
+}
 
 function todayIsoDate(): string {
   const now = new Date();
@@ -28,34 +76,51 @@ export function createDefaultProfilSekolah(): ProfilSekolah {
     kurikulum: 'Kurikulum Merdeka',
     tahunPelajaran,
     semester,
-    skPendirian: '',
-    tanggalSkPendirian: '',
-    skIzinOperasional: '',
-    tanggalSkIzinOperasional: '',
-    waktuPenyelenggaraan: 'Pagi / 6 hari',
-    mbs: 'Ya',
+    skPendirian: '-',
+    tanggalSkPendirian: '1975-07-01',
+    skIzinOperasional: 'NOMOR 6 TAHUN 2018',
+    tanggalSkIzinOperasional: '2018-07-01',
+    statusKepemilikan: 'Pemerintah Daerah',
+    kebutuhanKhususDilayani: '',
+    waktuPenyelenggaraan: 'Siang/6 hari',
+    bersediaMenerimaBos: 'Ya',
+    sertifikasiIso: 'Belum Bersertifikat',
+    mbs: 'Tidak',
     sumberListrik: 'PLN',
-    aksesInternet: 'Tersedia',
+    dayaListrik: '450',
+    aksesInternet: 'Alfanet',
     luasTanah: '',
 
-    alamatJalan: 'Jl. Raya Lombang Laok',
-    rt: '',
-    rw: '',
+    nomorRekening: '1451000370',
+    namaBank: 'BPD JAWA TIMUR...',
+    cabangBank: 'BPD JAWA TIMUR CABANG BANGKALAN...',
+    rekeningAtasNama: 'UPTDSDNEGERILOMBANGLAOK1...',
+    iuranTahunan: '0',
+    iuranBulanan: '0',
+    namaWajibPajak: 'DINAS PENDIDIKAN KABUPATEN BANGKALAN',
+    npwp: '001176775644000',
+
+    alamatJalan: 'Jl. Asem Manis',
+    rt: '0',
+    rw: '0',
     dusun: 'Lombang Laok',
     desaKelurahan: 'Lombang Laok',
     kecamatan: 'Blega',
-    kabupatenKota: 'Kabupaten Sumenep',
+    kabupatenKota: 'Kabupaten Bangkalan',
     provinsi: 'Jawa Timur',
-    kodePos: '',
-    lintang: '',
-    bujur: '',
+    negara: 'Indonesia',
+    kodePos: '69174',
+    lintang: '-7,1348',
+    bujur: '113,0318',
 
     telepon: '',
     fax: '',
-    email: 'admin@lombanglaok1.sch.id',
+    email: 'sdnlombanglaok1blega@gmail.com',
     website: '',
 
-    instansiInduk: 'Pemerintah Kabupaten Sumenep',
+    sanitasi: createDefaultSanitasiSekolah(),
+
+    instansiInduk: 'Pemerintah Kabupaten Bangkalan',
     dinasPendidikan: 'Dinas Pendidikan',
     namaKepalaSekolah: '',
     nipKepalaSekolah: '',
@@ -65,6 +130,7 @@ export function createDefaultProfilSekolah(): ProfilSekolah {
     tanggalTandaTangan: todayIsoDate(),
 
     sumberData: 'Manual',
+    profileSeedVersion: CURRENT_PROFILE_SEED_VERSION,
   };
 }
 
@@ -76,11 +142,72 @@ export function loadProfilSekolah(): ProfilSekolah {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return fallback;
-    return {
+    const merged: ProfilSekolah = {
       ...fallback,
       ...parsed,
       tanggalTandaTangan: parsed.tanggalTandaTangan || fallback.tanggalTandaTangan,
+      sanitasi: {
+        ...createDefaultSanitasiSekolah(),
+        ...(parsed.sanitasi && typeof parsed.sanitasi === 'object' ? parsed.sanitasi : {}),
+        kie:
+          parsed.sanitasi && Array.isArray(parsed.sanitasi.kie) && parsed.sanitasi.kie.length > 0
+            ? parsed.sanitasi.kie
+            : createDefaultSanitasiSekolah().kie,
+      },
     };
+    const isLegacySeed = (Number(parsed.profileSeedVersion) || 0) < CURRENT_PROFILE_SEED_VERSION;
+    if (merged.sumberData !== 'Dapodik') {
+      if (merged.instansiInduk === 'Pemerintah Kabupaten Sumenep') {
+        merged.instansiInduk = fallback.instansiInduk;
+      }
+      if (merged.kabupatenKota === 'Kabupaten Sumenep') {
+        merged.kabupatenKota = fallback.kabupatenKota;
+      }
+      if (merged.alamatJalan === 'Jl. Raya Lombang Laok') {
+        merged.alamatJalan = fallback.alamatJalan;
+      }
+      if (merged.email === 'admin@lombanglaok1.sch.id') {
+        merged.email = fallback.email;
+      }
+      if (!merged.kodePos) {
+        merged.kodePos = fallback.kodePos;
+      }
+      if (isLegacySeed) {
+        if (!parsed.rt) merged.rt = fallback.rt;
+        if (!parsed.rw) merged.rw = fallback.rw;
+        if (!parsed.lintang) merged.lintang = fallback.lintang;
+        if (!parsed.bujur) merged.bujur = fallback.bujur;
+        if (!parsed.negara) merged.negara = fallback.negara;
+        if (!parsed.skPendirian) merged.skPendirian = fallback.skPendirian;
+        if (!parsed.tanggalSkPendirian) merged.tanggalSkPendirian = fallback.tanggalSkPendirian;
+        if (!parsed.skIzinOperasional) merged.skIzinOperasional = fallback.skIzinOperasional;
+        if (!parsed.tanggalSkIzinOperasional) {
+          merged.tanggalSkIzinOperasional = fallback.tanggalSkIzinOperasional;
+        }
+        if (!parsed.statusKepemilikan) merged.statusKepemilikan = fallback.statusKepemilikan;
+        if (parsed.waktuPenyelenggaraan === 'Pagi / 6 hari' || !parsed.waktuPenyelenggaraan) {
+          merged.waktuPenyelenggaraan = fallback.waktuPenyelenggaraan;
+        }
+        if (!parsed.bersediaMenerimaBos) merged.bersediaMenerimaBos = fallback.bersediaMenerimaBos;
+        if (!parsed.sertifikasiIso) merged.sertifikasiIso = fallback.sertifikasiIso;
+        if (parsed.mbs === 'Ya' || !parsed.mbs) merged.mbs = fallback.mbs;
+        if (!parsed.sumberListrik) merged.sumberListrik = fallback.sumberListrik;
+        if (!parsed.dayaListrik) merged.dayaListrik = fallback.dayaListrik;
+        if (parsed.aksesInternet === 'Tersedia' || !parsed.aksesInternet) {
+          merged.aksesInternet = fallback.aksesInternet;
+        }
+        if (!parsed.nomorRekening) merged.nomorRekening = fallback.nomorRekening;
+        if (!parsed.namaBank) merged.namaBank = fallback.namaBank;
+        if (!parsed.cabangBank) merged.cabangBank = fallback.cabangBank;
+        if (!parsed.rekeningAtasNama) merged.rekeningAtasNama = fallback.rekeningAtasNama;
+        if (!parsed.iuranTahunan) merged.iuranTahunan = fallback.iuranTahunan;
+        if (!parsed.iuranBulanan) merged.iuranBulanan = fallback.iuranBulanan;
+        if (!parsed.namaWajibPajak) merged.namaWajibPajak = fallback.namaWajibPajak;
+        if (!parsed.npwp) merged.npwp = fallback.npwp;
+        merged.profileSeedVersion = CURRENT_PROFILE_SEED_VERSION;
+      }
+    }
+    return merged;
   } catch {
     return fallback;
   }
@@ -274,7 +401,7 @@ export function resolveEffectiveKepalaSekolah(
 
   if (detected) {
     return {
-      nama: detected.nama,
+      nama: formatNamaGuru(detected) || detected.nama,
       nip: detected.nip && detected.nip !== '-' ? detected.nip : '-',
       pangkat: detected.pangkatGolongan || (detected.golongan && detected.golongan !== '-' ? detected.golongan : ''),
       jabatan,
@@ -346,6 +473,31 @@ export function formatFullAddress(profile: ProfilSekolah): string {
   if (profile.provinsi) parts.push(profile.provinsi);
   if (profile.kodePos) parts.push(profile.kodePos);
   return parts.join(', ');
+}
+
+export function formatKopAddress(profile: ProfilSekolah): string {
+  const parts: string[] = [];
+  if (profile.alamatJalan) parts.push(profile.alamatJalan.trim());
+  if (profile.desaKelurahan) {
+    const desa = profile.desaKelurahan.trim();
+    parts.push(/^desa\s+/i.test(desa) || /^kel\.?\s+/i.test(desa) ? desa : `Desa ${desa}`);
+  }
+  if (profile.kecamatan) {
+    const kec = profile.kecamatan.trim();
+    parts.push(/^kec\.?\s+/i.test(kec) ? kec : `Kec. ${kec}`);
+  }
+  if (profile.kabupatenKota) {
+    const kab = profile.kabupatenKota.trim();
+    if (/^kabupaten\s+/i.test(kab)) {
+      parts.push(`Kab. ${kab.replace(/^kabupaten\s+/i, '').trim()}`);
+    } else if (/^kab\.?\s+/i.test(kab)) {
+      parts.push(`Kab. ${kab.replace(/^kab\.?\s+/i, '').trim()}`);
+    } else {
+      parts.push(kab);
+    }
+  }
+  if (profile.kodePos) parts.push(profile.kodePos.trim());
+  return parts.join(' ');
 }
 
 export function validateProfilSekolah(profile: ProfilSekolah): string | null {

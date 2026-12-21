@@ -19,10 +19,12 @@ import {
   buildRombelSummaryFromSiswa,
   detectKepalaSekolah,
   formatFullAddress,
+  formatKopAddress,
   formatTanggalIndonesia,
   resolveEffectiveKepalaSekolah,
   validateProfilSekolah,
 } from '../utils/schoolProfile';
+import { formatNamaGuru } from '../utils/guruUtils';
 
 interface ProfilSekolahViewProps {
   profile: ProfilSekolah;
@@ -34,7 +36,36 @@ interface ProfilSekolahViewProps {
   onNavigateToDapodik?: () => void;
 }
 
-const logoIcon = '/ICON.png';
+const logoKop = '/logo-bangkalan.png';
+
+function loadImageAsDataUrl(url: string): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        resolve({
+          dataUrl: canvas.toDataURL('image/png'),
+          width: canvas.width,
+          height: canvas.height,
+        });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
 
 export default function ProfilSekolahView({
   profile,
@@ -50,6 +81,8 @@ export default function ProfilSekolahView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [includeRombelInPrint, setIncludeRombelInPrint] = useState(true);
+  const [includeSanitasiInPrint, setIncludeSanitasiInPrint] = useState(true);
+  const [includeGuruInPrint, setIncludeGuruInPrint] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const canEdit = currentUserRole !== 'Guru';
@@ -58,6 +91,18 @@ export default function ProfilSekolahView({
     () => guruList.filter((g) => (g.statusKeaktifan || 'Aktif') === 'Aktif'),
     [guruList]
   );
+
+  const sortedGuruForProfile = useMemo(() => {
+    const isPrincipal = (g: Guru) =>
+      /kepala\s*sekolah/i.test(g.jenisPtk || '') ||
+      /kepala\s*sekolah|plt\.?\s*ks/i.test(g.tugasTambahan || '');
+    return [...guruAktifList].sort((a, b) => {
+      const pa = isPrincipal(a) ? 0 : 1;
+      const pb = isPrincipal(b) ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' });
+    });
+  }, [guruAktifList]);
 
   const guruAktifCount = guruAktifList.length;
   const siswaCount = siswaList.length;
@@ -87,6 +132,7 @@ export default function ProfilSekolahView({
     [activeProfile, guruList]
   );
 
+  const kopAddress = useMemo(() => formatKopAddress(activeProfile), [activeProfile]);
   const fullAddress = useMemo(() => formatFullAddress(activeProfile), [activeProfile]);
   const tanggalTtdFormatted = useMemo(
     () => formatTanggalIndonesia(activeProfile.tanggalTandaTangan),
@@ -118,7 +164,7 @@ export default function ProfilSekolahView({
     setErrorMsg(null);
     setDraft((prev) => ({
       ...prev,
-      namaKepalaSekolah: detectedPrincipal.nama,
+      namaKepalaSekolah: formatNamaGuru(detectedPrincipal) || detectedPrincipal.nama,
       nipKepalaSekolah:
         detectedPrincipal.nip && detectedPrincipal.nip !== '-' ? detectedPrincipal.nip : '',
       pangkatKepalaSekolah:
@@ -155,7 +201,7 @@ export default function ProfilSekolahView({
     window.print();
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     setIsExportingPdf(true);
     try {
       const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -163,36 +209,57 @@ export default function ProfilSekolahView({
       const pageHeight = doc.internal.pageSize.getHeight();
       const marginX = 16;
 
-      // Kop Surat Resmi
+      // Kop Surat Resmi (sesuai contoh resmi Kabupaten Bangkalan)
+      const kopLogoData = await loadImageAsDataUrl(logoKop);
+      const logoAreaW = 24;
+      const textCenterX = kopLogoData ? (marginX + logoAreaW + (pageWidth - marginX)) / 2 : pageWidth / 2;
+
+      if (kopLogoData) {
+        const targetH = 22;
+        const ratio = kopLogoData.height > 0 ? kopLogoData.width / kopLogoData.height : 0.84;
+        const targetW = targetH * ratio;
+        doc.addImage(kopLogoData.dataUrl, 'PNG', marginX + 2, 11.5, targetW, targetH);
+      }
+
+      doc.setTextColor(0, 0, 0);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(12);
+      doc.text((profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN').toUpperCase(), textCenterX, 15.5, {
+        align: 'center',
+      });
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.text((profile.instansiInduk || 'PEMERINTAH KABUPATEN').toUpperCase(), pageWidth / 2, 16, {
+      doc.setFontSize(15);
+      doc.text((profile.dinasPendidikan || 'DINAS PENDIDIKAN').toUpperCase(), textCenterX, 21.5, {
         align: 'center',
       });
-      doc.text((profile.dinasPendidikan || 'DINAS PENDIDIKAN').toUpperCase(), pageWidth / 2, 21, {
-        align: 'center',
-      });
-      doc.setFontSize(14);
-      doc.text((profile.namaSekolah || 'NAMA SEKOLAH').toUpperCase(), pageWidth / 2, 27, {
+      doc.setFontSize(13.5);
+      doc.text((profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1').toUpperCase(), textCenterX, 27, {
         align: 'center',
       });
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
-      const subLine = [
-        fullAddress,
+      doc.setFontSize(9);
+      const maxTextWidth = pageWidth - marginX * 2 - (kopLogoData ? logoAreaW : 0);
+      const addressLine = [
+        kopAddress || fullAddress || '-',
         profile.telepon ? `Telp. ${profile.telepon}` : '',
-        profile.email ? `Email: ${profile.email}` : '',
       ]
         .filter(Boolean)
-        .join('  ·  ');
-      const wrappedSub = doc.splitTextToSize(subLine || '-', pageWidth - marginX * 2);
-      doc.text(wrappedSub, pageWidth / 2, 32, { align: 'center' });
+        .join('  ');
+      const wrappedAddress = doc.splitTextToSize(addressLine, maxTextWidth);
+      doc.text(wrappedAddress, textCenterX, 31.5, { align: 'center' });
 
-      const lineY = 32 + wrappedSub.length * 4 + 1;
-      doc.setLineWidth(0.8);
+      let nextY = 31.5 + wrappedAddress.length * 4;
+      if (profile.email) {
+        doc.text(`Pos-el : ${profile.email}`, textCenterX, nextY, { align: 'center' });
+        nextY += 3.5;
+      }
+
+      const lineY = Math.max(nextY, 37.5);
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(1.0);
       doc.line(marginX, lineY, pageWidth - marginX, lineY);
-      doc.setLineWidth(0.25);
-      doc.line(marginX, lineY + 1.2, pageWidth - marginX, lineY + 1.2);
+      doc.setLineWidth(0.35);
+      doc.line(marginX, lineY + 1.3, pageWidth - marginX, lineY + 1.3);
 
       // Judul Dokumen
       doc.setFont('helvetica', 'bold');
@@ -217,15 +284,20 @@ export default function ProfilSekolahView({
         body: [
           ['Nama Sekolah', profile.namaSekolah || '-'],
           ['NPSN / NSS', `${profile.npsn || '-'} / ${profile.nss || '-'}`],
-          ['Bentuk Pendidikan / Status', `${profile.bentukPendidikan || '-'} / ${profile.statusSekolah || '-'}`],
-          ['Akreditasi', profile.akreditasi || '-'],
-          ['Kurikulum', profile.kurikulum || '-'],
+          ['Jenjang Pendidikan / Status', `${profile.bentukPendidikan || '-'} / ${profile.statusSekolah || '-'}`],
+          ['Status Kepemilikan', profile.statusKepemilikan || '-'],
+          ['Akreditasi / Kurikulum', `${profile.akreditasi || '-'} / ${profile.kurikulum || '-'}`],
           ['Tahun Pelajaran / Semester', `${profile.tahunPelajaran || '-'} (${profile.semester || '-'})`],
           ['SK Pendirian Sekolah', `${profile.skPendirian || '-'}${profile.tanggalSkPendirian ? ` (Tgl. ${formatTanggalIndonesia(profile.tanggalSkPendirian)})` : ''}`],
           ['SK Izin Operasional', `${profile.skIzinOperasional || '-'}${profile.tanggalSkIzinOperasional ? ` (Tgl. ${formatTanggalIndonesia(profile.tanggalSkIzinOperasional)})` : ''}`],
+          ['Kebutuhan Khusus Dilayani', profile.kebutuhanKhususDilayani || '-'],
           ['Waktu Penyelenggaraan / MBS', `${profile.waktuPenyelenggaraan || '-'} / MBS: ${profile.mbs || '-'}`],
-          ['Sumber Listrik / Internet', `${profile.sumberListrik || '-'} / ${profile.aksesInternet || '-'}`],
-          ['Luas Tanah', profile.luasTanah || '-'],
+          ['Bersedia Menerima BOS / ISO', `${profile.bersediaMenerimaBos || '-'} / ${profile.sertifikasiIso || '-'}`],
+          [
+            'Sumber & Daya Listrik',
+            `${profile.sumberListrik || '-'}${profile.dayaListrik ? ` (${profile.dayaListrik} watt)` : ''}`,
+          ],
+          ['Akses Internet / Luas Tanah', `${profile.aksesInternet || '-'} / ${profile.luasTanah || '-'}`],
         ],
         theme: 'grid',
         headStyles: { fillColor: [23, 70, 158], textColor: 255, fontSize: 8.5, fontStyle: 'bold' },
@@ -242,11 +314,11 @@ export default function ProfilSekolahView({
         head: [['2. ALAMAT, LOKASI & KONTAK', '']],
         body: [
           ['Alamat Jalan', profile.alamatJalan || '-'],
-          ['RT / RW / Dusun', `RT ${profile.rt || '-'} / RW ${profile.rw || '-'}  ·  ${profile.dusun || '-'}`],
+          ['RT / RW / Dusun', `RT ${profile.rt || '0'} / RW ${profile.rw || '0'}  ·  ${profile.dusun || '-'}`],
           ['Desa / Kelurahan', profile.desaKelurahan || '-'],
           ['Kecamatan', profile.kecamatan || '-'],
           ['Kabupaten / Kota', profile.kabupatenKota || '-'],
-          ['Provinsi / Kode Pos', `${profile.provinsi || '-'} / ${profile.kodePos || '-'}`],
+          ['Provinsi / Negara / Kode Pos', `${profile.provinsi || '-'} / ${profile.negara || 'Indonesia'} / ${profile.kodePos || '-'}`],
           [
             'Koordinat (Lintang, Bujur)',
             profile.lintang || profile.bujur
@@ -264,11 +336,111 @@ export default function ProfilSekolahView({
 
       cursorY = (doc as any).lastAutoTable.finalY + 5;
 
-      // Tabel 3: Rekapitulasi Sumber Daya
+      // Tabel 3: Data Pelengkap, Rekening & Perpajakan
       autoTable(doc, {
         startY: cursorY,
         margin: { left: marginX, right: marginX },
-        head: [['3. REKAPITULASI PESERTA DIDIK & PTK', '']],
+        head: [['3. DATA PELENGKAP, REKENING & PERPAJAKAN', '']],
+        body: [
+          ['Nomor Rekening', profile.nomorRekening || '-'],
+          ['Nama Bank', profile.namaBank || '-'],
+          ['Cabang KCP / Unit', profile.cabangBank || '-'],
+          ['Rekening Atas Nama', profile.rekeningAtasNama || '-'],
+          ['Iuran Tahunan / Bulanan', `${profile.iuranTahunan ?? '0'} / ${profile.iuranBulanan ?? '0'}`],
+          ['Nama Wajib Pajak', profile.namaWajibPajak || '-'],
+          ['NPWP', profile.npwp || '-'],
+        ],
+        theme: 'grid',
+        headStyles: { fillColor: [23, 70, 158], textColor: 255, fontSize: 8.5, fontStyle: 'bold' },
+        bodyStyles: { fontSize: 8.5, textColor: [30, 41, 59], cellPadding: 2.2 },
+        columnStyles: { 0: { fontStyle: 'bold', cellWidth: 62, fillColor: [248, 250, 252] } },
+      });
+
+      cursorY = (doc as any).lastAutoTable.finalY + 5;
+
+      // Tabel 4: Sanitasi Sekolah (Optional)
+      if (includeSanitasiInPrint && profile.sanitasi) {
+        const san = profile.sanitasi;
+        const kemitraanLabels = [
+          san.kemitraanPemda ? 'Pemerintah daerah' : '',
+          san.kemitraanSwasta ? 'Perusahaan swasta' : '',
+          san.kemitraanPuskesmas ? 'Puskesmas' : '',
+          san.kemitraanNonPemerintah ? 'Lembaga non-pemerintah' : '',
+        ].filter(Boolean);
+
+        autoTable(doc, {
+          startY: cursorY,
+          margin: { left: marginX, right: marginX },
+          head: [['4. DATA SANITASI SEKOLAH (SDG & UKS)', '']],
+          body: [
+            ['Sumber Air / Air Minum', `${san.sumberAir || '-'} / ${san.sumberAirMinum || '-'}`],
+            ['Kecukupan Air Bersih', san.kecukupanAirBersih || '-'],
+            ['Jamban Siswa Berkebutuhan Khusus', san.jambanBerkebutuhanKhusus || '-'],
+            ['Tipe Jamban', san.tipeJamban || '-'],
+            ['Pembalut Cadangan', san.pembalutCadangan || '-'],
+            ['Cuci Tangan Berkelompok / Minggu', san.hariCuciTanganBerkelompok || '-'],
+            ['Tempat Cuci Tangan (Total / Rusak)', `${san.jumlahTempatCuciTangan || '0'} / ${san.jumlahTempatCuciTanganRusak || '0'}`],
+            ['Sabun & Air Mengalir', san.sabunAirMengalir || '-'],
+            ['Saluran Pembuangan Air Limbah', san.saluranPembuanganAirLimbah || '-'],
+            ['Pengurasan Tangki Septik (3–5 Thn)', san.pernahMengurasTangkiSeptik || '-'],
+            ['Selokan Hindari Genangan Air', san.selokanHindariGenangan || '-'],
+            ['Tempat Sampah Setiap Ruang Kelas', san.tempatSampahSetiapKelas || '-'],
+            ['Tempat Sampah Tertutup Jamban P', san.tempatSampahTertutupJambanPerempuan || '-'],
+            ['Cermin Jamban Perempuan', san.cerminJambanPerempuan || '-'],
+            ['TPS Tertutup / Diangkut Rutin', `${san.tpsTertutup || '-'} / ${san.sampahDiangkutRutin || '-'}`],
+            ['Anggaran Pemeliharaan / Pelibatan Siswa', `${san.anggaranPemeliharaanSanitasi || '-'} / ${san.kegiatanRutinSiswaSanitasi || '-'}`],
+            ['Kemitraan Sanitasi', kemitraanLabels.length > 0 ? kemitraanLabels.join(', ') : '-'],
+            [
+              'Jamban Dapat Digunakan (L / P / Bersama)',
+              `${san.jambanLayakL || '0'} / ${san.jambanLayakP || '0'} / ${san.jambanLayakBersama || '0'}`,
+            ],
+            [
+              'Jamban Tidak Dapat Digunakan (L / P / Bersama)',
+              `${san.jambanRusakL || '0'} / ${san.jambanRusakP || '0'} / ${san.jambanRusakBersama || '0'}`,
+            ],
+          ],
+          theme: 'grid',
+          headStyles: { fillColor: [23, 70, 158], textColor: 255, fontSize: 8.5, fontStyle: 'bold' },
+          bodyStyles: { fontSize: 8, textColor: [30, 41, 59], cellPadding: 2 },
+          columnStyles: { 0: { fontStyle: 'bold', cellWidth: 74, fillColor: [248, 250, 252] } },
+        });
+        cursorY = (doc as any).lastAutoTable.finalY + 5;
+
+        if (Array.isArray(san.kie) && san.kie.length > 0) {
+          autoTable(doc, {
+            startY: cursorY,
+            margin: { left: marginX, right: marginX },
+            head: [['Variabel KIE Sanitasi', 'Guru', 'R. Kelas', 'Toilet', 'Selasar', 'R. UKS', 'Kantin']],
+            body: san.kie.map((row) => [
+              row.variabel,
+              row.guru ? 'v' : '',
+              row.ruangKelas ? 'v' : '',
+              row.toilet ? 'v' : '',
+              row.selasar ? 'v' : '',
+              row.ruangUks ? 'v' : '',
+              row.kantin ? 'v' : '',
+            ]),
+            theme: 'grid',
+            headStyles: { fillColor: [23, 70, 158], textColor: 255, fontSize: 7.5, fontStyle: 'bold' },
+            bodyStyles: { fontSize: 7.5, textColor: [30, 41, 59], cellPadding: 1.8 },
+            columnStyles: {
+              1: { halign: 'center', cellWidth: 16 },
+              2: { halign: 'center', cellWidth: 16 },
+              3: { halign: 'center', cellWidth: 16 },
+              4: { halign: 'center', cellWidth: 16 },
+              5: { halign: 'center', cellWidth: 16 },
+              6: { halign: 'center', cellWidth: 16 },
+            },
+          });
+          cursorY = (doc as any).lastAutoTable.finalY + 5;
+        }
+      }
+
+      // Tabel 5: Rekapitulasi Sumber Daya
+      autoTable(doc, {
+        startY: cursorY,
+        margin: { left: marginX, right: marginX },
+        head: [['5. REKAPITULASI PESERTA DIDIK & PTK', '']],
         body: [
           ['Total Peserta Didik', `${siswaCount} siswa (Laki-laki: ${siswaLaki}, Perempuan: ${siswaPerempuan})`],
           ['Total Guru & Tendik Aktif', `${guruAktifCount} orang`],
@@ -283,7 +455,7 @@ export default function ProfilSekolahView({
 
       cursorY = (doc as any).lastAutoTable.finalY + 5;
 
-      // Tabel 4: Rombel (Optional)
+      // Tabel 6: Rombel (Optional)
       if (includeRombelInPrint && effectiveRombel.length > 0) {
         autoTable(doc, {
           startY: cursorY,
@@ -305,9 +477,48 @@ export default function ProfilSekolahView({
             5: { halign: 'center', cellWidth: 20 },
           },
         });
-        cursorY = (doc as any).lastAutoTable.finalY + 8;
+        cursorY = (doc as any).lastAutoTable.finalY + 6;
       } else {
         cursorY += 4;
+      }
+
+      // Tabel 7: Daftar Guru & Tenaga Kependidikan (Optional)
+      if (includeGuruInPrint && sortedGuruForProfile.length > 0) {
+        autoTable(doc, {
+          startY: cursorY,
+          margin: { left: marginX, right: marginX },
+          head: [
+            [
+              {
+                content: `6. DAFTAR GURU & TENAGA KEPENDIDIKAN AKTIF (${sortedGuruForProfile.length} Orang)`,
+                colSpan: 7,
+              },
+            ],
+            ['No', 'Nama', 'JK', 'NIP / NUPTK', 'Status', 'Jenis PTK', 'Pangkat / Gol.'],
+          ],
+          body: sortedGuruForProfile.map((g, i) => [
+            String(i + 1),
+            formatNamaGuru(g) || '-',
+            g.jenisKelamin || '-',
+            g.nip && g.nip !== '-' ? g.nip : g.nuptk && g.nuptk !== '-' ? g.nuptk : '-',
+            g.statusKepegawaian || g.status || '-',
+            g.tugasTambahan && g.tugasTambahan !== '-' && g.tugasTambahan !== g.jenisPtk
+              ? `${g.jenisPtk || '-'} (${g.tugasTambahan})`
+              : g.jenisPtk || '-',
+            g.pangkatGolongan || g.golongan || '-',
+          ]),
+          theme: 'grid',
+          headStyles: { fillColor: [23, 70, 158], textColor: 255, fontSize: 7.5, fontStyle: 'bold' },
+          bodyStyles: { fontSize: 7.5, textColor: [30, 41, 59], cellPadding: 1.9 },
+          columnStyles: {
+            0: { halign: 'center', cellWidth: 9 },
+            2: { halign: 'center', cellWidth: 8 },
+            3: { cellWidth: 32 },
+            4: { cellWidth: 22 },
+            6: { cellWidth: 24 },
+          },
+        });
+        cursorY = (doc as any).lastAutoTable.finalY + 8;
       }
 
       // Automatic Form TTD Kepala Sekolah (ensure it fits on page)
@@ -368,8 +579,9 @@ export default function ProfilSekolahView({
     { label: 'Nama Sekolah', value: activeProfile.namaSekolah || '-' },
     { label: 'NPSN', value: activeProfile.npsn || '-', mono: true },
     { label: 'NSS', value: activeProfile.nss || '-', mono: true },
-    { label: 'Bentuk Pendidikan', value: activeProfile.bentukPendidikan || '-' },
+    { label: 'Jenjang Pendidikan', value: activeProfile.bentukPendidikan || '-' },
     { label: 'Status Sekolah', value: activeProfile.statusSekolah || '-' },
+    { label: 'Status Kepemilikan', value: activeProfile.statusKepemilikan || '-' },
     { label: 'Akreditasi', value: activeProfile.akreditasi || '-' },
     { label: 'Kurikulum', value: activeProfile.kurikulum || '-' },
     {
@@ -380,6 +592,8 @@ export default function ProfilSekolahView({
       label: 'SK Pendirian Sekolah',
       value: activeProfile.skPendirian
         ? `${activeProfile.skPendirian}${activeProfile.tanggalSkPendirian ? ` · Tgl. ${formatTanggalIndonesia(activeProfile.tanggalSkPendirian)}` : ''}`
+        : activeProfile.tanggalSkPendirian
+        ? `Tgl. ${formatTanggalIndonesia(activeProfile.tanggalSkPendirian)}`
         : '-',
     },
     {
@@ -388,29 +602,44 @@ export default function ProfilSekolahView({
         ? `${activeProfile.skIzinOperasional}${activeProfile.tanggalSkIzinOperasional ? ` · Tgl. ${formatTanggalIndonesia(activeProfile.tanggalSkIzinOperasional)}` : ''}`
         : '-',
     },
+    { label: 'Kebutuhan Khusus Dilayani', value: activeProfile.kebutuhanKhususDilayani || '-' },
     { label: 'Waktu Penyelenggaraan', value: activeProfile.waktuPenyelenggaraan || '-' },
-    { label: 'Sumber Listrik / Internet', value: `${activeProfile.sumberListrik || '-'} · ${activeProfile.aksesInternet || '-'}` },
-    { label: 'Luas Tanah', value: activeProfile.luasTanah || '-' },
+    { label: 'Bersedia Menerima BOS', value: activeProfile.bersediaMenerimaBos || '-' },
+    { label: 'Sertifikasi ISO', value: activeProfile.sertifikasiIso || '-' },
     { label: 'Penyelenggaraan MBS', value: activeProfile.mbs || '-' },
+    {
+      label: 'Sumber & Daya Listrik',
+      value: `${activeProfile.sumberListrik || '-'}${activeProfile.dayaListrik ? ` · ${activeProfile.dayaListrik} watt` : ''}`,
+    },
+    { label: 'Akses Internet', value: activeProfile.aksesInternet || '-' },
+  ];
+
+  const pelengkapRows: { label: string; value: string; mono?: boolean }[] = [
+    { label: 'Nomor Rekening', value: activeProfile.nomorRekening || '-', mono: true },
+    { label: 'Nama Bank', value: activeProfile.namaBank || '-' },
+    { label: 'Cabang KCP / Unit', value: activeProfile.cabangBank || '-' },
+    { label: 'Rekening Atas Nama', value: activeProfile.rekeningAtasNama || '-' },
+    { label: 'Iuran Tahunan', value: activeProfile.iuranTahunan ?? '0', mono: true },
+    { label: 'Iuran Bulanan', value: activeProfile.iuranBulanan ?? '0', mono: true },
+    { label: 'Nama Wajib Pajak', value: activeProfile.namaWajibPajak || '-' },
+    { label: 'NPWP', value: activeProfile.npwp || '-', mono: true },
   ];
 
   const alamatRows: { label: string; value: string; mono?: boolean }[] = [
     { label: 'Alamat Jalan', value: activeProfile.alamatJalan || '-' },
     {
       label: 'RT / RW',
-      value:
-        activeProfile.rt || activeProfile.rw
-          ? `RT ${activeProfile.rt || '-'} / RW ${activeProfile.rw || '-'}`
-          : '-',
+      value: `RT ${activeProfile.rt || '0'} / RW ${activeProfile.rw || '0'}`,
     },
     { label: 'Dusun', value: activeProfile.dusun || '-' },
     { label: 'Desa / Kelurahan', value: activeProfile.desaKelurahan || '-' },
     { label: 'Kecamatan', value: activeProfile.kecamatan || '-' },
     { label: 'Kabupaten / Kota', value: activeProfile.kabupatenKota || '-' },
     { label: 'Provinsi', value: activeProfile.provinsi || '-' },
+    { label: 'Negara', value: activeProfile.negara || 'Indonesia' },
     { label: 'Kode Pos', value: activeProfile.kodePos || '-', mono: true },
     {
-      label: 'Koordinat',
+      label: 'Koordinat (Lintang, Bujur)',
       value:
         activeProfile.lintang || activeProfile.bujur
           ? `${activeProfile.lintang || '-'}, ${activeProfile.bujur || '-'}`
@@ -421,6 +650,37 @@ export default function ProfilSekolahView({
     { label: 'Email Sekolah', value: activeProfile.email || '-' },
     { label: 'Website', value: activeProfile.website || '-' },
   ];
+
+  const sanitasi = activeProfile.sanitasi;
+  const sanitasiSdgRows: { label: string; value: string }[] = sanitasi
+    ? [
+        { label: 'Sumber air', value: sanitasi.sumberAir || '-' },
+        { label: 'Sumber air minum', value: sanitasi.sumberAirMinum || '-' },
+        { label: 'Kecukupan air bersih', value: sanitasi.kecukupanAirBersih || '-' },
+        { label: 'Jamban berkebutuhan khusus', value: sanitasi.jambanBerkebutuhanKhusus || '-' },
+        { label: 'Tipe jamban', value: sanitasi.tipeJamban || '-' },
+        { label: 'Pembalut cadangan', value: sanitasi.pembalutCadangan || '-' },
+        { label: 'Cuci tangan berkelompok', value: sanitasi.hariCuciTanganBerkelompok || '-' },
+        { label: 'Jumlah tempat cuci tangan', value: sanitasi.jumlahTempatCuciTangan || '0' },
+        { label: 'Tempat cuci tangan rusak', value: sanitasi.jumlahTempatCuciTanganRusak || '0' },
+        { label: 'Sabun & air mengalir', value: sanitasi.sabunAirMengalir || '-' },
+        { label: 'Saluran pembuangan air limbah', value: sanitasi.saluranPembuanganAirLimbah || '-' },
+        { label: 'Kuras tangki septik (3–5 thn)', value: sanitasi.pernahMengurasTangkiSeptik || '-' },
+      ]
+    : [];
+
+  const sanitasiUksRows: { label: string; value: string }[] = sanitasi
+    ? [
+        { label: 'Selokan hindari genangan air', value: sanitasi.selokanHindariGenangan || '-' },
+        { label: 'Tempat sampah tiap ruang kelas', value: sanitasi.tempatSampahSetiapKelas || '-' },
+        { label: 'Tempat sampah tertutup jamban P', value: sanitasi.tempatSampahTertutupJambanPerempuan || '-' },
+        { label: 'Cermin di jamban perempuan', value: sanitasi.cerminJambanPerempuan || '-' },
+        { label: 'TPS tertutup', value: sanitasi.tpsTertutup || '-' },
+        { label: 'Sampah TPS diangkut rutin', value: sanitasi.sampahDiangkutRutin || '-' },
+        { label: 'Anggaran pemeliharaan sanitasi', value: sanitasi.anggaranPemeliharaanSanitasi || '-' },
+        { label: 'Kegiatan rutin siswa sanitasi', value: sanitasi.kegiatanRutinSiswaSanitasi || '-' },
+      ]
+    : [];
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto" id="profil-sekolah-view">
@@ -511,15 +771,35 @@ export default function ProfilSekolahView({
           <span>
             Form tanda tangan Kepala Sekolah ditambahkan otomatis di bagian bawah dokumen cetak dan PDF.
           </span>
-          <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={includeRombelInPrint}
-              onChange={(e) => setIncludeRombelInPrint(e.target.checked)}
-              className="rounded border-slate-300 text-[#17469e] focus:ring-[#17469e]"
-            />
-            <span>Sertakan tabel rombongan belajar saat cetak</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeSanitasiInPrint}
+                onChange={(e) => setIncludeSanitasiInPrint(e.target.checked)}
+                className="rounded border-slate-300 text-[#17469e] focus:ring-[#17469e]"
+              />
+              <span>Sertakan data sanitasi</span>
+            </label>
+            <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeRombelInPrint}
+                onChange={(e) => setIncludeRombelInPrint(e.target.checked)}
+                className="rounded border-slate-300 text-[#17469e] focus:ring-[#17469e]"
+              />
+              <span>Sertakan tabel rombel</span>
+            </label>
+            <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeGuruInPrint}
+                onChange={(e) => setIncludeGuruInPrint(e.target.checked)}
+                className="rounded border-slate-300 text-[#17469e] focus:ring-[#17469e]"
+              />
+              <span>Sertakan daftar guru</span>
+            </label>
+          </div>
         </div>
       )}
 
@@ -953,11 +1233,156 @@ export default function ProfilSekolahView({
             </div>
           </fieldset>
 
-          {/* Section 3: Kop Surat & Form TTD Kepala Sekolah */}
+          {/* Section 3: Data Pelengkap, Rekening & Perpajakan */}
+          <fieldset className="space-y-4 pt-6 border-t border-slate-100">
+            <legend className="text-sm font-bold text-slate-900">
+              3. Data Pelengkap, Periodik, Rekening &amp; Perpajakan
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="pf-kepemilikan" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Status Kepemilikan
+                </label>
+                <input
+                  id="pf-kepemilikan"
+                  type="text"
+                  value={draft.statusKepemilikan || ''}
+                  onChange={(e) => updateField('statusKepemilikan', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div>
+                <label htmlFor="pf-bos" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Bersedia Menerima BOS?
+                </label>
+                <select
+                  id="pf-bos"
+                  value={draft.bersediaMenerimaBos || 'Ya'}
+                  onChange={(e) => updateField('bersediaMenerimaBos', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                >
+                  <option value="Ya">Ya</option>
+                  <option value="Tidak">Tidak</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="pf-iso" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Sertifikasi ISO
+                </label>
+                <input
+                  id="pf-iso"
+                  type="text"
+                  value={draft.sertifikasiIso || ''}
+                  onChange={(e) => updateField('sertifikasiIso', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div>
+                <label htmlFor="pf-mbs" className="block text-xs font-semibold text-slate-700 mb-1">
+                  MBS
+                </label>
+                <select
+                  id="pf-mbs"
+                  value={draft.mbs || 'Tidak'}
+                  onChange={(e) => updateField('mbs', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                >
+                  <option value="Ya">Ya</option>
+                  <option value="Tidak">Tidak</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="pf-daya" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Total Daya Listrik (watt)
+                </label>
+                <input
+                  id="pf-daya"
+                  type="text"
+                  value={draft.dayaListrik || ''}
+                  onChange={(e) => updateField('dayaListrik', e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div>
+                <label htmlFor="pf-norek" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nomor Rekening
+                </label>
+                <input
+                  id="pf-norek"
+                  type="text"
+                  value={draft.nomorRekening || ''}
+                  onChange={(e) => updateField('nomorRekening', e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div>
+                <label htmlFor="pf-bank" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nama Bank
+                </label>
+                <input
+                  id="pf-bank"
+                  type="text"
+                  value={draft.namaBank || ''}
+                  onChange={(e) => updateField('namaBank', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="pf-cabang" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Cabang KCP / Unit
+                </label>
+                <input
+                  id="pf-cabang"
+                  type="text"
+                  value={draft.cabangBank || ''}
+                  onChange={(e) => updateField('cabangBank', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="pf-rek-an" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Rekening Atas Nama
+                </label>
+                <input
+                  id="pf-rek-an"
+                  type="text"
+                  value={draft.rekeningAtasNama || ''}
+                  onChange={(e) => updateField('rekeningAtasNama', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div>
+                <label htmlFor="pf-npwp" className="block text-xs font-semibold text-slate-700 mb-1">
+                  NPWP
+                </label>
+                <input
+                  id="pf-npwp"
+                  type="text"
+                  value={draft.npwp || ''}
+                  onChange={(e) => updateField('npwp', e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="pf-wp" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nama Wajib Pajak
+                </label>
+                <input
+                  id="pf-wp"
+                  type="text"
+                  value={draft.namaWajibPajak || ''}
+                  onChange={(e) => updateField('namaWajibPajak', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+            </div>
+          </fieldset>
+
+          {/* Section 4: Kop Surat & Form TTD Kepala Sekolah */}
           <fieldset className="space-y-4 pt-6 border-t border-slate-100">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <legend className="text-sm font-bold text-slate-900">
-                3. Kop Surat &amp; Form TTD Kepala Sekolah
+                4. Kop Surat &amp; Form TTD Kepala Sekolah
               </legend>
               {detectedPrincipal && (
                 <button
@@ -1097,30 +1522,40 @@ export default function ProfilSekolahView({
           className="bg-white border border-[#dce6f5] rounded-2xl shadow-[0_2px_12px_rgba(21,65,146,0.04)] p-6 sm:p-10 print:border-0 print:shadow-none print:rounded-none print:p-0 space-y-7 text-slate-900"
         >
           {/* Kop Surat Resmi */}
-          <header className="flex items-center gap-4 pb-4 border-b-4 border-double border-slate-900">
-            <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-slate-200 bg-white flex items-center justify-center print:w-16 print:h-16">
-              <img
-                src={logoIcon}
-                alt={`Logo ${activeProfile.namaSekolah}`}
-                className="w-full h-full object-cover"
-                referrerPolicy="no-referrer"
-              />
+          <header className="pb-2 text-black font-[Arial,Helvetica,sans-serif]">
+            <div className="flex items-center gap-3 sm:gap-5 px-1 sm:px-3">
+              <div className="w-[74px] h-[88px] sm:w-[86px] sm:h-[102px] shrink-0 flex items-center justify-center bg-white print:w-[82px] print:h-[98px]">
+                <img
+                  src={logoKop}
+                  alt={`Logo ${activeProfile.instansiInduk || 'Kabupaten Bangkalan'}`}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="flex-1 text-center leading-tight">
+                <p className="text-[13px] sm:text-[17px] font-normal tracking-[0.02em] text-black uppercase print:text-[15px]">
+                  {activeProfile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN'}
+                </p>
+                <p className="text-[17px] sm:text-[22px] font-bold tracking-[0.02em] text-black uppercase mt-0.5 print:text-[20px]">
+                  {activeProfile.dinasPendidikan || 'DINAS PENDIDIKAN'}
+                </p>
+                <h1 className="text-[15px] sm:text-[20px] font-bold tracking-[0.015em] text-black uppercase mt-0.5 print:text-[17.5px]">
+                  {activeProfile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1'}
+                </h1>
+                <p className="text-[11px] sm:text-[13px] font-normal text-black mt-1 leading-snug print:text-[11.5px]">
+                  {kopAddress || fullAddress || '-'}
+                  {activeProfile.telepon ? ` Telp. ${activeProfile.telepon}` : ''}
+                </p>
+                {activeProfile.email && (
+                  <p className="text-[11px] sm:text-[13px] font-normal text-black leading-snug print:text-[11.5px]">
+                    Pos-el : {activeProfile.email}
+                  </p>
+                )}
+              </div>
             </div>
-            <div className="flex-1 text-center pr-0 sm:pr-16">
-              <p className="text-xs font-bold tracking-wide text-slate-800 uppercase">
-                {activeProfile.instansiInduk || 'Pemerintah Kabupaten'}
-              </p>
-              <p className="text-xs font-bold tracking-wide text-slate-800 uppercase">
-                {activeProfile.dinasPendidikan || 'Dinas Pendidikan'}
-              </p>
-              <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 uppercase mt-0.5">
-                {activeProfile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1'}
-              </h1>
-              <p className="text-[11px] text-slate-600 mt-1 leading-snug">
-                {fullAddress || '-'}
-                {activeProfile.telepon ? ` · Telp. ${activeProfile.telepon}` : ''}
-                {activeProfile.email ? ` · Email: ${activeProfile.email}` : ''}
-              </p>
+            {/* Garis Ganda Resmi (tebal atas, tipis bawah — pakai border agar selalu tercetak) */}
+            <div className="mt-2.5 space-y-[2.5px] w-full print:block">
+              <div className="w-full h-0 border-t-[3.5px] border-black" />
+              <div className="w-full h-0 border-t border-black" />
             </div>
           </header>
 
@@ -1178,7 +1613,7 @@ export default function ProfilSekolahView({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
               <table className="w-full text-xs border-collapse">
                 <tbody>
-                  {identitasRows.slice(0, 7).map((row) => (
+                  {identitasRows.slice(0, 9).map((row) => (
                     <tr key={row.label} className="border-b border-slate-100">
                       <td className="py-2 pr-3 text-slate-500 w-44 align-top">{row.label}</td>
                       <td className="py-2 px-1 text-slate-400 w-3 align-top">:</td>
@@ -1195,7 +1630,7 @@ export default function ProfilSekolahView({
               </table>
               <table className="w-full text-xs border-collapse">
                 <tbody>
-                  {identitasRows.slice(7).map((row) => (
+                  {identitasRows.slice(9).map((row) => (
                     <tr key={row.label} className="border-b border-slate-100">
                       <td className="py-2 pr-3 text-slate-500 w-44 align-top">{row.label}</td>
                       <td className="py-2 px-1 text-slate-400 w-3 align-top">:</td>
@@ -1256,13 +1691,201 @@ export default function ProfilSekolahView({
             </div>
           </section>
 
-          {/* 3. Ringkasan Rombongan Belajar */}
+          {/* 3. Data Pelengkap, Rekening & Perpajakan */}
+          <section className="space-y-2.5 break-inside-avoid">
+            <h3 className="text-sm font-extrabold text-slate-900 pb-1.5 border-b border-slate-200">
+              3. Data Pelengkap, Rekening &amp; Perpajakan
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+              <table className="w-full text-xs border-collapse">
+                <tbody>
+                  {pelengkapRows.slice(0, 4).map((row) => (
+                    <tr key={row.label} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 text-slate-500 w-44 align-top">{row.label}</td>
+                      <td className="py-2 px-1 text-slate-400 w-3 align-top">:</td>
+                      <td
+                        className={`py-2 font-semibold text-slate-900 break-words align-top ${
+                          row.mono ? 'font-mono tabular-nums' : ''
+                        }`}
+                      >
+                        {row.value}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <table className="w-full text-xs border-collapse">
+                <tbody>
+                  {pelengkapRows.slice(4).map((row) => (
+                    <tr key={row.label} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 text-slate-500 w-44 align-top">{row.label}</td>
+                      <td className="py-2 px-1 text-slate-400 w-3 align-top">:</td>
+                      <td
+                        className={`py-2 font-semibold text-slate-900 break-words align-top ${
+                          row.mono ? 'font-mono tabular-nums' : ''
+                        }`}
+                      >
+                        {row.value}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* 4. Data Sanitasi Sekolah (SDG, UKS, Jamban & KIE) */}
+          {sanitasi && (
+            <section
+              className={`space-y-4 break-inside-avoid ${
+                includeSanitasiInPrint ? '' : 'print:hidden'
+              }`}
+            >
+              <h3 className="text-sm font-extrabold text-slate-900 pb-1.5 border-b border-slate-200">
+                4. Data Sanitasi Sekolah (SDG, Stratifikasi UKS, Jamban &amp; KIE)
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">
+                    Sustainable Development Goals (SDG)
+                  </p>
+                  <table className="w-full text-xs border-collapse">
+                    <tbody>
+                      {sanitasiSdgRows.map((row) => (
+                        <tr key={row.label} className="border-b border-slate-100">
+                          <td className="py-1.5 pr-2 text-slate-500 w-48 align-top">{row.label}</td>
+                          <td className="py-1.5 px-1 text-slate-400 w-3 align-top">:</td>
+                          <td className="py-1.5 font-semibold text-slate-900 align-top">
+                            {row.value}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="space-y-4">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">
+                      Stratifikasi UKS
+                    </p>
+                    <table className="w-full text-xs border-collapse">
+                      <tbody>
+                        {sanitasiUksRows.map((row) => (
+                          <tr key={row.label} className="border-b border-slate-100">
+                            <td className="py-1.5 pr-2 text-slate-500 w-52 align-top">{row.label}</td>
+                            <td className="py-1.5 px-1 text-slate-400 w-3 align-top">:</td>
+                            <td className="py-1.5 font-semibold text-slate-900 align-top">
+                              {row.value}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">
+                      Kemitraan &amp; Jumlah Jamban
+                    </p>
+                    <table className="w-full text-xs border-collapse border border-slate-200">
+                      <thead>
+                        <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
+                          <th className="py-1.5 px-2.5 text-left border-r border-slate-200">Kondisi Jamban</th>
+                          <th className="py-1.5 px-2 text-center border-r border-slate-200 w-20">Laki-laki</th>
+                          <th className="py-1.5 px-2 text-center border-r border-slate-200 w-20">Perempuan</th>
+                          <th className="py-1.5 px-2 text-center w-20">Bersama</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        <tr>
+                          <td className="py-1.5 px-2.5 text-slate-700 border-r border-slate-200">Dapat digunakan</td>
+                          <td className="py-1.5 px-2 text-center font-semibold tabular-nums border-r border-slate-200">{sanitasi.jambanLayakL}</td>
+                          <td className="py-1.5 px-2 text-center font-semibold tabular-nums border-r border-slate-200">{sanitasi.jambanLayakP}</td>
+                          <td className="py-1.5 px-2 text-center font-semibold tabular-nums">{sanitasi.jambanLayakBersama}</td>
+                        </tr>
+                        <tr>
+                          <td className="py-1.5 px-2.5 text-slate-700 border-r border-slate-200">Tidak dapat digunakan</td>
+                          <td className="py-1.5 px-2 text-center font-semibold tabular-nums border-r border-slate-200">{sanitasi.jambanRusakL}</td>
+                          <td className="py-1.5 px-2 text-center font-semibold tabular-nums border-r border-slate-200">{sanitasi.jambanRusakP}</td>
+                          <td className="py-1.5 px-2 text-center font-semibold tabular-nums">{sanitasi.jambanRusakBersama}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <p className="text-[11px] text-slate-500 mt-1.5">
+                      Kemitraan pihak luar:{' '}
+                      <span className="font-semibold text-slate-800">
+                        {[
+                          sanitasi.kemitraanPemda ? 'Pemerintah daerah' : '',
+                          sanitasi.kemitraanSwasta ? 'Perusahaan swasta' : '',
+                          sanitasi.kemitraanPuskesmas ? 'Puskesmas' : '',
+                          sanitasi.kemitraanNonPemerintah ? 'Lembaga non-pemerintah' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(', ') || 'Tidak ada'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {Array.isArray(sanitasi.kie) && sanitasi.kie.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Kegiatan &amp; Media Komunikasi, Informasi dan Edukasi (KIE) Sanitasi
+                  </p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs border-collapse border border-slate-200">
+                      <thead>
+                        <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
+                          <th className="py-1.5 px-3 text-left border-r border-slate-200">Variabel</th>
+                          <th className="py-1.5 px-2 text-center border-r border-slate-200 w-20">Guru</th>
+                          <th className="py-1.5 px-2 text-center border-r border-slate-200 w-24">Ruang Kelas</th>
+                          <th className="py-1.5 px-2 text-center border-r border-slate-200 w-20">Toilet</th>
+                          <th className="py-1.5 px-2 text-center border-r border-slate-200 w-20">Selasar</th>
+                          <th className="py-1.5 px-2 text-center border-r border-slate-200 w-24">Ruang UKS</th>
+                          <th className="py-1.5 px-2 text-center w-20">Kantin</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {sanitasi.kie.map((row) => (
+                          <tr key={row.variabel}>
+                            <td className="py-1.5 px-3 font-medium text-slate-800 border-r border-slate-200">
+                              {row.variabel}
+                            </td>
+                            <td className="py-1.5 px-2 text-center font-bold text-[#17469e] print:text-black border-r border-slate-200">
+                              {row.guru ? '✓' : ''}
+                            </td>
+                            <td className="py-1.5 px-2 text-center font-bold text-[#17469e] print:text-black border-r border-slate-200">
+                              {row.ruangKelas ? '✓' : ''}
+                            </td>
+                            <td className="py-1.5 px-2 text-center font-bold text-[#17469e] print:text-black border-r border-slate-200">
+                              {row.toilet ? '✓' : ''}
+                            </td>
+                            <td className="py-1.5 px-2 text-center font-bold text-[#17469e] print:text-black border-r border-slate-200">
+                              {row.selasar ? '✓' : ''}
+                            </td>
+                            <td className="py-1.5 px-2 text-center font-bold text-[#17469e] print:text-black border-r border-slate-200">
+                              {row.ruangUks ? '✓' : ''}
+                            </td>
+                            <td className="py-1.5 px-2 text-center font-bold text-[#17469e] print:text-black">
+                              {row.kantin ? '✓' : ''}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 5. Ringkasan Rombongan Belajar */}
           <section
             className={`space-y-2.5 ${includeRombelInPrint ? '' : 'print:hidden'}`}
           >
             <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
               <h3 className="text-sm font-extrabold text-slate-900">
-                3. Rekapitulasi Rombongan Belajar
+                5. Rekapitulasi Rombongan Belajar
               </h3>
               <span className="text-[11px] text-slate-500">
                 {effectiveRombel.length} rombel ·{' '}
@@ -1316,7 +1939,85 @@ export default function ProfilSekolahView({
             )}
           </section>
 
-          {/* 4. Form Tanda Tangan Kepala Sekolah (Otomatis Muncul Saat Cetak & Pratinjau) */}
+          {/* 6. Daftar Guru & Tenaga Kependidikan Aktif */}
+          <section
+            id="profil-daftar-guru-section"
+            className={`space-y-2.5 break-inside-avoid ${includeGuruInPrint ? '' : 'print:hidden'}`}
+          >
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                6. Daftar Guru &amp; Tenaga Kependidikan Aktif
+              </h3>
+              <span className="text-[11px] text-slate-500 tabular-nums">
+                {sortedGuruForProfile.length} orang aktif
+              </span>
+            </div>
+
+            {sortedGuruForProfile.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4">
+                Belum ada data guru atau tenaga kependidikan aktif. Tarik data melalui menu Koneksi Dapodik atau tambahkan di menu Daftar Guru.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse border border-slate-200">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
+                      <th className="py-2 px-2.5 text-center w-9 border-r border-slate-200">No</th>
+                      <th className="py-2 px-3 text-left border-r border-slate-200">Nama Guru / GTK</th>
+                      <th className="py-2 px-2 text-center w-10 border-r border-slate-200">JK</th>
+                      <th className="py-2 px-3 text-left border-r border-slate-200">NIP / NUPTK</th>
+                      <th className="py-2 px-3 text-left border-r border-slate-200">Status</th>
+                      <th className="py-2 px-3 text-left border-r border-slate-200">Jenis PTK / Tugas</th>
+                      <th className="py-2 px-3 text-left">Pangkat / Gol.</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {sortedGuruForProfile.map((g, idx) => {
+                      const nipOrNuptk =
+                        g.nip && g.nip !== '-'
+                          ? g.nip
+                          : g.nuptk && g.nuptk !== '-'
+                          ? g.nuptk
+                          : '-';
+                      const ptkLabel =
+                        g.tugasTambahan &&
+                        g.tugasTambahan !== '-' &&
+                        g.tugasTambahan !== g.jenisPtk
+                          ? `${g.jenisPtk || '-'} · ${g.tugasTambahan}`
+                          : g.jenisPtk || '-';
+                      return (
+                        <tr key={`${g.nip || g.nuptk || g.nama}-${idx}`}>
+                          <td className="py-2 px-2.5 text-center text-slate-500 tabular-nums border-r border-slate-200">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-3 font-semibold text-slate-900 border-r border-slate-200">
+                            {formatNamaGuru(g)}
+                          </td>
+                          <td className="py-2 px-2 text-center text-slate-700 border-r border-slate-200">
+                            {g.jenisKelamin || '-'}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[11px] text-slate-700 tabular-nums border-r border-slate-200 whitespace-nowrap">
+                            {nipOrNuptk}
+                          </td>
+                          <td className="py-2 px-3 text-slate-700 border-r border-slate-200 whitespace-nowrap">
+                            {g.statusKepegawaian || g.status || '-'}
+                          </td>
+                          <td className="py-2 px-3 text-slate-700 border-r border-slate-200">
+                            {ptkLabel}
+                          </td>
+                          <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                            {g.pangkatGolongan || g.golongan || '-'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Form Tanda Tangan Kepala Sekolah (Otomatis Muncul Saat Cetak & Pratinjau) */}
           <section
             id="form-ttd-kepala-sekolah"
             className="pt-6 mt-4 border-t border-dashed border-slate-200 print:border-t-0 break-inside-avoid"
