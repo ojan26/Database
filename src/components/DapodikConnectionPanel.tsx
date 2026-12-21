@@ -49,6 +49,9 @@ import {
 interface DapodikConnectionPanelProps {
   onImportSiswa: (students: Siswa[], mode: 'skip' | 'update') => Promise<void>;
   onImportGuru: (teachers: Guru[], mode: 'skip' | 'update') => Promise<void>;
+  onSyncProfilSekolah?: (sekolah: DapodikSekolah) => void;
+  onSyncRombel?: (rombel: DapodikRombel[]) => void;
+  onNavigateToProfil?: () => void;
   currentSiswaCount: number;
   currentGuruCount: number;
   currentUserRole?: string;
@@ -72,6 +75,9 @@ const ENDPOINT_META: { name: DapodikEndpointName; path: string; label: string }[
 export default function DapodikConnectionPanel({
   onImportSiswa,
   onImportGuru,
+  onSyncProfilSekolah,
+  onSyncRombel,
+  onNavigateToProfil,
   currentSiswaCount,
   currentGuruCount,
   currentUserRole,
@@ -93,6 +99,9 @@ export default function DapodikConnectionPanel({
   const [globalSuccess, setGlobalSuccess] = useState<string | null>(null);
 
   const [isTesting, setIsTesting] = useState(false);
+  const [isFetchingSekolah, setIsFetchingSekolah] = useState(false);
+  const [isFetchingRombel, setIsFetchingRombel] = useState(false);
+  const [isFetchingPd, setIsFetchingPd] = useState(false);
   const [isFetchingGtk, setIsFetchingGtk] = useState(false);
   const [isFetchingAll, setIsFetchingAll] = useState(false);
   const [isSyncingToMaster, setIsSyncingToMaster] = useState(false);
@@ -322,6 +331,137 @@ export default function DapodikConnectionPanel({
     }
   };
 
+  const handleFetchSekolahOnly = async () => {
+    setGlobalError(null);
+    setGlobalSuccess(null);
+
+    if (!urlValid || !npsnValid || !sanitizedToken) {
+      setGlobalError('Pastikan URL Host Dapodik, NPSN 8 digit, dan Token WebService sudah terisi dengan benar.');
+      return;
+    }
+
+    const cfg = saveDapodikConfig(buildCurrentConfig(), rememberToken);
+    setBaseUrl(cfg.baseUrl);
+    setToken(cfg.token);
+
+    setIsFetchingSekolah(true);
+    updateEndpointState('getSekolah', { status: 'loading' });
+
+    try {
+      const res = await fetchDapodikEndpoint<DapodikSekolah>(cfg, 'getSekolah');
+      applyFetchResult('getSekolah', res);
+
+      if (res.ok && res.rows.length > 0) {
+        const sekolah = res.rows[0];
+        const schoolName = sekolah.nama || 'Sekolah Terverifikasi';
+        setSekolahData(sekolah);
+        setActivePreviewTab('sekolah');
+        const now = new Date().toISOString();
+        setLastTestedAt(now);
+        setLastSyncAt(now);
+        setLastSekolahName(schoolName);
+        saveDapodikConfig(
+          buildCurrentConfig({
+            lastTestedAt: now,
+            lastSyncAt: now,
+            lastSekolahName: schoolName,
+          }),
+          rememberToken
+        );
+        if (onSyncProfilSekolah && canEdit) {
+          onSyncProfilSekolah(sekolah);
+        }
+        setGlobalSuccess(
+          `Berhasil menarik profil sekolah ${schoolName} (${sekolah.npsn || cfg.npsn}) dalam ${res.latencyMs} ms${onSyncProfilSekolah && canEdit ? ' dan memperbarui menu Profil Sekolah.' : '.'}`
+        );
+      } else if (res.ok) {
+        setGlobalSuccess(`Endpoint merespons (${res.latencyMs} ms), namun tidak ada data profil sekolah untuk NPSN ${cfg.npsn}.`);
+      } else {
+        setGlobalError(res.error || 'Gagal menarik data profil sekolah dari Dapodik.');
+      }
+    } finally {
+      setIsFetchingSekolah(false);
+    }
+  };
+
+  const handleFetchRombelOnly = async () => {
+    setGlobalError(null);
+    setGlobalSuccess(null);
+
+    if (!urlValid || !npsnValid || !sanitizedToken) {
+      setGlobalError('Pastikan URL Host Dapodik, NPSN 8 digit, dan Token WebService sudah terisi dengan benar.');
+      return;
+    }
+
+    const cfg = saveDapodikConfig(buildCurrentConfig(), rememberToken);
+    setBaseUrl(cfg.baseUrl);
+    setToken(cfg.token);
+
+    setIsFetchingRombel(true);
+    updateEndpointState('getRombonganBelajar', { status: 'loading' });
+
+    try {
+      const res = await fetchDapodikEndpoint<DapodikRombel>(cfg, 'getRombonganBelajar');
+      applyFetchResult('getRombonganBelajar', res);
+
+      if (res.ok) {
+        setRombelData(res.rows);
+        setActivePreviewTab('rombel');
+        const now = new Date().toISOString();
+        setLastSyncAt(now);
+        saveDapodikConfig(buildCurrentConfig({ lastSyncAt: now }), rememberToken);
+        if (onSyncRombel && canEdit) {
+          onSyncRombel(res.rows);
+        }
+        setGlobalSuccess(
+          `Berhasil menarik ${res.rows.length} data Rombongan Belajar dari Dapodik dalam ${res.latencyMs} ms.`
+        );
+      } else {
+        setGlobalError(res.error || 'Gagal menarik data rombongan belajar dari Dapodik.');
+      }
+    } finally {
+      setIsFetchingRombel(false);
+    }
+  };
+
+  const handleFetchPdOnly = async () => {
+    setGlobalError(null);
+    setGlobalSuccess(null);
+
+    if (!urlValid || !npsnValid || !sanitizedToken) {
+      setGlobalError('Pastikan URL Host Dapodik, NPSN 8 digit, dan Token WebService sudah terisi dengan benar.');
+      return;
+    }
+
+    const cfg = saveDapodikConfig(buildCurrentConfig(), rememberToken);
+    setBaseUrl(cfg.baseUrl);
+    setToken(cfg.token);
+
+    setIsFetchingPd(true);
+    updateEndpointState('getPesertaDidik', { status: 'loading' });
+
+    try {
+      const res = await fetchDapodikEndpoint<DapodikPesertaDidik>(cfg, 'getPesertaDidik');
+      applyFetchResult('getPesertaDidik', res);
+
+      if (res.ok) {
+        setPdData(res.rows);
+        setSelectedRombelFilter('Semua');
+        setActivePreviewTab('pd');
+        const now = new Date().toISOString();
+        setLastSyncAt(now);
+        saveDapodikConfig(buildCurrentConfig({ lastSyncAt: now }), rememberToken);
+        setGlobalSuccess(
+          `Berhasil menarik ${res.rows.length} data Peserta Didik dari Dapodik dalam ${res.latencyMs} ms. Periksa tabel di bawah lalu klik "Sinkronkan ke Data Siswa".`
+        );
+      } else {
+        setGlobalError(res.error || 'Gagal menarik data Peserta Didik dari Dapodik.');
+      }
+    } finally {
+      setIsFetchingPd(false);
+    }
+  };
+
   const handleFetchGtkOnly = async () => {
     setGlobalError(null);
     setGlobalSuccess(null);
@@ -397,9 +537,15 @@ export default function DapodikConnectionPanel({
       if (sekolahRes.ok && sekolahRes.rows.length > 0) {
         setSekolahData(sekolahRes.rows[0]);
         setLastSekolahName(sekolahRes.rows[0].nama);
+        if (onSyncProfilSekolah && canEdit) {
+          onSyncProfilSekolah(sekolahRes.rows[0]);
+        }
       }
       if (rombelRes.ok) {
         setRombelData(rombelRes.rows);
+        if (onSyncRombel && canEdit) {
+          onSyncRombel(rombelRes.rows);
+        }
       }
       if (pdRes.ok) {
         setPdData(pdRes.rows);
@@ -849,47 +995,80 @@ export default function DapodikConnectionPanel({
         )}
 
         {/* Action Buttons */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Header <span className="font-mono text-slate-700">Authorization: Bearer</span> ditambahkan otomatis saat permintaan dikirim.</span>
+        <div className="space-y-4 pt-4 border-t border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Header <span className="font-mono text-slate-700">Authorization: Bearer</span> ditambahkan otomatis saat permintaan dikirim.</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSaveSettings}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5" />
+                Simpan Pengaturan
+              </button>
+              <button
+                type="button"
+                onClick={handleTestConnection}
+                disabled={isTesting || isFetchingSekolah || isFetchingRombel || isFetchingPd || isFetchingGtk || isFetchingAll}
+                className="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
+                {isTesting ? 'Menguji Koneksi...' : 'Uji Koneksi'}
+              </button>
+              <button
+                type="button"
+                onClick={handleFetchAllData}
+                disabled={isFetchingAll || isTesting || isFetchingSekolah || isFetchingRombel || isFetchingPd || isFetchingGtk}
+                className="px-4 py-2 bg-[#17469e] hover:bg-[#10357a] text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Download className={`w-3.5 h-3.5 ${isFetchingAll ? 'animate-bounce' : ''}`} />
+                {isFetchingAll ? 'Menarik 4 Endpoint...' : 'Tarik Semua Data'}
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          {/* 4 Individual Fetch Buttons */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 pt-2">
             <button
               type="button"
-              onClick={handleSaveSettings}
-              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+              onClick={handleFetchSekolahOnly}
+              disabled={isFetchingSekolah || isFetchingAll || isTesting || isFetchingRombel || isFetchingPd || isFetchingGtk}
+              className="px-3.5 py-2.5 bg-white hover:bg-blue-50 text-slate-800 border border-slate-200 hover:border-blue-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
-              <Save className="w-3.5 h-3.5" />
-              Simpan Pengaturan
-            </button>
-            <button
-              type="button"
-              onClick={handleTestConnection}
-              disabled={isTesting || isFetchingGtk || isFetchingAll}
-              className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
-              {isTesting ? 'Menguji Koneksi...' : 'Uji Koneksi'}
+              <Building2 className={`w-4 h-4 text-[#17469e] shrink-0 ${isFetchingSekolah ? 'animate-pulse' : ''}`} />
+              <span>{isFetchingSekolah ? 'Menarik Profil...' : 'Tarik Data Profil Sekolah'}</span>
             </button>
             <button
               type="button"
               onClick={handleFetchGtkOnly}
-              disabled={isFetchingGtk || isTesting || isFetchingAll}
-              className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              disabled={isFetchingGtk || isFetchingAll || isTesting || isFetchingSekolah || isFetchingRombel || isFetchingPd}
+              className="px-3.5 py-2.5 bg-white hover:bg-emerald-50 text-slate-800 border border-slate-200 hover:border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
-              <UserCheck className={`w-3.5 h-3.5 ${isFetchingGtk ? 'animate-bounce' : ''}`} />
-              {isFetchingGtk ? 'Menarik Data Guru...' : 'Tarik Data Guru'}
+              <UserCheck className={`w-4 h-4 text-emerald-600 shrink-0 ${isFetchingGtk ? 'animate-pulse' : ''}`} />
+              <span>{isFetchingGtk ? 'Menarik Data Guru...' : 'Tarik Data Guru'}</span>
             </button>
             <button
               type="button"
-              onClick={handleFetchAllData}
-              disabled={isFetchingAll || isTesting || isFetchingGtk}
-              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm shadow-blue-600/20 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              onClick={handleFetchRombelOnly}
+              disabled={isFetchingRombel || isFetchingAll || isTesting || isFetchingSekolah || isFetchingPd || isFetchingGtk}
+              className="px-3.5 py-2.5 bg-white hover:bg-indigo-50 text-slate-800 border border-slate-200 hover:border-indigo-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
-              <Download className={`w-3.5 h-3.5 ${isFetchingAll ? 'animate-bounce' : ''}`} />
-              {isFetchingAll ? 'Menarik 4 Endpoint...' : 'Tarik Semua Data'}
+              <Layers className={`w-4 h-4 text-indigo-600 shrink-0 ${isFetchingRombel ? 'animate-pulse' : ''}`} />
+              <span>{isFetchingRombel ? 'Menarik Rombel...' : 'Tarik Data Rombel'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleFetchPdOnly}
+              disabled={isFetchingPd || isFetchingAll || isTesting || isFetchingSekolah || isFetchingRombel || isFetchingGtk}
+              className="px-3.5 py-2.5 bg-white hover:bg-amber-50 text-slate-800 border border-slate-200 hover:border-amber-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <GraduationCap className={`w-4 h-4 text-amber-600 shrink-0 ${isFetchingPd ? 'animate-pulse' : ''}`} />
+              <span>{isFetchingPd ? 'Menarik Siswa...' : 'Tarik Data Peserta Didik'}</span>
             </button>
           </div>
         </div>
@@ -1007,6 +1186,50 @@ export default function DapodikConnectionPanel({
                 Guru / GTK ({gtkData.length})
               </button>
             </div>
+
+            {activePreviewTab === 'sekolah' && sekolahData && canEdit && (
+              <div className="flex items-center gap-2 flex-wrap">
+                {onSyncProfilSekolah && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSyncProfilSekolah(sekolahData);
+                      setGlobalSuccess('Profil sekolah dari Dapodik berhasil disimpan ke menu Profil Sekolah.');
+                    }}
+                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Simpan ke Profil Sekolah</span>
+                  </button>
+                )}
+                {onNavigateToProfil && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToProfil}
+                    className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Building2 className="w-3.5 h-3.5 text-[#17469e]" />
+                    <span>Lihat Profil Sekolah</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {activePreviewTab === 'rombel' && rombelData.length > 0 && canEdit && onSyncRombel && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSyncRombel(rombelData);
+                    setGlobalSuccess(`${rombelData.length} data rombel dari Dapodik berhasil disimpan ke Profil Sekolah.`);
+                  }}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Simpan Rombel ke Profil ({rombelData.length})</span>
+                </button>
+              </div>
+            )}
 
             {activePreviewTab === 'pd' && pdData.length > 0 && canEdit && (
               <div className="flex items-center gap-2 flex-wrap">

@@ -634,3 +634,68 @@ export interface MutasiSiswa {
   rawRow?: string[];
 }
 
+export interface ProfilSekolah {
+  // Identitas Satuan Pendidikan
+  namaSekolah: string;
+  npsn: string;
+  nss: string;
+  bentukPendidikan: string;
+  statusSekolah: string;
+  akreditasi: string;
+  kurikulum: string;
+  tahunPelajaran: string;
+  semester: string;
+  skPendirian: string;
+  tanggalSkPendirian: string;
+  skIzinOperasional: string;
+  tanggalSkIzinOperasional: string;
+  waktuPenyelenggaraan: string;
+  mbs: string;
+  sumberListrik: string;
+  aksesInternet: string;
+  luasTanah: string;
+
+  // Alamat & Lokasi
+  alamatJalan: string;
+  rt: string;
+  rw: string;
+  dusun: string;
+  desaKelurahan: string;
+  kecamatan: string;
+  kabupatenKota: string;
+  provinsi: string;
+  kodePos: string;
+  lintang: string;
+  bujur: string;
+
+  // Kontak & Digital
+  telepon: string;
+  fax: string;
+  email: string;
+  website: string;
+
+  // Kepemimpinan & Kop / TTD Kepala Sekolah
+  instansiInduk: string;
+  dinasPendidikan: string;
+  namaKepalaSekolah: string;
+  nipKepalaSekolah: string;
+  pangkatKepalaSekolah: string;
+  jabatanPenandatangan: string;
+  kotaTandaTangan: string;
+  tanggalTandaTangan: string; // YYYY-MM-DD
+
+  // Metadata
+  updatedAt?: string;
+  sumberData?: 'Manual' | 'Dapodik';
+}
+
+export interface RombelRingkas {
+  id: string;
+  nama: string;
+  tingkat: string;
+  waliKelas: string;
+  kurikulum: string;
+  ruang: string;
+  jumlahAnggota: number;
+  sumber: 'Dapodik' | 'Master Siswa';
+}

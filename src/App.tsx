@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
 const logoIcon = "/ICON.png";
-import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser, AuditLog, AppUserRole, MutasiSiswa as MutasiSiswaType } from './types';
+import { Siswa, Guru, ValidationError, SuratMasuk, SuratKeluar, AppUser, AuditLog, AppUserRole, MutasiSiswa as MutasiSiswaType, ProfilSekolah, RombelRingkas } from './types';
 import {
   initAuth,
   googleSignIn,
@@ -56,7 +56,20 @@ import TabunganSiswa from './components/TabunganSiswa';
 import AbsensiRecap from './components/AbsensiRecap';
 import MutasiSiswa from './components/MutasiSiswa';
 import DapodikConnectionPanel from './components/DapodikConnectionPanel';
+import ProfilSekolahView from './components/ProfilSekolahView';
 import OfflineStatusBanner from './components/OfflineStatusBanner';
+import {
+  DapodikRombel,
+  DapodikSekolah,
+} from './lib/dapodik';
+import {
+  loadProfilSekolah,
+  loadSavedRombel,
+  mapDapodikRombelToRingkas,
+  mergeDapodikSekolahIntoProfile,
+  saveProfilSekolah,
+  saveRombelList,
+} from './utils/schoolProfile';
 import { subscribePwaUpdate, forceUpdatePwa } from './lib/pwaRegister';
 import {
   loadInitialOfflineState,
@@ -88,6 +101,7 @@ import {
   ClipboardList,
   ArrowLeftRight,
   Plug,
+  Building2,
 } from 'lucide-react';
 
 export default function App() {
@@ -136,9 +150,13 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => getOfflineStoreSync<AuditLog>('audit_logs'));
   const [mutasi, setMutasi] = useState<MutasiSiswaType[]>(() => getOfflineStoreSync<MutasiSiswaType>('mutasi_siswa'));
 
+  // School Profile & Rombel (Offline-First persisted in localStorage)
+  const [profilSekolah, setProfilSekolah] = useState<ProfilSekolah>(() => loadProfilSekolah());
+  const [dapodikRombel, setDapodikRombel] = useState<RombelRingkas[]>(() => loadSavedRombel());
+
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi' | 'dapodik'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'profil_sekolah' | 'siswa' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'tabungan' | 'settings' | 'absensi' | 'dapodik'>('dashboard');
   const [initialAgenda, setInitialAgenda] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -515,6 +533,24 @@ export default function App() {
     localStorage.setItem('edumaster_surat_keluar_prefix', keluar);
   };
 
+  const handleSaveProfilSekolah = (updated: ProfilSekolah) => {
+    const saved = saveProfilSekolah(updated);
+    setProfilSekolah(saved);
+  };
+
+  const handleSyncProfilFromDapodik = (sekolah: DapodikSekolah) => {
+    setProfilSekolah((prev) => {
+      const merged = mergeDapodikSekolahIntoProfile(prev, sekolah);
+      return saveProfilSekolah(merged);
+    });
+  };
+
+  const handleSyncRombelFromDapodik = (rombelList: DapodikRombel[]) => {
+    const mapped = mapDapodikRombelToRingkas(rombelList);
+    setDapodikRombel(mapped);
+    saveRombelList(mapped);
+  };
+
   // Auto-open modal triggers from Quick Actions
   const [autoOpenAddSuratMasuk, setAutoOpenAddSuratMasuk] = useState(false);
   const [autoOpenAddSuratKeluar, setAutoOpenAddSuratKeluar] = useState(false);
@@ -594,6 +630,9 @@ export default function App() {
     const userEmail = user?.email?.toLowerCase();
     if (!userEmail) return false;
     const isQrGuest = userEmail === 'pembaca.qr@lombanglaok1.sch.id';
+    if (tab === 'profil_sekolah') {
+      return !isQrGuest;
+    }
     if (tab === 'dapodik') {
       return !isQrGuest && (currentUserRole === 'Admin' || currentUserRole === 'Kepala Sekolah');
     }
@@ -2714,6 +2753,23 @@ export default function App() {
                   Ringkasan &amp; Statistik
                 </button>
               )}
+
+              {isTabVisible('profil_sekolah') && (
+                <button
+                  onClick={() => {
+                    setActiveTab('profil_sekolah');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
+                    activeTab === 'profil_sekolah'
+                      ? 'bg-white text-[#154192] shadow-sm'
+                      : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Building2 className="w-4 h-4 shrink-0" />
+                  Profil Sekolah
+                </button>
+              )}
               
               {isTabVisible('siswa') && (
                 <button
@@ -2959,6 +3015,20 @@ export default function App() {
             </button>
           )}
 
+          {isTabVisible('profil_sekolah') && (
+            <button
+              onClick={() => setActiveTab('profil_sekolah')}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+                activeTab === 'profil_sekolah'
+                  ? 'bg-white text-[#154192] shadow-sm'
+                  : 'text-blue-100/90 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <Building2 className="w-4 h-4 shrink-0" />
+              <span>Profil Sekolah</span>
+            </button>
+          )}
+
           {isTabVisible('siswa') && (
             <button
               onClick={() => setActiveTab('siswa')}
@@ -3138,7 +3208,7 @@ export default function App() {
       </aside>
 
       {/* D. MAIN PANEL VIEWPORT CONTAINER */}
-      <div className="flex-1 flex flex-col min-h-0 h-screen overflow-y-auto bg-[#f1f6fc]" id="main-viewport-container">
+      <div className="flex-1 flex flex-col min-h-0 h-screen overflow-y-auto bg-[#f1f6fc] print:h-auto print:overflow-visible print:bg-white" id="main-viewport-container">
         {/* Offline and Sync notification status banner */}
         <OfflineStatusBanner 
           token={token} 
@@ -3152,6 +3222,7 @@ export default function App() {
           <div className="flex items-center gap-3 min-w-0">
             <h2 className="text-base font-extrabold text-slate-900 tracking-tight leading-none whitespace-nowrap">
               {activeTab === 'dashboard' && 'Ringkasan'}
+              {activeTab === 'profil_sekolah' && 'Profil Sekolah'}
               {activeTab === 'siswa' && 'Master Data Siswa'}
               {activeTab === 'mutasi' && 'Mutasi Siswa'}
               {activeTab === 'guru' && 'Daftar Guru / GTK'}
@@ -3309,8 +3380,8 @@ export default function App() {
         )}
 
         {/* Dynamic Inner Tab Viewport */}
-        <main className="flex-1 p-6 space-y-6 overflow-y-auto print:p-0">
-          <div className="print:hidden">
+        <main className="flex-1 p-6 space-y-6 overflow-y-auto print:p-0 print:overflow-visible">
+          <div className={activeTab === 'profil_sekolah' ? '' : 'print:hidden'}>
             <AnimatePresence mode="wait">
               {activeTab === 'dashboard' && (
                 <motion.div
@@ -3520,6 +3591,26 @@ export default function App() {
                 </motion.div>
               )}
 
+              {activeTab === 'profil_sekolah' && isTabVisible('profil_sekolah') && (
+                <motion.div
+                  key="profil_sekolah"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.15, ease: 'easeInOut' }}
+                >
+                  <ProfilSekolahView
+                    profile={profilSekolah}
+                    onSaveProfile={handleSaveProfilSekolah}
+                    siswaList={siswa}
+                    guruList={guru}
+                    rombelList={dapodikRombel}
+                    currentUserRole={currentUserRole}
+                    onNavigateToDapodik={isTabVisible('dapodik') ? () => setActiveTab('dapodik') : undefined}
+                  />
+                </motion.div>
+              )}
+
               {activeTab === 'dapodik' && isTabVisible('dapodik') && (
                 <motion.div
                   key="dapodik"
@@ -3531,6 +3622,9 @@ export default function App() {
                   <DapodikConnectionPanel
                     onImportSiswa={handleBatchImportSiswa}
                     onImportGuru={handleBatchImportGuru}
+                    onSyncProfilSekolah={handleSyncProfilFromDapodik}
+                    onSyncRombel={handleSyncRombelFromDapodik}
+                    onNavigateToProfil={() => setActiveTab('profil_sekolah')}
                     currentSiswaCount={siswa.length}
                     currentGuruCount={guru.length}
                     currentUserRole={currentUserRole}
