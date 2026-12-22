@@ -12,14 +12,17 @@ import {
   AlertCircle,
   Search,
   Sparkles,
+  ScrollText,
 } from 'lucide-react';
 import {
   Guru,
   MutasiSiswa,
   ProfilSekolah,
+  RombelRingkas,
   Siswa,
   SuratKeluar,
 } from '../types';
+import SkOtomatisSection from './SkOtomatisSection';
 import {
   formatKopAddress,
   formatTanggalIndonesia,
@@ -49,6 +52,7 @@ interface SuratKeteranganViewProps {
   profile: ProfilSekolah;
   siswaList: Siswa[];
   guruList: Guru[];
+  rombelList?: RombelRingkas[];
   mutasiList: MutasiSiswa[];
   suratKeluarCount: number;
   currentUserName?: string;
@@ -57,7 +61,7 @@ interface SuratKeteranganViewProps {
   initialGuruKey?: string;
 }
 
-export type JenisSurat = 'pindah' | 'aktif' | 'pernyataan_guru';
+export type JenisSurat = 'pindah' | 'aktif' | 'pernyataan_guru' | 'sk_tugas';
 
 const logoKop = '/logo-bangkalan.png';
 
@@ -192,6 +196,7 @@ export default function SuratKeteranganView({
   profile,
   siswaList,
   guruList,
+  rombelList = [],
   mutasiList,
   suratKeluarCount,
   currentUserName,
@@ -244,7 +249,8 @@ export default function SuratKeteranganView({
   const [namaGuru, setNamaGuru] = useState('');
   const [nipGuru, setNipGuru] = useState('');
   const [pangkatGuru, setPangkatGuru] = useState('');
-  const [pangkatBawahTtdGuru, setPangkatBawahTtdGuru] = useState('-');
+  const [pangkatBawahTtdGuru, setPangkatBawahTtdGuru] = useState('');
+  const [pangkatBawahTtdCustom, setPangkatBawahTtdCustom] = useState(false);
   const [jabatanGuru, setJabatanGuru] = useState('Guru Kelas');
   const [unitKerjaGuru, setUnitKerjaGuru] = useState(() => formatUnitKerjaLabel(profile.namaSekolah));
   const [tanggalIzin, setTanggalIzin] = useState(() => todayIsoDate());
@@ -334,10 +340,13 @@ export default function SuratKeteranganView({
   }, [guruList, guruQuery]);
 
   const applyGuruData = (g: Guru) => {
+    const resolvedPangkat = resolveGuruPangkatDefault(g);
     setSelectedGuruKey(getGuruUniqueKey(g));
     setNamaGuru(formatNamaGuru(g) || g.nama || '');
     setNipGuru(g.nip && g.nip !== '-' ? g.nip : '');
-    setPangkatGuru(resolveGuruPangkatDefault(g));
+    setPangkatGuru(resolvedPangkat);
+    setPangkatBawahTtdGuru(resolvedPangkat);
+    setPangkatBawahTtdCustom(false);
     setJabatanGuru(resolveGuruJabatanDefault(g));
     setUnitKerjaGuru(formatUnitKerjaLabel(profile.namaSekolah));
   };
@@ -388,6 +397,7 @@ export default function SuratKeteranganView({
   const effectiveAtasanNama = namaAtasanOverride.trim() || kepalaSekolah.nama;
   const effectiveAtasanPangkat = pangkatAtasanOverride.trim() || kepalaSekolah.pangkat || '-';
   const effectiveAtasanNipRaw = nipAtasanOverride.trim() || kepalaSekolah.nip;
+  const effectivePangkatBawahTtdGuru = pangkatBawahTtdGuru.trim() || pangkatGuru.trim() || '-';
   const formatNipPernyataan = (val?: string | null) =>
     nipTanpaSpasi ? stripNonDigitsNip(val) : formatNipSpaced(val);
 
@@ -1025,7 +1035,7 @@ export default function SuratKeteranganView({
         doc.text(effectiveAtasanPangkat || '-', leftCenterX, signNameY + 6.2, { align: 'center' });
         doc.text(`NIP. ${atasanNipText}`, leftCenterX, signNameY + 12.2, { align: 'center' });
 
-        doc.text(pangkatBawahTtdGuru.trim() || '-', rightCenterX, signNameY + 6.2, { align: 'center' });
+        doc.text(effectivePangkatBawahTtdGuru, rightCenterX, signNameY + 6.2, { align: 'center' });
         doc.text(`NIP. ${teacherNipText}`, rightCenterX, signNameY + 12.2, { align: 'center' });
 
         const safeName = (namaGuru || 'guru').toLowerCase().replace(/[^a-z0-9]+/g, '_');
@@ -1091,36 +1101,38 @@ export default function SuratKeteranganView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onRecordSuratKeluar && (
+        {jenisSurat !== 'sk_tugas' && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onRecordSuratKeluar && (
+              <button
+                type="button"
+                onClick={handleRecordToSuratKeluar}
+                disabled={isRecording}
+                className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5 text-[#17469e]" />
+                <span>{isRecording ? 'Mencatat...' : 'Catat ke Surat Keluar'}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleRecordToSuratKeluar}
-              disabled={isRecording}
+              onClick={handleDownloadPdf}
+              disabled={isExportingPdf}
               className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
             >
-              <Send className="w-3.5 h-3.5 text-[#17469e]" />
-              <span>{isRecording ? 'Mencatat...' : 'Catat ke Surat Keluar'}</span>
+              <FileDown className="w-3.5 h-3.5 text-[#139c64]" />
+              <span>{isExportingPdf ? 'Menyiapkan PDF...' : 'Unduh PDF'}</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleDownloadPdf}
-            disabled={isExportingPdf}
-            className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
-          >
-            <FileDown className="w-3.5 h-3.5 text-[#139c64]" />
-            <span>{isExportingPdf ? 'Menyiapkan PDF...' : 'Unduh PDF'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="px-4 py-2 bg-[#17469e] hover:bg-[#10357a] text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Cetak A4</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="px-4 py-2 bg-[#17469e] hover:bg-[#10357a] text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Cetak A4</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Feedback banners */}
@@ -1178,9 +1190,40 @@ export default function SuratKeteranganView({
           <ClipboardCheck className="w-3.5 h-3.5" />
           <span>Surat Pernyataan Izin Guru</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setJenisSurat('sk_tugas')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            jenisSurat === 'sk_tugas'
+              ? 'bg-[#0f2e6b] text-white'
+              : 'text-slate-600 hover:bg-[#f1f6fc] hover:text-slate-900'
+          }`}
+        >
+          <ScrollText className="w-3.5 h-3.5" />
+          <span>SK Otomatis Sekolah</span>
+        </button>
       </div>
 
-      {/* Main Split Workspace */}
+      {jenisSurat === 'sk_tugas' ? (
+        <SkOtomatisSection
+          profile={profile}
+          guruList={guruList}
+          rombelList={rombelList}
+          suratKeluarCount={suratKeluarCount}
+          currentUserName={currentUserName}
+          onRecordSuratKeluar={onRecordSuratKeluar}
+          onFeedback={(msg) => {
+            if (msg.type === 'success') {
+              setSuccessMsg(msg.text);
+              setErrorMsg(null);
+            } else {
+              setErrorMsg(msg.text);
+              setSuccessMsg(null);
+            }
+          }}
+        />
+      ) : (
+      /* Main Split Workspace */
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start print:block">
         {/* LEFT PANEL: FORM */}
         <aside className="xl:col-span-5 bg-white border border-[#dce6f5] rounded-2xl p-5 space-y-5 print:hidden">
@@ -1259,7 +1302,13 @@ export default function SuratKeteranganView({
                       id="sp-pangkat-guru"
                       type="text"
                       value={pangkatGuru}
-                      onChange={(e) => setPangkatGuru(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPangkatGuru(val);
+                        if (!pangkatBawahTtdCustom) {
+                          setPangkatBawahTtdGuru(val);
+                        }
+                      }}
                       placeholder="Guru Kelas Ahli Pertama/IX"
                       className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
                     />
@@ -1445,14 +1494,18 @@ export default function SuratKeteranganView({
                   </div>
                   <div className="sm:col-span-2 space-y-1">
                     <label htmlFor="sp-pangkat-bawah" className="text-[11px] font-semibold text-slate-700 block">
-                      Keterangan di bawah nama guru (tanda tangan)
+                      Pangkat / Golongan guru (di bawah tanda tangan)
                     </label>
                     <input
                       id="sp-pangkat-bawah"
                       type="text"
                       value={pangkatBawahTtdGuru}
-                      onChange={(e) => setPangkatBawahTtdGuru(e.target.value)}
-                      placeholder="-"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPangkatBawahTtdGuru(val);
+                        setPangkatBawahTtdCustom(val.trim() !== '' && val !== pangkatGuru);
+                      }}
+                      placeholder={pangkatGuru.trim() || 'Otomatis mengikuti Pangkat / Golongan guru'}
                       className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
                     />
                   </div>
@@ -2270,7 +2323,7 @@ export default function SuratKeteranganView({
                   <p className="font-bold underline underline-offset-4">
                     {namaGuru.trim() || '........................................'}
                   </p>
-                  <p>{pangkatBawahTtdGuru.trim() || '-'}</p>
+                  <p>{effectivePangkatBawahTtdGuru}</p>
                   <p className="tabular-nums">NIP. {formatNipPernyataan(nipGuru)}</p>
                 </div>
               </div>
@@ -2370,6 +2423,7 @@ export default function SuratKeteranganView({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

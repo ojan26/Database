@@ -181,7 +181,7 @@ export default function App() {
   const [isDataLoading, setIsDataLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'profil_sekolah' | 'siswa' | 'rombel' | 'guru' | 'mutasi' | 'surat_masuk' | 'surat_keluar' | 'surat_keterangan' | 'tabungan' | 'settings' | 'absensi' | 'dapodik'>('dashboard');
   const [initialAgenda, setInitialAgenda] = useState<string | null>(null);
-  const [suratInitialJenis, setSuratInitialJenis] = useState<'pindah' | 'aktif' | 'pernyataan_guru' | undefined>(undefined);
+  const [suratInitialJenis, setSuratInitialJenis] = useState<'pindah' | 'aktif' | 'pernyataan_guru' | 'sk_tugas' | undefined>(undefined);
   const [suratInitialGuruKey, setSuratInitialGuruKey] = useState<string | undefined>(undefined);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -4036,6 +4036,7 @@ export default function App() {
                     profile={profilSekolah}
                     siswaList={siswa}
                     guruList={guru}
+                    rombelList={dapodikRombel}
                     mutasiList={mutasi}
                     suratKeluarCount={suratKeluar.length}
                     currentUserName={currentUserObj?.name || user?.displayName || user?.email || 'Tata Usaha'}
