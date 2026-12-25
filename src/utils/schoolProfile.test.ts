@@ -10,6 +10,8 @@ import {
   mapDapodikRombelToRingkas,
   mergeDapodikSekolahIntoProfile,
   resolveEffectiveKepalaSekolah,
+  resolveKabupatenTtd,
+  resolveKopLines,
   validateProfilSekolah,
 } from './schoolProfile';
 import { Guru, Siswa } from '../types';
@@ -235,4 +237,34 @@ test('default profile contains complete PDF fields for identitas, rekening, paja
   assert.equal(def.sanitasi?.kie[0].ruangKelas, true);
   assert.equal(def.sanitasi?.kie[1].toilet, true);
   assert.equal(def.sanitasi?.kie[1].ruangKelas, false);
+});
+
+test('resolveKabupatenTtd returns kabupaten name and migrates legacy Lombang Laok', () => {
+  const def = createDefaultProfilSekolah();
+  assert.equal(def.kotaTandaTangan, 'Bangkalan');
+  assert.equal(
+    resolveKabupatenTtd({ ...def, kotaTandaTangan: 'Lombang Laok', kabupatenKota: 'Kabupaten Bangkalan' }),
+    'Bangkalan'
+  );
+  assert.equal(
+    resolveKabupatenTtd({ ...def, kotaTandaTangan: 'Sumenep', kabupatenKota: 'Kabupaten Sumenep' }),
+    'Sumenep'
+  );
+});
+
+test('resolveKopLines uses custom Kop overrides when provided and falls back cleanly', () => {
+  const def = createDefaultProfilSekolah();
+  const baseKop = resolveKopLines(def);
+  assert.equal(baseKop.namaSekolahKop, 'UPTD SDN LOMBANG LAOK 1');
+  assert.match(baseKop.alamatKop, /Jl\. Asem Manis/);
+
+  const customKop = resolveKopLines({
+    ...def,
+    kopNamaSekolah: 'UPTD SDN LOMBANG LAOK 1 BLEGA',
+    kopAlamat: 'Jl. Pendidikan No. 9 Blega Bangkalan',
+    kopKontak: 'Telp. (031) 123456 · Pos-el : sekolah@example.sch.id',
+  });
+  assert.equal(customKop.namaSekolahKop, 'UPTD SDN LOMBANG LAOK 1 BLEGA');
+  assert.equal(customKop.alamatKop, 'Jl. Pendidikan No. 9 Blega Bangkalan');
+  assert.match(customKop.kontakKop, /Telp\. \(031\) 123456/);
 });

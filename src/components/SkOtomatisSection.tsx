@@ -40,6 +40,7 @@ import {
   formatKopAddress,
   formatTanggalIndonesia,
   resolveEffectiveKepalaSekolah,
+  resolveKopLines,
 } from '../utils/schoolProfile';
 import {
   formatNipSpaced,
@@ -169,31 +170,32 @@ function drawSkKopPdf(
   const textRight = pageWidth - marginX - (hasRight ? sideLogoBox : 0);
   const centerX = hasLeft && hasRight ? pageWidth / 2 : (textLeft + textRight) / 2;
   const maxTextW = Math.max(80, textRight - textLeft - 4);
+  const kopResolved = resolveKopLines(profile);
 
   doc.setTextColor(0, 0, 0);
   doc.setFont('times', 'normal');
   doc.setFontSize(11.5);
-  doc.text((profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN').toUpperCase(), centerX, 15.5, {
+  doc.text(kopResolved.instansiInduk.toUpperCase(), centerX, 15.5, {
     align: 'center',
   });
   doc.setFont('times', 'bold');
   doc.setFontSize(15);
-  doc.text((profile.dinasPendidikan || 'DINAS PENDIDIKAN').toUpperCase(), centerX, 21.5, {
+  doc.text(kopResolved.dinasPendidikan.toUpperCase(), centerX, 21.5, {
     align: 'center',
   });
   doc.setFontSize(13);
-  doc.text((profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1').toUpperCase(), centerX, 27, {
+  doc.text(kopResolved.namaSekolahKop.toUpperCase(), centerX, 27, {
     align: 'center',
   });
 
   doc.setFont('times', 'normal');
   doc.setFontSize(9.5);
-  const addrLines = doc.splitTextToSize(kopAddress || '-', maxTextW);
+  const addrLines = doc.splitTextToSize(kopResolved.alamatKop || kopAddress || '-', maxTextW);
   doc.text(addrLines, centerX, 31.3, { align: 'center' });
 
   let nextY = 31.3 + addrLines.length * 3.8;
-  if (profile.email) {
-    doc.text(`Pos-el : ${profile.email}`, centerX, nextY, { align: 'center' });
+  if (kopResolved.kontakKop) {
+    doc.text(kopResolved.kontakKop, centerX, nextY, { align: 'center' });
     nextY += 3.5;
   }
 
@@ -687,10 +689,12 @@ export default function SkOtomatisSection({
       const textW = pageWidth - marginX - textX;
       const bottomLimit = pageHeight - 18;
 
+      const kopForPdf = resolveKopLines(profile);
+      const effectiveRightLogoUrl = config.logoSekolahKananDataUrl || kopForPdf.logoKananDataUrl;
       const [leftLogo, rightLogo] = await Promise.all([
-        loadImageAsDataUrl(LOGO_BANGKALAN),
-        config.logoSekolahKananDataUrl
-          ? loadImageAsDataUrl(config.logoSekolahKananDataUrl)
+        loadImageAsDataUrl(kopForPdf.logoKiriDataUrl || LOGO_BANGKALAN),
+        effectiveRightLogoUrl
+          ? loadImageAsDataUrl(effectiveRightLogoUrl)
           : Promise.resolve(null),
       ]);
 
@@ -1125,33 +1129,35 @@ export default function SkOtomatisSection({
   const inputCls =
     'w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]';
 
+  const kopPreviewData = resolveKopLines(profile);
+  const effectivePreviewRightLogo = config.logoSekolahKananDataUrl || kopPreviewData.logoKananDataUrl;
   const kopPreviewHeader = (
     <header className="mb-4">
       <div className="flex items-center gap-3">
         <div className="w-[74px] shrink-0 flex items-center justify-center">
           <img
-            src={LOGO_BANGKALAN}
-            alt="Logo Kabupaten Bangkalan"
+            src={kopPreviewData.logoKiriDataUrl || LOGO_BANGKALAN}
+            alt={`Logo ${kopPreviewData.instansiInduk}`}
             className="w-[68px] h-auto object-contain"
           />
         </div>
         <div className="flex-1 text-center leading-tight">
           <p className="text-[13.5px] uppercase tracking-wide">
-            {profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN'}
+            {kopPreviewData.instansiInduk}
           </p>
           <p className="text-[19px] font-bold uppercase tracking-wide mt-0.5">
-            {profile.dinasPendidikan || 'DINAS PENDIDIKAN'}
+            {kopPreviewData.dinasPendidikan}
           </p>
           <p className="text-[16px] font-bold uppercase tracking-wide mt-0.5">
-            {profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1'}
+            {kopPreviewData.namaSekolahKop}
           </p>
-          <p className="text-[11px] mt-1">{kopAddress}</p>
-          {profile.email && <p className="text-[11px]">Pos-el : {profile.email}</p>}
+          <p className="text-[11px] mt-1">{kopPreviewData.alamatKop || kopAddress}</p>
+          {kopPreviewData.kontakKop && <p className="text-[11px]">{kopPreviewData.kontakKop}</p>}
         </div>
-        {config.logoSekolahKananDataUrl ? (
+        {effectivePreviewRightLogo ? (
           <div className="w-[74px] shrink-0 flex items-center justify-center">
             <img
-              src={config.logoSekolahKananDataUrl}
+              src={effectivePreviewRightLogo}
               alt="Logo Sekolah"
               className="w-[68px] h-[68px] object-contain"
             />

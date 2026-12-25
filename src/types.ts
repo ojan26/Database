@@ -751,6 +751,11 @@ export interface ProfilSekolah {
   // Kepemimpinan & Kop / TTD Kepala Sekolah
   instansiInduk: string;
   dinasPendidikan: string;
+  kopNamaSekolah?: string;
+  kopAlamat?: string;
+  kopKontak?: string;
+  kopLogoKiriDataUrl?: string;
+  kopLogoKananDataUrl?: string;
   namaKepalaSekolah: string;
   nipKepalaSekolah: string;
   pangkatKepalaSekolah: string;

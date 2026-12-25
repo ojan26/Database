@@ -169,9 +169,14 @@ export function stripRegionPrefix(val?: string | null): string {
 export function resolveKotaTtd(profile?: Partial<ProfilSekolah> | null): string {
   if (!profile) return 'Bangkalan';
   const kabClean = stripRegionPrefix(profile.kabupatenKota);
+  const desaClean = stripRegionPrefix(profile.desaKelurahan).toLowerCase();
+  const kotaClean = stripRegionPrefix(profile.kotaTandaTangan);
+  const kotaLower = kotaClean.toLowerCase();
+
+  if (kotaClean && kotaLower !== 'lombang laok' && (!desaClean || kotaLower !== desaClean)) {
+    return kotaClean;
+  }
   if (kabClean) return kabClean;
-  const kotaClean = cleanValue(profile.kotaTandaTangan);
-  if (kotaClean) return kotaClean;
   return 'Bangkalan';
 }
 

@@ -13,6 +13,11 @@ import {
   Search,
   Sparkles,
   ScrollText,
+  Edit3,
+  ImagePlus,
+  RefreshCw,
+  Save,
+  X,
 } from 'lucide-react';
 import {
   Guru,
@@ -27,6 +32,8 @@ import {
   formatKopAddress,
   formatTanggalIndonesia,
   resolveEffectiveKepalaSekolah,
+  resolveKabupatenTtd,
+  resolveKopLines,
 } from '../utils/schoolProfile';
 import {
   extractParentInfoFromSiswa,
@@ -56,6 +63,8 @@ interface SuratKeteranganViewProps {
   mutasiList: MutasiSiswa[];
   suratKeluarCount: number;
   currentUserName?: string;
+  currentUserRole?: string;
+  onUpdateProfile?: (updated: ProfilSekolah) => void;
   onRecordSuratKeluar?: (record: SuratKeluar) => Promise<void>;
   initialJenisSurat?: JenisSurat;
   initialGuruKey?: string;
@@ -126,31 +135,47 @@ function loadImageAsDataUrl(
   });
 }
 
+interface KopPdfConfig {
+  instansiInduk: string;
+  dinasPendidikan: string;
+  namaSekolahKop: string;
+  alamatKop: string;
+  kontakKop: string;
+}
+
 function drawKopPdf(
   doc: jsPDF,
-  profile: ProfilSekolah,
+  kop: KopPdfConfig,
   kopLogoData: { dataUrl: string; width: number; height: number } | null,
-  kopAddress: string
+  kopRightData: { dataUrl: string; width: number; height: number } | null = null
 ): number {
   const pageWidth = doc.internal.pageSize.getWidth();
   const marginX = 18;
   const logoAreaW = 24;
-  const textCenterX = kopLogoData
-    ? (marginX + logoAreaW + (pageWidth - marginX)) / 2
-    : pageWidth / 2;
+  const textLeftX = marginX + (kopLogoData ? logoAreaW : 0);
+  const textRightX = pageWidth - marginX - (kopRightData ? logoAreaW : 0);
+  const textCenterX =
+    kopLogoData && kopRightData ? pageWidth / 2 : (textLeftX + textRightX) / 2;
 
   if (kopLogoData) {
     const targetH = 22;
     const ratio = kopLogoData.height > 0 ? kopLogoData.width / kopLogoData.height : 0.84;
-    const targetW = targetH * ratio;
+    const targetW = Math.min(22, targetH * ratio);
     doc.addImage(kopLogoData.dataUrl, 'PNG', marginX + 2, 11.5, targetW, targetH);
+  }
+
+  if (kopRightData) {
+    const targetH = 22;
+    const ratio = kopRightData.height > 0 ? kopRightData.width / kopRightData.height : 1;
+    const targetW = Math.min(22, targetH * ratio);
+    doc.addImage(kopRightData.dataUrl, 'PNG', pageWidth - marginX - targetW - 2, 11.5, targetW, targetH);
   }
 
   doc.setTextColor(0, 0, 0);
   doc.setFont('times', 'normal');
   doc.setFontSize(12);
   doc.text(
-    (profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN').toUpperCase(),
+    (kop.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN').toUpperCase(),
     textCenterX,
     15.5,
     { align: 'center' }
@@ -158,27 +183,27 @@ function drawKopPdf(
   doc.setFont('times', 'bold');
   doc.setFontSize(15);
   doc.text(
-    (profile.dinasPendidikan || 'DINAS PENDIDIKAN').toUpperCase(),
+    (kop.dinasPendidikan || 'DINAS PENDIDIKAN').toUpperCase(),
     textCenterX,
     21.5,
     { align: 'center' }
   );
   doc.setFontSize(13.5);
   doc.text(
-    (profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1').toUpperCase(),
+    (kop.namaSekolahKop || 'UPTD SDN LOMBANG LAOK 1').toUpperCase(),
     textCenterX,
     27,
     { align: 'center' }
   );
   doc.setFont('times', 'normal');
   doc.setFontSize(9.5);
-  const maxTextWidth = pageWidth - marginX * 2 - (kopLogoData ? logoAreaW : 0);
-  const wrappedAddress = doc.splitTextToSize(kopAddress || '-', maxTextWidth);
+  const maxTextWidth = Math.max(80, textRightX - textLeftX - 4);
+  const wrappedAddress = doc.splitTextToSize(kop.alamatKop || '-', maxTextWidth);
   doc.text(wrappedAddress, textCenterX, 31.5, { align: 'center' });
 
   let nextY = 31.5 + wrappedAddress.length * 4;
-  if (profile.email) {
-    doc.text(`Pos-el : ${profile.email}`, textCenterX, nextY, { align: 'center' });
+  if (kop.kontakKop) {
+    doc.text(kop.kontakKop, textCenterX, nextY, { align: 'center' });
     nextY += 3.5;
   }
 
@@ -200,6 +225,8 @@ export default function SuratKeteranganView({
   mutasiList,
   suratKeluarCount,
   currentUserName,
+  currentUserRole,
+  onUpdateProfile,
   onRecordSuratKeluar,
   initialJenisSurat,
   initialGuruKey,
@@ -265,18 +292,133 @@ export default function SuratKeteranganView({
   const [pangkatAtasanOverride, setPangkatAtasanOverride] = useState('');
   const [nipAtasanOverride, setNipAtasanOverride] = useState('');
 
+  // Editable Kop Surat state (initialized from Profil Sekolah, editable per-letter or saved to Profil)
+  const initialKop = useMemo(() => resolveKopLines(profile), []);
+  const [isKopEditorOpen, setIsKopEditorOpen] = useState(false);
+  const [kopInstansi, setKopInstansi] = useState(() => initialKop.instansiInduk);
+  const [kopDinas, setKopDinas] = useState(() => initialKop.dinasPendidikan);
+  const [kopNamaSekolah, setKopNamaSekolah] = useState(() => initialKop.namaSekolahKop);
+  const [kopAlamat, setKopAlamat] = useState(() => initialKop.alamatKop);
+  const [kopKontak, setKopKontak] = useState(() => initialKop.kontakKop);
+  const [kopKotaTtd, setKopKotaTtd] = useState(() => resolveKabupatenTtd(profile));
+  const [kopLogoKiriDataUrl, setKopLogoKiriDataUrl] = useState(() => initialKop.logoKiriDataUrl);
+  const [kopLogoKananDataUrl, setKopLogoKananDataUrl] = useState(() => initialKop.logoKananDataUrl);
+
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const canSaveKopToProfile = Boolean(onUpdateProfile) && currentUserRole !== 'Guru';
+
+  useEffect(() => {
+    const resolved = resolveKopLines(profile);
+    const resolvedKab = resolveKabupatenTtd(profile);
+    setKopInstansi(resolved.instansiInduk);
+    setKopDinas(resolved.dinasPendidikan);
+    setKopNamaSekolah(resolved.namaSekolahKop);
+    setKopAlamat(resolved.alamatKop);
+    setKopKontak(resolved.kontakKop);
+    setKopKotaTtd(resolvedKab);
+    setKopLogoKiriDataUrl(resolved.logoKiriDataUrl);
+    setKopLogoKananDataUrl(resolved.logoKananDataUrl);
+    setKotaTtdPernyataan(resolvedKab);
+  }, [profile]);
+
+  const syncKopFromProfile = () => {
+    const resolved = resolveKopLines(profile);
+    const resolvedKab = resolveKabupatenTtd(profile);
+    setKopInstansi(resolved.instansiInduk);
+    setKopDinas(resolved.dinasPendidikan);
+    setKopNamaSekolah(resolved.namaSekolahKop);
+    setKopAlamat(resolved.alamatKop);
+    setKopKontak(resolved.kontakKop);
+    setKopKotaTtd(resolvedKab);
+    setKopLogoKiriDataUrl(resolved.logoKiriDataUrl);
+    setKopLogoKananDataUrl(resolved.logoKananDataUrl);
+    setKotaTtdPernyataan(resolvedKab);
+    setSuccessMsg('Kop surat dikembalikan sesuai Profil Sekolah.');
+    setTimeout(() => setSuccessMsg(null), 3000);
+  };
+
+  const handleSaveKopToProfile = () => {
+    if (!onUpdateProfile || currentUserRole === 'Guru') return;
+    const updated: ProfilSekolah = {
+      ...profile,
+      instansiInduk: kopInstansi.trim() || profile.instansiInduk,
+      dinasPendidikan: kopDinas.trim() || profile.dinasPendidikan,
+      kopNamaSekolah: kopNamaSekolah.trim(),
+      kopAlamat: kopAlamat.trim(),
+      kopKontak: kopKontak.trim(),
+      kotaTandaTangan: kopKotaTtd.trim() || resolveKabupatenTtd(profile),
+      kopLogoKiriDataUrl,
+      kopLogoKananDataUrl,
+      updatedAt: new Date().toISOString(),
+    };
+    onUpdateProfile(updated);
+    setKotaTtdPernyataan(updated.kotaTandaTangan);
+    setSuccessMsg('Kop surat berhasil disimpan ke Profil Sekolah & disinkronkan ke Cloud.');
+    setTimeout(() => setSuccessMsg(null), 4000);
+  };
+
+  const handleKopLogoUpload = (target: 'kiri' | 'kanan', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('File logo harus berupa gambar (PNG/JPG).');
+      return;
+    }
+    if (file.size > 1024 * 1024 * 1.5) {
+      setErrorMsg('Ukuran file logo maksimal 1,5 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      if (target === 'kiri') setKopLogoKiriDataUrl(reader.result);
+      else setKopLogoKananDataUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const kepalaSekolah = useMemo(
     () => resolveEffectiveKepalaSekolah(profile, guruList),
     [profile, guruList]
   );
 
-  const kopAddress = useMemo(() => formatKopAddress(profile), [profile]);
-  const kotaTtd = useMemo(() => resolveKotaTtd(profile), [profile]);
+  const kopAddress = useMemo(
+    () => kopAlamat.trim() || formatKopAddress(profile),
+    [kopAlamat, profile]
+  );
+  const effectiveProfileForSk = useMemo<ProfilSekolah>(
+    () => ({
+      ...profile,
+      instansiInduk: kopInstansi.trim() || profile.instansiInduk,
+      dinasPendidikan: kopDinas.trim() || profile.dinasPendidikan,
+      kopNamaSekolah: kopNamaSekolah.trim(),
+      kopAlamat: kopAlamat.trim(),
+      kopKontak: kopKontak.trim(),
+      kotaTandaTangan: kopKotaTtd.trim() || resolveKabupatenTtd(profile),
+      kopLogoKiriDataUrl,
+      kopLogoKananDataUrl,
+    }),
+    [
+      profile,
+      kopInstansi,
+      kopDinas,
+      kopNamaSekolah,
+      kopAlamat,
+      kopKontak,
+      kopKotaTtd,
+      kopLogoKiriDataUrl,
+      kopLogoKananDataUrl,
+    ]
+  );
+  const kotaTtd = useMemo(
+    () => kopKotaTtd.trim() || resolveKotaTtd(profile),
+    [kopKotaTtd, profile]
+  );
   const kecamatanSekolah = useMemo(
     () => stripRegionPrefix(profile.kecamatan) || 'Blega',
     [profile.kecamatan]
@@ -544,7 +686,17 @@ export default function SuratKeteranganView({
       const pageWidth = doc.internal.pageSize.getWidth();
       const marginX = 22;
       const contentWidth = pageWidth - marginX * 2;
-      const kopLogoData = await loadImageAsDataUrl(logoKop);
+      const [kopLogoData, kopRightData] = await Promise.all([
+        loadImageAsDataUrl(kopLogoKiriDataUrl || logoKop),
+        kopLogoKananDataUrl ? loadImageAsDataUrl(kopLogoKananDataUrl) : Promise.resolve(null),
+      ]);
+      const kopPdfPayload: KopPdfConfig = {
+        instansiInduk: kopInstansi.trim() || profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN',
+        dinasPendidikan: kopDinas.trim() || profile.dinasPendidikan || 'DINAS PENDIDIKAN',
+        namaSekolahKop: kopNamaSekolah.trim() || profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1',
+        alamatKop: kopAddress || '-',
+        kontakKop: kopKontak.trim(),
+      };
 
       const drawKeyValueRows = (
         rows: [string, string][],
@@ -596,7 +748,7 @@ export default function SuratKeteranganView({
 
       if (jenisSurat === 'pindah') {
         // PAGE 1: SURAT KETERANGAN PINDAH SEKOLAH
-        const kopBottom = drawKopPdf(doc, profile, kopLogoData, kopAddress);
+        const kopBottom = drawKopPdf(doc, kopPdfPayload, kopLogoData, kopRightData);
         let y = kopBottom + 10;
 
         doc.setFont('times', 'bold');
@@ -849,7 +1001,7 @@ export default function SuratKeteranganView({
         doc.save(`surat_pindah_${safeName}.pdf`);
       } else if (jenisSurat === 'aktif') {
         // SURAT KETERANGAN AKTIF BELAJAR
-        const kopBottom = drawKopPdf(doc, profile, kopLogoData, kopAddress);
+        const kopBottom = drawKopPdf(doc, kopPdfPayload, kopLogoData, kopRightData);
         let y = kopBottom + 12;
 
         doc.setFont('times', 'bold');
@@ -915,7 +1067,7 @@ export default function SuratKeteranganView({
         // SURAT PERNYATAAN TIDAK MELAKUKAN PEREKAMAN KEHADIRAN (GURU)
         let y = 26;
         if (includeKopPernyataan) {
-          const kopBottom = drawKopPdf(doc, profile, kopLogoData, kopAddress);
+          const kopBottom = drawKopPdf(doc, kopPdfPayload, kopLogoData, kopRightData);
           y = kopBottom + 13;
         }
 
@@ -1052,26 +1204,34 @@ export default function SuratKeteranganView({
     <header className="text-black mb-6">
       <div className="flex items-center gap-4">
         <img
-          src={logoKop}
-          alt="Logo Pemerintah Kabupaten Bangkalan"
+          src={kopLogoKiriDataUrl || logoKop}
+          alt={`Logo ${kopInstansi || 'Instansi'}`}
           className="w-[74px] h-[88px] object-contain shrink-0"
         />
         <div className="flex-1 text-center leading-tight">
           <p className="text-[14px] font-normal tracking-wide uppercase">
-            {profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN'}
+            {kopInstansi || 'PEMERINTAH KABUPATEN BANGKALAN'}
           </p>
           <p className="text-[20px] font-extrabold tracking-wide uppercase mt-0.5">
-            {profile.dinasPendidikan || 'DINAS PENDIDIKAN'}
+            {kopDinas || 'DINAS PENDIDIKAN'}
           </p>
           <p className="text-[18px] font-extrabold tracking-wide uppercase mt-0.5">
-            {profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1'}
+            {kopNamaSekolah || profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1'}
           </p>
           <p className="text-[11px] font-normal mt-1">{kopAddress || '-'}</p>
-          {profile.email && (
-            <p className="text-[11px] font-normal">Pos-el : {profile.email}</p>
+          {kopKontak.trim() && (
+            <p className="text-[11px] font-normal">{kopKontak.trim()}</p>
           )}
         </div>
-        <div className="w-[46px] shrink-0 hidden sm:block print:block" aria-hidden="true" />
+        {kopLogoKananDataUrl ? (
+          <img
+            src={kopLogoKananDataUrl}
+            alt="Logo Sekolah"
+            className="w-[74px] h-[88px] object-contain shrink-0"
+          />
+        ) : (
+          <div className="w-[46px] shrink-0 hidden sm:block print:block" aria-hidden="true" />
+        )}
       </div>
       <div className="mt-2.5 space-y-[3px]">
         <div className="h-0 border-t-[3.5px] border-black" />
@@ -1101,38 +1261,52 @@ export default function SuratKeteranganView({
           </div>
         </div>
 
-        {jenisSurat !== 'sk_tugas' && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onRecordSuratKeluar && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsKopEditorOpen((v) => !v)}
+            className={`px-3.5 py-2 border rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              isKopEditorOpen
+                ? 'bg-[#e8f0fe] text-[#17469e] border-[#17469e]'
+                : 'bg-white hover:bg-[#f1f6fc] text-slate-700 border-[#dce6f5]'
+            }`}
+          >
+            <Edit3 className="w-3.5 h-3.5 text-[#17469e]" />
+            <span>{isKopEditorOpen ? 'Tutup Edit Kop' : 'Edit Kop Surat'}</span>
+          </button>
+          {jenisSurat !== 'sk_tugas' && (
+            <>
+              {onRecordSuratKeluar && (
+                <button
+                  type="button"
+                  onClick={handleRecordToSuratKeluar}
+                  disabled={isRecording}
+                  className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5 text-[#17469e]" />
+                  <span>{isRecording ? 'Mencatat...' : 'Catat ke Surat Keluar'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={handleRecordToSuratKeluar}
-                disabled={isRecording}
+                onClick={handleDownloadPdf}
+                disabled={isExportingPdf}
                 className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
               >
-                <Send className="w-3.5 h-3.5 text-[#17469e]" />
-                <span>{isRecording ? 'Mencatat...' : 'Catat ke Surat Keluar'}</span>
+                <FileDown className="w-3.5 h-3.5 text-[#139c64]" />
+                <span>{isExportingPdf ? 'Menyiapkan PDF...' : 'Unduh PDF'}</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={isExportingPdf}
-              className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
-            >
-              <FileDown className="w-3.5 h-3.5 text-[#139c64]" />
-              <span>{isExportingPdf ? 'Menyiapkan PDF...' : 'Unduh PDF'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="px-4 py-2 bg-[#17469e] hover:bg-[#10357a] text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Cetak A4</span>
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="px-4 py-2 bg-[#17469e] hover:bg-[#10357a] text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak A4</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Feedback banners */}
@@ -1204,9 +1378,190 @@ export default function SuratKeteranganView({
         </button>
       </div>
 
+      {/* Collapsible Kop Surat Editor Panel */}
+      {isKopEditorOpen && (
+        <section className="bg-white border border-[#dce6f5] rounded-2xl p-5 shadow-[0_2px_12px_rgba(21,65,146,0.05)] space-y-4 print:hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                Edit Kop Surat &amp; Wilayah Titimangsa
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Perubahan langsung tampil pada pratinjau/PDF surat ini, dan dapat disimpan permanen ke Profil Sekolah.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={syncKopFromProfile}
+                className="px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reset ke Profil</span>
+              </button>
+              {canSaveKopToProfile && (
+                <button
+                  type="button"
+                  onClick={handleSaveKopToProfile}
+                  className="px-3 py-1.5 text-xs font-bold text-white bg-[#17469e] hover:bg-[#10357a] rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Simpan ke Profil &amp; Cloud</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsKopEditorOpen(false)}
+                aria-label="Tutup editor kop"
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label htmlFor="sk-kop-instansi" className="text-[11px] font-semibold text-slate-700 block">
+                Baris 1: Pemerintah / Instansi Induk
+              </label>
+              <input
+                id="sk-kop-instansi"
+                type="text"
+                value={kopInstansi}
+                onChange={(e) => setKopInstansi(e.target.value)}
+                placeholder="Pemerintah Kabupaten Bangkalan"
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="sk-kop-dinas" className="text-[11px] font-semibold text-slate-700 block">
+                Baris 2: Dinas Pendidikan
+              </label>
+              <input
+                id="sk-kop-dinas"
+                type="text"
+                value={kopDinas}
+                onChange={(e) => setKopDinas(e.target.value)}
+                placeholder="Dinas Pendidikan"
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="sk-kop-sekolah" className="text-[11px] font-semibold text-slate-700 block">
+                Baris 3: Nama Sekolah (Kop)
+              </label>
+              <input
+                id="sk-kop-sekolah"
+                type="text"
+                value={kopNamaSekolah}
+                onChange={(e) => setKopNamaSekolah(e.target.value)}
+                placeholder={profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1'}
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+              />
+            </div>
+            <div className="space-y-1 md:col-span-2">
+              <label htmlFor="sk-kop-alamat" className="text-[11px] font-semibold text-slate-700 block">
+                Baris 4: Alamat Kop Surat
+              </label>
+              <input
+                id="sk-kop-alamat"
+                type="text"
+                value={kopAlamat}
+                onChange={(e) => setKopAlamat(e.target.value)}
+                placeholder="Jl. Asem Manis Desa Lombang Laok Kec. Blega Kab. Bangkalan 69174"
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="sk-kop-kontak" className="text-[11px] font-semibold text-slate-700 block">
+                Baris 5: Pos-el / Kontak Kop
+              </label>
+              <input
+                id="sk-kop-kontak"
+                type="text"
+                value={kopKontak}
+                onChange={(e) => setKopKontak(e.target.value)}
+                placeholder="Pos-el : sdnlombanglaok1blega@gmail.com"
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="sk-kop-kota-ttd" className="text-[11px] font-semibold text-slate-700 block">
+                Kabupaten / Kota Titimangsa TTD
+              </label>
+              <input
+                id="sk-kop-kota-ttd"
+                type="text"
+                value={kopKotaTtd}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setKopKotaTtd(val);
+                  setKotaTtdPernyataan(val);
+                }}
+                placeholder="Bangkalan"
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+              />
+            </div>
+            <div className="space-y-1">
+              <span className="text-[11px] font-semibold text-slate-700 block">
+                Logo Kop Kiri
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 cursor-pointer flex items-center gap-1.5">
+                  <ImagePlus className="w-3.5 h-3.5 text-[#17469e]" />
+                  <span>Ganti Logo Kiri</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => handleKopLogoUpload('kiri', e)}
+                    className="hidden"
+                  />
+                </label>
+                {kopLogoKiriDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setKopLogoKiriDataUrl('')}
+                    className="px-2.5 py-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 rounded-lg text-[11px] font-bold cursor-pointer"
+                  >
+                    Logo Default
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <span className="text-[11px] font-semibold text-slate-700 block">
+                Logo Kop Kanan (Opsional)
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-bold text-slate-700 cursor-pointer flex items-center gap-1.5">
+                  <ImagePlus className="w-3.5 h-3.5 text-[#17469e]" />
+                  <span>{kopLogoKananDataUrl ? 'Ganti Logo Kanan' : 'Upload Logo Kanan'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => handleKopLogoUpload('kanan', e)}
+                    className="hidden"
+                  />
+                </label>
+                {kopLogoKananDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setKopLogoKananDataUrl('')}
+                    className="px-2.5 py-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 rounded-lg text-[11px] font-bold cursor-pointer"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       {jenisSurat === 'sk_tugas' ? (
         <SkOtomatisSection
-          profile={profile}
+          profile={effectiveProfileForSk}
           guruList={guruList}
           rombelList={rombelList}
           suratKeluarCount={suratKeluarCount}

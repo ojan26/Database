@@ -4,7 +4,7 @@ import { formatNamaGuru } from './guruUtils';
 
 const PROFILE_STORAGE_KEY = 'edumaster_profil_sekolah';
 const ROMBEL_STORAGE_KEY = 'edumaster_dapodik_rombel';
-const CURRENT_PROFILE_SEED_VERSION = 2;
+const CURRENT_PROFILE_SEED_VERSION = 3;
 
 export function createDefaultSanitasiSekolah(): SanitasiSekolah {
   return {
@@ -122,16 +122,47 @@ export function createDefaultProfilSekolah(): ProfilSekolah {
 
     instansiInduk: 'Pemerintah Kabupaten Bangkalan',
     dinasPendidikan: 'Dinas Pendidikan',
+    kopNamaSekolah: '',
+    kopAlamat: '',
+    kopKontak: '',
+    kopLogoKiriDataUrl: '',
+    kopLogoKananDataUrl: '',
     namaKepalaSekolah: '',
     nipKepalaSekolah: '',
     pangkatKepalaSekolah: '',
     jabatanPenandatangan: 'Kepala Sekolah',
-    kotaTandaTangan: 'Lombang Laok',
+    kotaTandaTangan: 'Bangkalan',
     tanggalTandaTangan: todayIsoDate(),
 
     sumberData: 'Manual',
     profileSeedVersion: CURRENT_PROFILE_SEED_VERSION,
   };
+}
+
+function stripKabPrefix(val?: string | null): string {
+  return (val || '')
+    .trim()
+    .replace(/^(?:kabupaten|kab\.?|kota)\s+/i, '')
+    .trim();
+}
+
+export function resolveKabupatenTtd(profile?: Partial<ProfilSekolah> | null): string {
+  if (!profile) return 'Bangkalan';
+  const kabClean = stripKabPrefix(profile.kabupatenKota);
+  const rawKota = (profile.kotaTandaTangan || '').trim();
+  const desaClean = (profile.desaKelurahan || '').trim().toLowerCase();
+  const rawLower = rawKota.toLowerCase();
+
+  if (
+    !rawKota ||
+    rawKota === '-' ||
+    rawLower === 'lombang laok' ||
+    (desaClean && rawLower === desaClean)
+  ) {
+    return kabClean || 'Bangkalan';
+  }
+
+  return stripKabPrefix(rawKota) || kabClean || 'Bangkalan';
 }
 
 export function loadProfilSekolah(): ProfilSekolah {
@@ -207,6 +238,7 @@ export function loadProfilSekolah(): ProfilSekolah {
         merged.profileSeedVersion = CURRENT_PROFILE_SEED_VERSION;
       }
     }
+    merged.kotaTandaTangan = resolveKabupatenTtd(merged);
     return merged;
   } catch {
     return fallback;
@@ -219,6 +251,7 @@ export function saveProfilSekolah(profile: ProfilSekolah): ProfilSekolah {
     ...profile,
     namaSekolah: (profile.namaSekolah || '').trim(),
     npsn: (profile.npsn || '').replace(/\D/g, '').slice(0, 8),
+    kotaTandaTangan: resolveKabupatenTtd(profile),
     updatedAt: new Date().toISOString(),
   };
 
@@ -498,6 +531,37 @@ export function formatKopAddress(profile: ProfilSekolah): string {
   }
   if (profile.kodePos) parts.push(profile.kodePos.trim());
   return parts.join(' ');
+}
+
+export function resolveKopLines(profile: ProfilSekolah): {
+  instansiInduk: string;
+  dinasPendidikan: string;
+  namaSekolahKop: string;
+  alamatKop: string;
+  kontakKop: string;
+  logoKiriDataUrl: string;
+  logoKananDataUrl: string;
+} {
+  const defaultAlamat = [
+    formatKopAddress(profile) || formatFullAddress(profile) || '-',
+    profile.telepon ? `Telp. ${profile.telepon}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const defaultKontak = profile.email ? `Pos-el : ${profile.email}` : '';
+
+  return {
+    instansiInduk: (profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN').trim(),
+    dinasPendidikan: (profile.dinasPendidikan || 'DINAS PENDIDIKAN').trim(),
+    namaSekolahKop: (profile.kopNamaSekolah || profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1').trim(),
+    alamatKop: (profile.kopAlamat || defaultAlamat).trim(),
+    kontakKop: (profile.kopKontak !== undefined && profile.kopKontak.trim() !== ''
+      ? profile.kopKontak
+      : defaultKontak
+    ).trim(),
+    logoKiriDataUrl: (profile.kopLogoKiriDataUrl || '').trim(),
+    logoKananDataUrl: (profile.kopLogoKananDataUrl || '').trim(),
+  };
 }
 
 export function validateProfilSekolah(profile: ProfilSekolah): string | null {

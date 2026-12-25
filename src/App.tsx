@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, type FormEvent } from 'react';
 import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
 const logoIcon = "/ICON.png";
@@ -57,6 +57,8 @@ import {
   fetchMenuPermissionsFromSupabase,
   upsertMenuPermissionsToSupabase,
   subscribeAppSettingsRealtime,
+  fetchAppSettingFromSupabase,
+  upsertAppSettingToSupabase,
   fetchHariLiburFromSupabase,
   upsertHariLiburToSupabase,
   getLocalHariLibur,
@@ -87,6 +89,7 @@ import {
   loadSavedRombel,
   mapDapodikRombelToRingkas,
   mergeDapodikSekolahIntoProfile,
+  resolveKabupatenTtd,
   saveProfilSekolah,
   saveRombelList,
 } from './utils/schoolProfile';
@@ -125,6 +128,9 @@ import {
   Building2,
   Layers,
   FileText,
+  Calendar,
+  ChevronDown,
+  Plus,
 } from 'lucide-react';
 
 export default function App() {
@@ -176,6 +182,26 @@ export default function App() {
   // School Profile & Rombel (Offline-First persisted in localStorage)
   const [profilSekolah, setProfilSekolah] = useState<ProfilSekolah>(() => loadProfilSekolah());
   const [dapodikRombel, setDapodikRombel] = useState<RombelRingkas[]>(() => loadSavedRombel());
+  const [academicYears, setAcademicYears] = useState<string[]>(() => {
+    const base = ['2024/2025', '2025/2026', '2026/2027'];
+    try {
+      const saved = localStorage.getItem('edumaster_academic_years_v1');
+      const parsed = saved ? JSON.parse(saved) : [];
+      const merged = Array.from(
+        new Set([
+          ...base,
+          ...(Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string' && x.trim()) : []),
+        ])
+      );
+      return merged.sort((a, b) => a.localeCompare(b));
+    } catch {
+      return base;
+    }
+  });
+  const [isYearDropdownOpen, setIsYearDropdownOpen] = useState(false);
+  const [isAddingAcademicYear, setIsAddingAcademicYear] = useState(false);
+  const [newAcademicYearInput, setNewAcademicYearInput] = useState('');
+  const semesterBarRef = useRef<HTMLDivElement | null>(null);
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
@@ -630,7 +656,88 @@ export default function App() {
   const handleSaveProfilSekolah = (updated: ProfilSekolah) => {
     const saved = saveProfilSekolah(updated);
     setProfilSekolah(saved);
+    if (saved.tahunPelajaran) {
+      setAcademicYears((prev) => {
+        if (prev.includes(saved.tahunPelajaran)) return prev;
+        const next = [...prev, saved.tahunPelajaran].sort((a, b) => a.localeCompare(b));
+        localStorage.setItem('edumaster_academic_years_v1', JSON.stringify(next));
+        return next;
+      });
+    }
     syncProfilSekolahToCloud(saved).catch(() => {});
+  };
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (semesterBarRef.current && !semesterBarRef.current.contains(event.target as Node)) {
+        setIsYearDropdownOpen(false);
+        setIsAddingAcademicYear(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsYearDropdownOpen(false);
+        setIsAddingAcademicYear(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, []);
+
+  const persistAcademicYears = async (nextYears: string[]) => {
+    const sorted = Array.from(new Set(nextYears.map((y) => y.trim()).filter(Boolean))).sort((a, b) =>
+      a.localeCompare(b)
+    );
+    setAcademicYears(sorted);
+    localStorage.setItem('edumaster_academic_years_v1', JSON.stringify(sorted));
+    if (!isSupabaseConfigured()) return;
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    if (!isOnline) {
+      await enqueueOfflineAction({
+        type: 'app_settings',
+        action: 'update',
+        payload: { key: 'academic_years', value: sorted },
+      }).catch(() => {});
+      return;
+    }
+    try {
+      await upsertAppSettingToSupabase('academic_years', sorted);
+    } catch {
+      await enqueueOfflineAction({
+        type: 'app_settings',
+        action: 'update',
+        payload: { key: 'academic_years', value: sorted },
+      }).catch(() => {});
+    }
+  };
+
+  const handleSelectSemester = (semester: 'Ganjil' | 'Genap') => {
+    if (currentUserRole === 'Guru') return;
+    if (profilSekolah.semester === semester) return;
+    handleSaveProfilSekolah({ ...profilSekolah, semester });
+  };
+
+  const handleSelectTahunPelajaran = (tahunPelajaran: string) => {
+    if (currentUserRole === 'Guru') return;
+    setIsYearDropdownOpen(false);
+    if (profilSekolah.tahunPelajaran === tahunPelajaran) return;
+    handleSaveProfilSekolah({ ...profilSekolah, tahunPelajaran });
+  };
+
+  const handleAddAcademicYear = (e: FormEvent) => {
+    e.preventDefault();
+    if (currentUserRole === 'Guru') return;
+    const trimmed = newAcademicYearInput.trim();
+    if (!trimmed) return;
+    const nextYears = Array.from(new Set([...academicYears, trimmed]));
+    persistAcademicYears(nextYears).catch(() => {});
+    handleSaveProfilSekolah({ ...profilSekolah, tahunPelajaran: trimmed });
+    setNewAcademicYearInput('');
+    setIsAddingAcademicYear(false);
   };
 
   const handleSyncProfilFromDapodik = (sekolah: DapodikSekolah) => {
@@ -1346,6 +1453,10 @@ export default function App() {
       } else if (key === 'menu_permissions' && value && typeof value === 'object') {
         setMenuPermissions(value as Record<string, string[]>);
         localStorage.setItem('edumaster_menu_permissions_by_email', JSON.stringify(value));
+      } else if (key === 'academic_years' && Array.isArray(value)) {
+        const cleaned = Array.from(new Set(value.map((v) => String(v || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+        setAcademicYears(cleaned);
+        localStorage.setItem('edumaster_academic_years_v1', JSON.stringify(cleaned));
       }
     });
 
@@ -1380,7 +1491,7 @@ export default function App() {
 
       if (isSupabaseConfigured()) {
         try {
-          const [s, g, a, m, sm, sk, remoteProfil, remoteRombel, remoteSuratCfg, remoteUsers, remoteMenuPerms] = await Promise.all([
+          const [s, g, a, m, sm, sk, remoteProfil, remoteRombel, remoteSuratCfg, remoteUsers, remoteMenuPerms, , remoteAcademicYears] = await Promise.all([
             fetchSiswaFromSupabase(),
             fetchGuruFromSupabase(),
             fetchAuditLogsFromSupabase(),
@@ -1393,6 +1504,7 @@ export default function App() {
             fetchAppUsersFromSupabase().catch(() => []),
             fetchMenuPermissionsFromSupabase().catch(() => null),
             fetchHariLiburFromSupabase().catch(() => []),
+            fetchAppSettingFromSupabase<string[]>('academic_years').catch(() => null),
           ]);
           siswaList = s || [];
           guruList = g || [];
@@ -1407,6 +1519,18 @@ export default function App() {
           } else {
             const localProfil = loadProfilSekolah();
             upsertProfilSekolahToSupabase(localProfil).catch(() => {});
+          }
+
+          if (Array.isArray(remoteAcademicYears) && remoteAcademicYears.length > 0) {
+            const mergedYears = Array.from(
+              new Set([
+                ...['2024/2025', '2025/2026', '2026/2027'],
+                ...remoteAcademicYears.map((y) => String(y || '').trim()).filter(Boolean),
+                ...(remoteProfil?.tahunPelajaran ? [remoteProfil.tahunPelajaran] : []),
+              ])
+            ).sort((a, b) => a.localeCompare(b));
+            setAcademicYears(mergedYears);
+            localStorage.setItem('edumaster_academic_years_v1', JSON.stringify(mergedYears));
           }
 
           if (Array.isArray(remoteRombel) && remoteRombel.length > 0) {
@@ -3328,10 +3452,10 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <div className="text-[#17469e] font-extrabold text-[11px] tracking-tight leading-tight truncate">
-                UPTD SDN LOMBANG LAOK 1
+                {profilSekolah.namaSekolah || 'UPTD SDN LOMBANG LAOK 1'}
               </div>
               <div className="text-[10px] text-slate-500 font-medium truncate mt-0.5">
-                Lombang Laok, Sumenep
+                {profilSekolah.kecamatan || 'Blega'}, {resolveKabupatenTtd(profilSekolah)}
               </div>
             </div>
           </div>
@@ -3569,12 +3693,29 @@ export default function App() {
           )}
         </nav>
 
-        {/* Workspace details */}
+        {/* Workspace details & User account */}
         <div className="p-4 border-t border-white/15 space-y-3">
-          {user?.name && (
-            <div className="text-[11px] text-blue-100/85 px-1 truncate">
-              <div className="text-[9px] uppercase tracking-wider text-blue-200/70 font-semibold">Operator Aktif</div>
-              <div className="font-bold text-white truncate mt-0.5">{user.name}</div>
+          {user && (
+            <div className="flex items-center gap-2.5 px-1.5 py-1.5 rounded-xl bg-white/10">
+              <img
+                src={user.photoURL || 'https://www.gravatar.com/avatar?d=mp'}
+                alt={user.displayName || currentUserObj?.name || 'Operator'}
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 rounded-full border border-white/25 object-cover bg-white/10 shrink-0"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-white truncate">
+                    {user.displayName || currentUserObj?.name || 'Operator'}
+                  </span>
+                  <span className="text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-wider bg-white/20 text-white shrink-0">
+                    {currentUserRole}
+                  </span>
+                </div>
+                <span className="text-[10px] text-blue-100/75 block font-mono truncate">
+                  {user.email}
+                </span>
+              </div>
             </div>
           )}
 
@@ -3646,44 +3787,161 @@ export default function App() {
               </span>
             </button>
 
-            {/* User Account avatar */}
-            {user && (() => {
-              const currentUserObj = users.find(u => u.email.toLowerCase() === user.email?.toLowerCase());
-              const isDefaultSuperadmin = user.email?.toLowerCase() === 'ahmadfawzanrohman@gmail.com' || 
-                                          user.email?.toLowerCase() === 'fasen.syl@gmail.com' || 
-                                          user.email?.toLowerCase() === 'fazan.syl@gmail.com';
-              const currentUserRole = currentUserObj?.role || (isDefaultSuperadmin ? 'Superadmin' : 'Guru');
-              return (
-                <div className="flex items-center gap-3 pl-4 border-l border-slate-200">
-                  <img
-                    src={user.photoURL || 'https://www.gravatar.com/avatar?d=mp'}
-                    alt={user.displayName || 'Pendidik'}
-                    referrerPolicy="no-referrer"
-                    className="w-8.5 h-8.5 rounded-full border border-slate-200 object-cover bg-slate-50 shadow-xs"
-                  />
-                  <div className="hidden lg:block text-left">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-xs text-slate-800 block leading-tight">
-                        {user.displayName}
-                      </span>
-                      <span className="text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-100">
-                        {currentUserRole}
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 block font-mono leading-none mt-0.5">
-                      {user.email}
+            {/* Semester & Tahun Pelajaran Switcher (menggantikan profil pojok kanan atas) */}
+            <div ref={semesterBarRef} className="relative flex items-center gap-2.5 pl-3 border-l border-slate-200">
+              {/* Year Dropdown Trigger */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (currentUserRole === 'Guru') return;
+                    setIsYearDropdownOpen((v) => !v);
+                    setIsAddingAcademicYear(false);
+                  }}
+                  disabled={currentUserRole === 'Guru'}
+                  title={
+                    currentUserRole === 'Guru'
+                      ? 'Tahun Pelajaran & Semester aktif diatur oleh Admin / Kepala Sekolah'
+                      : 'Pilih Tahun Pelajaran aktif'
+                  }
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition-colors text-left ${
+                    currentUserRole === 'Guru'
+                      ? 'cursor-default opacity-85'
+                      : 'hover:bg-slate-50 cursor-pointer'
+                  }`}
+                >
+                  <Calendar className="w-4 h-4 text-[#17469e] shrink-0" />
+                  <div className="leading-tight">
+                    <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                      SEMESTER
+                    </span>
+                    <span className="block text-xs font-extrabold text-slate-800 whitespace-nowrap">
+                      TP {profilSekolah.tahunPelajaran || '2026/2027'}
                     </span>
                   </div>
+                  {currentUserRole !== 'Guru' && (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  )}
+                </button>
+
+                {isYearDropdownOpen && (
+                  <div className="absolute right-0 top-full mt-1.5 w-44 bg-white border border-[#dce6f5] rounded-xl shadow-lg py-1.5 z-40">
+                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Tahun Pelajaran
+                    </div>
+                    {academicYears.map((yr) => {
+                      const active = profilSekolah.tahunPelajaran === yr;
+                      return (
+                        <button
+                          key={yr}
+                          type="button"
+                          onClick={() => handleSelectTahunPelajaran(yr)}
+                          className={`w-full px-3 py-2 text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#e8f0fe] text-[#17469e]'
+                              : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span>TP {yr}</span>
+                          {active && <Check className="w-3.5 h-3.5 text-[#17469e]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Segmented Ganjil / Genap / + Tambah Bar */}
+              <div className="flex items-center bg-[#f4f7fc] border border-[#dce6f5] rounded-xl p-1 gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleSelectSemester('Ganjil')}
+                  disabled={currentUserRole === 'Guru'}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                    profilSekolah.semester === 'Ganjil'
+                      ? 'bg-[#17469e] text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-white/80'
+                  } ${currentUserRole === 'Guru' ? 'cursor-default' : 'cursor-pointer'}`}
+                >
+                  Ganjil
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSemester('Genap')}
+                  disabled={currentUserRole === 'Guru'}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                    profilSekolah.semester === 'Genap'
+                      ? 'bg-[#17469e] text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-white/80'
+                  } ${currentUserRole === 'Guru' ? 'cursor-default' : 'cursor-pointer'}`}
+                >
+                  Genap
+                </button>
+                {currentUserRole !== 'Guru' && (
                   <button
-                    onClick={handleLogout}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                    title="Log Out dari Sistem"
+                    type="button"
+                    onClick={() => {
+                      const currentParts = (profilSekolah.tahunPelajaran || '2026/2027').split('/');
+                      const baseEnd = parseInt(currentParts[1] || '2027', 10);
+                      if (!Number.isNaN(baseEnd)) {
+                        setNewAcademicYearInput(`${baseEnd}/${baseEnd + 1}`);
+                      }
+                      setIsAddingAcademicYear((v) => !v);
+                      setIsYearDropdownOpen(false);
+                    }}
+                    className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#17469e] hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+                    title="Tambah Tahun Pelajaran Baru"
                   >
-                    <LogOut className="w-4 h-4" />
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah</span>
                   </button>
-                </div>
-              );
-            })()}
+                )}
+              </div>
+
+              {/* Popover Tambah Tahun Pelajaran Baru */}
+              {isAddingAcademicYear && (
+                <form
+                  onSubmit={handleAddAcademicYear}
+                  className="absolute right-0 top-full mt-1.5 w-64 bg-white border border-[#dce6f5] rounded-xl shadow-lg p-3 z-40 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold text-slate-800">
+                      Tambah Tahun Pelajaran
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingAcademicYear(false)}
+                      className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={newAcademicYearInput}
+                    onChange={(e) => setNewAcademicYearInput(e.target.value)}
+                    placeholder="Contoh: 2027/2028"
+                    autoFocus
+                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                  />
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingAcademicYear(false)}
+                      className="px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-3 py-1 text-[11px] font-bold text-white bg-[#17469e] hover:bg-[#10357a] rounded-lg cursor-pointer"
+                    >
+                      Simpan
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
         </header>
 
@@ -4040,6 +4298,8 @@ export default function App() {
                     mutasiList={mutasi}
                     suratKeluarCount={suratKeluar.length}
                     currentUserName={currentUserObj?.name || user?.displayName || user?.email || 'Tata Usaha'}
+                    currentUserRole={currentUserRole}
+                    onUpdateProfile={handleSaveProfilSekolah}
                     onRecordSuratKeluar={handleAddSuratKeluar}
                     initialJenisSurat={suratInitialJenis}
                     initialGuruKey={suratInitialGuruKey}

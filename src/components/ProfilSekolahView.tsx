@@ -13,6 +13,7 @@ import {
   AlertCircle,
   UserCheck,
   RefreshCw,
+  ImagePlus,
 } from 'lucide-react';
 import { Guru, ProfilSekolah, RombelRingkas, Siswa } from '../types';
 import {
@@ -22,6 +23,8 @@ import {
   formatKopAddress,
   formatTanggalIndonesia,
   resolveEffectiveKepalaSekolah,
+  resolveKabupatenTtd,
+  resolveKopLines,
   validateProfilSekolah,
 } from '../utils/schoolProfile';
 import { formatNamaGuru } from '../utils/guruUtils';
@@ -84,6 +87,26 @@ export default function ProfilSekolahView({
   const [includeSanitasiInPrint, setIncludeSanitasiInPrint] = useState(true);
   const [includeGuruInPrint, setIncludeGuruInPrint] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isEditingKop, setIsEditingKop] = useState(false);
+  const [kopDraft, setKopDraft] = useState<{
+    instansiInduk: string;
+    dinasPendidikan: string;
+    kopNamaSekolah: string;
+    kopAlamat: string;
+    kopKontak: string;
+    kotaTandaTangan: string;
+    kopLogoKiriDataUrl: string;
+    kopLogoKananDataUrl: string;
+  }>({
+    instansiInduk: '',
+    dinasPendidikan: '',
+    kopNamaSekolah: '',
+    kopAlamat: '',
+    kopKontak: '',
+    kotaTandaTangan: '',
+    kopLogoKiriDataUrl: '',
+    kopLogoKananDataUrl: '',
+  });
 
   const canEdit = currentUserRole !== 'Guru';
 
@@ -134,10 +157,86 @@ export default function ProfilSekolahView({
 
   const kopAddress = useMemo(() => formatKopAddress(activeProfile), [activeProfile]);
   const fullAddress = useMemo(() => formatFullAddress(activeProfile), [activeProfile]);
+  const kopResolved = useMemo(() => resolveKopLines(activeProfile), [activeProfile]);
+  const kabupatenTtd = useMemo(() => resolveKabupatenTtd(activeProfile), [activeProfile]);
   const tanggalTtdFormatted = useMemo(
     () => formatTanggalIndonesia(activeProfile.tanggalTandaTangan),
     [activeProfile.tanggalTandaTangan]
   );
+
+  const startEditKop = () => {
+    const currentKop = resolveKopLines(profile);
+    setKopDraft({
+      instansiInduk: currentKop.instansiInduk,
+      dinasPendidikan: currentKop.dinasPendidikan,
+      kopNamaSekolah: currentKop.namaSekolahKop,
+      kopAlamat: currentKop.alamatKop,
+      kopKontak: currentKop.kontakKop,
+      kotaTandaTangan: resolveKabupatenTtd(profile),
+      kopLogoKiriDataUrl: currentKop.logoKiriDataUrl,
+      kopLogoKananDataUrl: currentKop.logoKananDataUrl,
+    });
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsEditingKop(true);
+  };
+
+  const handleSaveKop = (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated: ProfilSekolah = {
+      ...profile,
+      instansiInduk: kopDraft.instansiInduk.trim() || profile.instansiInduk,
+      dinasPendidikan: kopDraft.dinasPendidikan.trim() || profile.dinasPendidikan,
+      kopNamaSekolah: kopDraft.kopNamaSekolah.trim(),
+      kopAlamat: kopDraft.kopAlamat.trim(),
+      kopKontak: kopDraft.kopKontak.trim(),
+      kotaTandaTangan: kopDraft.kotaTandaTangan.trim() || resolveKabupatenTtd(profile),
+      kopLogoKiriDataUrl: kopDraft.kopLogoKiriDataUrl,
+      kopLogoKananDataUrl: kopDraft.kopLogoKananDataUrl,
+      updatedAt: new Date().toISOString(),
+    };
+    onSaveProfile(updated);
+    setIsEditingKop(false);
+    setSuccessMsg('Kop surat profil berhasil disimpan dan disinkronkan.');
+    setTimeout(() => setSuccessMsg(null), 4000);
+  };
+
+  const handleKopLogoFile = (
+    target: 'kiri' | 'kanan',
+    mode: 'kopModal' | 'editForm',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('File logo harus berupa gambar (PNG/JPG).');
+      return;
+    }
+    if (file.size > 1024 * 1024 * 1.5) {
+      setErrorMsg('Ukuran file logo maksimal 1,5 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const dataUrl = reader.result;
+      if (mode === 'kopModal') {
+        setKopDraft((prev) =>
+          target === 'kiri'
+            ? { ...prev, kopLogoKiriDataUrl: dataUrl }
+            : { ...prev, kopLogoKananDataUrl: dataUrl }
+        );
+      } else {
+        setDraft((prev) =>
+          target === 'kiri'
+            ? { ...prev, kopLogoKiriDataUrl: dataUrl }
+            : { ...prev, kopLogoKananDataUrl: dataUrl }
+        );
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const startEdit = () => {
     setDraft({ ...profile });
@@ -209,48 +308,55 @@ export default function ProfilSekolahView({
       const pageHeight = doc.internal.pageSize.getHeight();
       const marginX = 16;
 
-      // Kop Surat Resmi (sesuai contoh resmi Kabupaten Bangkalan)
-      const kopLogoData = await loadImageAsDataUrl(logoKop);
+      // Kop Surat Resmi
+      const kopPdf = resolveKopLines(profile);
+      const [kopLogoData, kopRightData] = await Promise.all([
+        loadImageAsDataUrl(kopPdf.logoKiriDataUrl || logoKop),
+        kopPdf.logoKananDataUrl ? loadImageAsDataUrl(kopPdf.logoKananDataUrl) : Promise.resolve(null),
+      ]);
       const logoAreaW = 24;
-      const textCenterX = kopLogoData ? (marginX + logoAreaW + (pageWidth - marginX)) / 2 : pageWidth / 2;
+      const textLeftX = marginX + (kopLogoData ? logoAreaW : 0);
+      const textRightX = pageWidth - marginX - (kopRightData ? logoAreaW : 0);
+      const textCenterX =
+        kopLogoData && kopRightData ? pageWidth / 2 : (textLeftX + textRightX) / 2;
 
       if (kopLogoData) {
         const targetH = 22;
         const ratio = kopLogoData.height > 0 ? kopLogoData.width / kopLogoData.height : 0.84;
-        const targetW = targetH * ratio;
+        const targetW = Math.min(22, targetH * ratio);
         doc.addImage(kopLogoData.dataUrl, 'PNG', marginX + 2, 11.5, targetW, targetH);
+      }
+      if (kopRightData) {
+        const targetH = 22;
+        const ratio = kopRightData.height > 0 ? kopRightData.width / kopRightData.height : 1;
+        const targetW = Math.min(22, targetH * ratio);
+        doc.addImage(kopRightData.dataUrl, 'PNG', pageWidth - marginX - targetW - 2, 11.5, targetW, targetH);
       }
 
       doc.setTextColor(0, 0, 0);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(12);
-      doc.text((profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN').toUpperCase(), textCenterX, 15.5, {
+      doc.text(kopPdf.instansiInduk.toUpperCase(), textCenterX, 15.5, {
         align: 'center',
       });
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(15);
-      doc.text((profile.dinasPendidikan || 'DINAS PENDIDIKAN').toUpperCase(), textCenterX, 21.5, {
+      doc.text(kopPdf.dinasPendidikan.toUpperCase(), textCenterX, 21.5, {
         align: 'center',
       });
       doc.setFontSize(13.5);
-      doc.text((profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1').toUpperCase(), textCenterX, 27, {
+      doc.text(kopPdf.namaSekolahKop.toUpperCase(), textCenterX, 27, {
         align: 'center',
       });
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9);
-      const maxTextWidth = pageWidth - marginX * 2 - (kopLogoData ? logoAreaW : 0);
-      const addressLine = [
-        kopAddress || fullAddress || '-',
-        profile.telepon ? `Telp. ${profile.telepon}` : '',
-      ]
-        .filter(Boolean)
-        .join('  ');
-      const wrappedAddress = doc.splitTextToSize(addressLine, maxTextWidth);
+      const maxTextWidth = Math.max(80, textRightX - textLeftX - 4);
+      const wrappedAddress = doc.splitTextToSize(kopPdf.alamatKop || '-', maxTextWidth);
       doc.text(wrappedAddress, textCenterX, 31.5, { align: 'center' });
 
       let nextY = 31.5 + wrappedAddress.length * 4;
-      if (profile.email) {
-        doc.text(`Pos-el : ${profile.email}`, textCenterX, nextY, { align: 'center' });
+      if (kopPdf.kontakKop) {
+        doc.text(kopPdf.kontakKop, textCenterX, nextY, { align: 'center' });
         nextY += 3.5;
       }
 
@@ -531,7 +637,7 @@ export default function ProfilSekolahView({
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9.5);
       doc.text(
-        `${profile.kotaTandaTangan || profile.kabupatenKota || '.............'}, ${formatTanggalIndonesia(profile.tanggalTandaTangan)}`,
+        `${resolveKabupatenTtd(profile)}, ${formatTanggalIndonesia(profile.tanggalTandaTangan)}`,
         signX,
         cursorY,
         { align: 'center' }
@@ -718,14 +824,24 @@ export default function ProfilSekolahView({
             </button>
           )}
           {!isEditing && canEdit && (
-            <button
-              type="button"
-              onClick={startEdit}
-              className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Edit3 className="w-3.5 h-3.5 text-[#17469e]" />
-              <span>Edit Profil</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={startEditKop}
+                className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <ImagePlus className="w-3.5 h-3.5 text-[#17469e]" />
+                <span>Edit Kop</span>
+              </button>
+              <button
+                type="button"
+                onClick={startEdit}
+                className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-[#17469e]" />
+                <span>Edit Profil</span>
+              </button>
+            </>
           )}
           {!isEditing && (
             <button
@@ -1473,13 +1589,14 @@ export default function ProfilSekolahView({
               </div>
               <div>
                 <label htmlFor="pf-kota-ttd" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Kota Titimangsa
+                  Kabupaten / Kota Titimangsa
                 </label>
                 <input
                   id="pf-kota-ttd"
                   type="text"
                   value={draft.kotaTandaTangan}
                   onChange={(e) => updateField('kotaTandaTangan', e.target.value)}
+                  placeholder="Contoh: Bangkalan"
                   className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
                 />
               </div>
@@ -1494,6 +1611,95 @@ export default function ProfilSekolahView({
                   onChange={(e) => updateField('tanggalTandaTangan', e.target.value)}
                   className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
                 />
+              </div>
+              <div>
+                <label htmlFor="pf-kop-nama" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nama Sekolah di Kop (Opsional)
+                </label>
+                <input
+                  id="pf-kop-nama"
+                  type="text"
+                  placeholder={draft.namaSekolah}
+                  value={draft.kopNamaSekolah || ''}
+                  onChange={(e) => updateField('kopNamaSekolah', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="pf-kop-alamat" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Alamat di Kop (Opsional)
+                </label>
+                <input
+                  id="pf-kop-alamat"
+                  type="text"
+                  placeholder={formatKopAddress(draft)}
+                  value={draft.kopAlamat || ''}
+                  onChange={(e) => updateField('kopAlamat', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div>
+                <label htmlFor="pf-kop-kontak" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Pos-el / Kontak Kop (Opsional)
+                </label>
+                <input
+                  id="pf-kop-kontak"
+                  type="text"
+                  placeholder={draft.email ? `Pos-el : ${draft.email}` : 'Pos-el : ...'}
+                  value={draft.kopKontak || ''}
+                  onChange={(e) => updateField('kopKontak', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Logo Kiri Kop
+                </label>
+                <div className="flex items-center gap-2">
+                  <label className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer">
+                    <span>{draft.kopLogoKiriDataUrl ? 'Ganti Logo' : 'Unggah Logo'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => handleKopLogoFile('kiri', 'editForm', e)}
+                      className="hidden"
+                    />
+                  </label>
+                  {draft.kopLogoKiriDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateField('kopLogoKiriDataUrl', '')}
+                      className="text-xs text-rose-600 font-semibold hover:underline cursor-pointer"
+                    >
+                      Reset Default
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Logo Kanan Kop (Opsional)
+                </label>
+                <div className="flex items-center gap-2">
+                  <label className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer">
+                    <span>{draft.kopLogoKananDataUrl ? 'Ganti Logo' : 'Unggah Logo'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => handleKopLogoFile('kanan', 'editForm', e)}
+                      className="hidden"
+                    />
+                  </label>
+                  {draft.kopLogoKananDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateField('kopLogoKananDataUrl', '')}
+                      className="text-xs text-rose-600 font-semibold hover:underline cursor-pointer"
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </fieldset>
@@ -1526,31 +1732,39 @@ export default function ProfilSekolahView({
             <div className="flex items-center gap-3 sm:gap-5 px-1 sm:px-3">
               <div className="w-[74px] h-[88px] sm:w-[86px] sm:h-[102px] shrink-0 flex items-center justify-center bg-white print:w-[82px] print:h-[98px]">
                 <img
-                  src={logoKop}
-                  alt={`Logo ${activeProfile.instansiInduk || 'Kabupaten Bangkalan'}`}
+                  src={kopResolved.logoKiriDataUrl || logoKop}
+                  alt={`Logo ${kopResolved.instansiInduk}`}
                   className="w-full h-full object-contain"
                 />
               </div>
               <div className="flex-1 text-center leading-tight">
                 <p className="text-[13px] sm:text-[17px] font-normal tracking-[0.02em] text-black uppercase print:text-[15px]">
-                  {activeProfile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN'}
+                  {kopResolved.instansiInduk}
                 </p>
                 <p className="text-[17px] sm:text-[22px] font-bold tracking-[0.02em] text-black uppercase mt-0.5 print:text-[20px]">
-                  {activeProfile.dinasPendidikan || 'DINAS PENDIDIKAN'}
+                  {kopResolved.dinasPendidikan}
                 </p>
                 <h1 className="text-[15px] sm:text-[20px] font-bold tracking-[0.015em] text-black uppercase mt-0.5 print:text-[17.5px]">
-                  {activeProfile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1'}
+                  {kopResolved.namaSekolahKop}
                 </h1>
                 <p className="text-[11px] sm:text-[13px] font-normal text-black mt-1 leading-snug print:text-[11.5px]">
-                  {kopAddress || fullAddress || '-'}
-                  {activeProfile.telepon ? ` Telp. ${activeProfile.telepon}` : ''}
+                  {kopResolved.alamatKop || '-'}
                 </p>
-                {activeProfile.email && (
+                {kopResolved.kontakKop && (
                   <p className="text-[11px] sm:text-[13px] font-normal text-black leading-snug print:text-[11.5px]">
-                    Pos-el : {activeProfile.email}
+                    {kopResolved.kontakKop}
                   </p>
                 )}
               </div>
+              {kopResolved.logoKananDataUrl && (
+                <div className="w-[74px] h-[88px] sm:w-[86px] sm:h-[102px] shrink-0 flex items-center justify-center bg-white print:w-[82px] print:h-[98px]">
+                  <img
+                    src={kopResolved.logoKananDataUrl}
+                    alt="Logo Sekolah"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              )}
             </div>
             {/* Garis Ganda Resmi (tebal atas, tipis bawah — pakai border agar selalu tercetak) */}
             <div className="mt-2.5 space-y-[2.5px] w-full print:block">
@@ -2041,8 +2255,7 @@ export default function ProfilSekolahView({
               {/* Signature Block */}
               <div className="sm:ml-auto w-full sm:w-72 text-center text-xs space-y-1">
                 <p className="text-slate-800">
-                  {activeProfile.kotaTandaTangan || activeProfile.kabupatenKota || '.............'},{' '}
-                  {tanggalTtdFormatted}
+                  {kabupatenTtd}, {tanggalTtdFormatted}
                 </p>
                 <p className="font-semibold text-slate-900">
                   {kepalaSekolah.jabatan || 'Kepala Sekolah'}
@@ -2068,6 +2281,202 @@ export default function ProfilSekolahView({
             </div>
           </section>
         </article>
+      )}
+
+      {/* MODAL EDIT KOP SURAT PROFIL */}
+      {isEditingKop && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[1px] flex items-center justify-center p-4 print:hidden">
+          <form
+            onSubmit={handleSaveKop}
+            className="bg-white border border-[#dce6f5] rounded-2xl shadow-xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]"
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  Edit Kop Surat &amp; Wilayah Titimangsa
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Berlaku untuk pratinjau &amp; PDF Profil Sekolah serta tersimpan ke Cloud.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsEditingKop(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto">
+              {/* Live Mini Kop Preview */}
+              <div className="border border-slate-200 rounded-xl p-4 bg-white text-black">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={kopDraft.kopLogoKiriDataUrl || logoKop}
+                    alt="Logo Kiri"
+                    className="w-12 h-14 object-contain shrink-0"
+                  />
+                  <div className="flex-1 text-center leading-tight">
+                    <p className="text-[11px] uppercase">{kopDraft.instansiInduk || '-'}</p>
+                    <p className="text-[14px] font-bold uppercase">{kopDraft.dinasPendidikan || '-'}</p>
+                    <p className="text-[13px] font-bold uppercase">{kopDraft.kopNamaSekolah || '-'}</p>
+                    <p className="text-[10px] mt-0.5">{kopDraft.kopAlamat || '-'}</p>
+                    {kopDraft.kopKontak && <p className="text-[10px]">{kopDraft.kopKontak}</p>}
+                  </div>
+                  {kopDraft.kopLogoKananDataUrl && (
+                    <img
+                      src={kopDraft.kopLogoKananDataUrl}
+                      alt="Logo Kanan"
+                      className="w-12 h-14 object-contain shrink-0"
+                    />
+                  )}
+                </div>
+                <div className="mt-2 space-y-[2px]">
+                  <div className="border-t-[2.5px] border-black" />
+                  <div className="border-t border-black" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Baris 1: Instansi Induk / Kabupaten
+                  </label>
+                  <input
+                    type="text"
+                    value={kopDraft.instansiInduk}
+                    onChange={(e) => setKopDraft((p) => ({ ...p, instansiInduk: e.target.value }))}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Baris 2: Dinas Pendidikan
+                  </label>
+                  <input
+                    type="text"
+                    value={kopDraft.dinasPendidikan}
+                    onChange={(e) => setKopDraft((p) => ({ ...p, dinasPendidikan: e.target.value }))}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Baris 3: Nama Satuan Pendidikan di Kop
+                  </label>
+                  <input
+                    type="text"
+                    value={kopDraft.kopNamaSekolah}
+                    onChange={(e) => setKopDraft((p) => ({ ...p, kopNamaSekolah: e.target.value }))}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Baris 4: Alamat Lengkap Kop
+                  </label>
+                  <input
+                    type="text"
+                    value={kopDraft.kopAlamat}
+                    onChange={(e) => setKopDraft((p) => ({ ...p, kopAlamat: e.target.value }))}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Baris 5: Pos-el / Telepon
+                  </label>
+                  <input
+                    type="text"
+                    value={kopDraft.kopKontak}
+                    onChange={(e) => setKopDraft((p) => ({ ...p, kopKontak: e.target.value }))}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Kabupaten / Kota Tanda Tangan
+                  </label>
+                  <input
+                    type="text"
+                    value={kopDraft.kotaTandaTangan}
+                    onChange={(e) => setKopDraft((p) => ({ ...p, kotaTandaTangan: e.target.value }))}
+                    placeholder="Contoh: Bangkalan"
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#17469e]/20 focus:border-[#17469e]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Logo Kiri Kop
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <label className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer">
+                      <span>{kopDraft.kopLogoKiriDataUrl ? 'Ganti Logo' : 'Unggah Logo'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => handleKopLogoFile('kiri', 'kopModal', e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {kopDraft.kopLogoKiriDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setKopDraft((p) => ({ ...p, kopLogoKiriDataUrl: '' }))}
+                        className="text-xs text-rose-600 font-semibold hover:underline cursor-pointer"
+                      >
+                        Reset Default
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Logo Kanan Kop (Opsional)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <label className="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer">
+                      <span>{kopDraft.kopLogoKananDataUrl ? 'Ganti Logo' : 'Unggah Logo'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => handleKopLogoFile('kanan', 'kopModal', e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {kopDraft.kopLogoKananDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setKopDraft((p) => ({ ...p, kopLogoKananDataUrl: '' }))}
+                        className="text-xs text-rose-600 font-semibold hover:underline cursor-pointer"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsEditingKop(false)}
+                className="px-3.5 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200 rounded-xl cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-bold text-white bg-[#17469e] hover:bg-[#10357a] rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Simpan Kop Surat</span>
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

@@ -22,6 +22,8 @@ import {
   formatKopAddress,
   formatTanggalIndonesia,
   resolveEffectiveKepalaSekolah,
+  resolveKabupatenTtd,
+  resolveKopLines,
 } from '../utils/schoolProfile';
 import {
   buildMergedRombelRows,
@@ -149,6 +151,7 @@ export default function DaftarRombelView({
 
   const kopAddress = useMemo(() => formatKopAddress(profile), [profile]);
   const fullAddress = useMemo(() => formatFullAddress(profile), [profile]);
+  const kopResolved = useMemo(() => resolveKopLines(profile), [profile]);
   const kepalaSekolah = useMemo(
     () => resolveEffectiveKepalaSekolah(profile, guruList),
     [profile, guruList]
@@ -222,48 +225,55 @@ export default function DaftarRombelView({
   ): Promise<number> => {
     const pageWidth = doc.internal.pageSize.getWidth();
     const marginX = 16;
-    const kopLogoData = await loadImageAsDataUrl(logoKop);
+    const kopPdf = resolveKopLines(profile);
+    const [kopLogoData, kopRightData] = await Promise.all([
+      loadImageAsDataUrl(kopPdf.logoKiriDataUrl || logoKop),
+      kopPdf.logoKananDataUrl ? loadImageAsDataUrl(kopPdf.logoKananDataUrl) : Promise.resolve(null),
+    ]);
     const logoAreaW = 24;
-    const textCenterX = kopLogoData
-      ? (marginX + logoAreaW + (pageWidth - marginX)) / 2
-      : pageWidth / 2;
+    const textLeftX = marginX + (kopLogoData ? logoAreaW : 0);
+    const textRightX = pageWidth - marginX - (kopRightData ? logoAreaW : 0);
+    const textCenterX =
+      kopLogoData && kopRightData ? pageWidth / 2 : (textLeftX + textRightX) / 2;
 
     if (kopLogoData) {
       const targetH = 22;
       const ratio = kopLogoData.height > 0 ? kopLogoData.width / kopLogoData.height : 0.84;
-      doc.addImage(kopLogoData.dataUrl, 'PNG', marginX + 2, 11.5, targetH * ratio, targetH);
+      const targetW = Math.min(22, targetH * ratio);
+      doc.addImage(kopLogoData.dataUrl, 'PNG', marginX + 2, 11.5, targetW, targetH);
+    }
+    if (kopRightData) {
+      const targetH = 22;
+      const ratio = kopRightData.height > 0 ? kopRightData.width / kopRightData.height : 1;
+      const targetW = Math.min(22, targetH * ratio);
+      doc.addImage(kopRightData.dataUrl, 'PNG', pageWidth - marginX - targetW - 2, 11.5, targetW, targetH);
     }
 
     doc.setTextColor(0, 0, 0);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(12);
-    doc.text((profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN').toUpperCase(), textCenterX, 15.5, {
+    doc.text(kopPdf.instansiInduk.toUpperCase(), textCenterX, 15.5, {
       align: 'center',
     });
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(15);
-    doc.text((profile.dinasPendidikan || 'DINAS PENDIDIKAN').toUpperCase(), textCenterX, 21.5, {
+    doc.text(kopPdf.dinasPendidikan.toUpperCase(), textCenterX, 21.5, {
       align: 'center',
     });
     doc.setFontSize(13.5);
-    doc.text((profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1').toUpperCase(), textCenterX, 27, {
+    doc.text(kopPdf.namaSekolahKop.toUpperCase(), textCenterX, 27, {
       align: 'center',
     });
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
-    const maxTextWidth = pageWidth - marginX * 2 - (kopLogoData ? logoAreaW : 0);
-    const addressLine = [
-      kopAddress || fullAddress || '-',
-      profile.telepon ? `Telp. ${profile.telepon}` : '',
-    ]
-      .filter(Boolean)
-      .join('  ');
+    const maxTextWidth = Math.max(80, textRightX - textLeftX - 4);
+    const addressLine = kopPdf.alamatKop || kopAddress || fullAddress || '-';
     const wrappedAddress = doc.splitTextToSize(addressLine, maxTextWidth);
     doc.text(wrappedAddress, textCenterX, 31.5, { align: 'center' });
 
     let nextY = 31.5 + wrappedAddress.length * 4;
-    if (profile.email) {
-      doc.text(`Pos-el : ${profile.email}`, textCenterX, nextY, { align: 'center' });
+    if (kopPdf.kontakKop) {
+      doc.text(kopPdf.kontakKop, textCenterX, nextY, { align: 'center' });
       nextY += 3.5;
     }
 
@@ -299,7 +309,7 @@ export default function DaftarRombelView({
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.text(
-      `${profile.kotaTandaTangan || profile.kabupatenKota || '.............'}, ${tanggalTtdFormatted}`,
+      `${resolveKabupatenTtd(profile)}, ${tanggalTtdFormatted}`,
       signX,
       cursorY,
       { align: 'center' }
@@ -544,31 +554,39 @@ export default function DaftarRombelView({
           <div className="flex items-center gap-4 px-2">
             <div className="w-[82px] h-[98px] shrink-0 flex items-center justify-center bg-white">
               <img
-                src={logoKop}
-                alt={`Logo ${profile.instansiInduk || 'Kabupaten Bangkalan'}`}
+                src={kopResolved.logoKiriDataUrl || logoKop}
+                alt={`Logo ${kopResolved.instansiInduk}`}
                 className="w-full h-full object-contain"
               />
             </div>
             <div className="flex-1 text-center leading-tight">
               <p className="text-[15px] font-normal tracking-[0.02em] uppercase">
-                {profile.instansiInduk || 'PEMERINTAH KABUPATEN BANGKALAN'}
+                {kopResolved.instansiInduk}
               </p>
               <p className="text-[20px] font-bold tracking-[0.02em] uppercase mt-0.5">
-                {profile.dinasPendidikan || 'DINAS PENDIDIKAN'}
+                {kopResolved.dinasPendidikan}
               </p>
               <h1 className="text-[17.5px] font-bold tracking-[0.015em] uppercase mt-0.5">
-                {profile.namaSekolah || 'UPTD SDN LOMBANG LAOK 1'}
+                {kopResolved.namaSekolahKop}
               </h1>
               <p className="text-[11.5px] font-normal mt-1 leading-snug">
-                {kopAddress || fullAddress || '-'}
-                {profile.telepon ? ` Telp. ${profile.telepon}` : ''}
+                {kopResolved.alamatKop || kopAddress || fullAddress || '-'}
               </p>
-              {profile.email && (
+              {kopResolved.kontakKop && (
                 <p className="text-[11.5px] font-normal leading-snug">
-                  Pos-el : {profile.email}
+                  {kopResolved.kontakKop}
                 </p>
               )}
             </div>
+            {kopResolved.logoKananDataUrl ? (
+              <div className="w-[82px] h-[98px] shrink-0 flex items-center justify-center bg-white">
+                <img
+                  src={kopResolved.logoKananDataUrl}
+                  alt="Logo Sekolah"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : null}
           </div>
           <div className="mt-2.5 space-y-[2.5px] w-full print:block">
             <div className="w-full h-0 border-t-[3.5px] border-black" />
@@ -800,8 +818,7 @@ export default function DaftarRombelView({
         <section className="hidden print:block pt-8 break-inside-avoid">
           <div className="ml-auto w-72 text-center text-xs space-y-1">
             <p className="text-slate-800">
-              {profile.kotaTandaTangan || profile.kabupatenKota || '.............'},{' '}
-              {tanggalTtdFormatted}
+              {resolveKabupatenTtd(profile)}, {tanggalTtdFormatted}
             </p>
             <p className="font-semibold text-slate-900">
               {kepalaSekolah.jabatan || 'Kepala Sekolah'}
