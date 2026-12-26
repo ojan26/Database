@@ -258,6 +258,124 @@ app.post('/api/dapodik/proxy', async (req, res) => {
   }
 });
 
+// ============================================================================
+// Google Spreadsheet & Apps Script Attendance Proxy (Allowlisted Hosts Only)
+// ============================================================================
+const ALLOWED_SHEET_PROXY_HOSTS = new Set([
+  'script.google.com',
+  'script.googleusercontent.com',
+  'docs.google.com',
+]);
+
+function validateAllowedSheetProxyUrl(rawUrl: unknown): URL {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    throw new Error('URL Google Spreadsheet atau Web App Apps Script wajib diisi.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error('Format URL Spreadsheet / Apps Script tidak valid.');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('URL Spreadsheet / Apps Script wajib menggunakan protokol https://.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('URL tidak boleh mengandung kredensial.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_SHEET_PROXY_HOSTS.has(host) || isBlockedMetadataHost(host)) {
+    throw new Error('Host tujuan tidak diizinkan. Gunakan domain resmi Google (docs.google.com / script.google.com).');
+  }
+  if (host === 'docs.google.com' && !parsed.pathname.startsWith('/spreadsheets/d/')) {
+    throw new Error('Path Google Docs harus mengarah ke /spreadsheets/d/...');
+  }
+  if (host === 'script.google.com' && !parsed.pathname.startsWith('/macros/')) {
+    throw new Error('URL Google Apps Script harus mengarah ke /macros/...');
+  }
+  return parsed;
+}
+
+app.post('/api/absensi/sheet-proxy', async (req, res) => {
+  if (req.headers['x-requested-with'] !== 'X-Degan-EDU') {
+    return res.status(403).json({
+      ok: false,
+      error: 'Permintaan tidak valid (header keamanan X-Requested-With diperlukan).',
+    });
+  }
+
+  let currentUrl: URL;
+  try {
+    currentUrl = validateAllowedSheetProxyUrl(req.body?.url);
+  } catch (err: any) {
+    return res.status(400).json({
+      ok: false,
+      error: err?.message || 'URL Google Sheet tidak valid.',
+    });
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    let upstreamRes: Response | null = null;
+    for (let hop = 0; hop < 5; hop++) {
+      upstreamRes = await fetch(currentUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json, text/plain, */*',
+        },
+      });
+
+      if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
+        const location = upstreamRes.headers.get('location');
+        if (!location) break;
+        const nextUrl = new URL(location, currentUrl);
+        if (nextUrl.hostname.toLowerCase() === 'accounts.google.com') {
+          return res.status(401).json({
+            ok: false,
+            error: 'Spreadsheet atau Web App Apps Script belum dibuka aksesnya ("Anyone").',
+          });
+        }
+        currentUrl = validateAllowedSheetProxyUrl(nextUrl.toString());
+        continue;
+      }
+      break;
+    }
+
+    if (!upstreamRes) {
+      throw new Error('Tidak menerima respons dari server Google.');
+    }
+
+    const text = await upstreamRes.text();
+    if (!upstreamRes.ok) {
+      return res.status(upstreamRes.status >= 400 && upstreamRes.status < 600 ? upstreamRes.status : 502).json({
+        ok: false,
+        status: upstreamRes.status,
+        error: `Google mengembalikan status HTTP ${upstreamRes.status}.`,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      status: upstreamRes.status,
+      text,
+    });
+  } catch (err: any) {
+    const isAbort = err?.name === 'AbortError';
+    return res.status(502).json({
+      ok: false,
+      error: isAbort
+        ? 'Waktu koneksi ke Google Spreadsheet habis (> 15 detik).'
+        : (err?.message || 'Gagal menghubungi Google Spreadsheet / Apps Script.'),
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+});
+
 // AI Insight endpoint
 app.post('/api/gemini-insight', async (req, res) => {
   if (!ai) {

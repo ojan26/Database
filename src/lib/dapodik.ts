@@ -230,6 +230,15 @@ export interface DapodikFetchResult<T = any> {
 export interface DapodikRombelLookup {
   byRombelId: Map<string, DapodikRombel>;
   byPesertaDidikId: Map<string, DapodikRombel>;
+  regularByPesertaDidikId: Map<string, DapodikRombel>;
+  ekskulRombelNames: Set<string>;
+}
+
+export interface DapodikDetectedSemester {
+  semesterId: string;
+  tahunPelajaran: string;
+  semester: 'Ganjil' | 'Genap';
+  sourceCount: number;
 }
 
 const STORAGE_KEY = 'edumaster_dapodik_config';
@@ -645,24 +654,80 @@ export async function fetchDapodikEndpoint<T = any>(
   }
 }
 
+const NON_REGULAR_JENIS_ROMBEL_PATTERN =
+  /ekskul|ekstra|ekstrakurikuler|pilihan|tambahan|lintas\s*minat|praktik|mapel|p5|keterampilan/i;
+
+const REGULAR_JENIS_ROMBEL_PATTERN = /^(kelas|reguler|pembelajaran\s*reguler)$/i;
+
+const EKSKUL_NAME_HEURISTIC_PATTERN =
+  /\b(ekskul|ekstrakurikuler|pramuka|pmr|uks|drumband|march?ing\s*band|btq|tahfidz|futsal|tari|silat|karate|paskibra|rohis|qiroah|qiraah|marawis|hadrah)\b/i;
+
+const CLASS_NAME_EXPLICIT_PATTERN = /^(?:kelas|rombel|kls)\s*[0-9ivx]/i;
+
+/**
+ * Menentukan apakah sebuah rombel Dapodik adalah rombel reguler (kelas utama)
+ * atau bukan (ekstrakurikuler, pilihan, mapel tambahan, dll.).
+ */
+export function isRegularRombel(rombel?: Partial<DapodikRombel> | null): boolean {
+  if (!rombel) return true;
+
+  const jenisStr = asText(rombel.jenis_rombel_str).toLowerCase();
+  const jenisCode = asText(rombel.jenis_rombel);
+  const nama = asText(rombel.nama);
+
+  if (jenisStr && NON_REGULAR_JENIS_ROMBEL_PATTERN.test(jenisStr)) {
+    return false;
+  }
+
+  if (jenisCode) {
+    // Dapodik standard codes: 1 = Kelas/Reguler, 8 = Terbuka, 51 = Ekstrakurikuler, 9/12/13/14/16 = Non-reguler
+    if (jenisCode === '1' || jenisCode === '8') {
+      return true;
+    }
+    return false;
+  }
+
+  if (jenisStr && REGULAR_JENIS_ROMBEL_PATTERN.test(jenisStr)) {
+    return true;
+  }
+
+  if (nama && EKSKUL_NAME_HEURISTIC_PATTERN.test(nama) && !CLASS_NAME_EXPLICIT_PATTERN.test(nama)) {
+    return false;
+  }
+
+  return true;
+}
+
 export function buildRombelLookup(rombelList: DapodikRombel[]): DapodikRombelLookup {
   const byRombelId = new Map<string, DapodikRombel>();
   const byPesertaDidikId = new Map<string, DapodikRombel>();
+  const regularByPesertaDidikId = new Map<string, DapodikRombel>();
+  const ekskulRombelNames = new Set<string>();
 
   for (const r of rombelList) {
+    const regular = isRegularRombel(r);
     if (r.rombongan_belajar_id) {
       byRombelId.set(String(r.rombongan_belajar_id), r);
+    }
+    if (!regular && r.nama) {
+      ekskulRombelNames.add(asText(r.nama).toLowerCase());
     }
     if (Array.isArray(r.anggota_rombel)) {
       for (const member of r.anggota_rombel) {
         if (member?.peserta_didik_id) {
-          byPesertaDidikId.set(String(member.peserta_didik_id), r);
+          const pdId = String(member.peserta_didik_id);
+          if (regular) {
+            regularByPesertaDidikId.set(pdId, r);
+            byPesertaDidikId.set(pdId, r);
+          } else if (!regularByPesertaDidikId.has(pdId) && !byPesertaDidikId.has(pdId)) {
+            byPesertaDidikId.set(pdId, r);
+          }
         }
       }
     }
   }
 
-  return { byRombelId, byPesertaDidikId };
+  return { byRombelId, byPesertaDidikId, regularByPesertaDidikId, ekskulRombelNames };
 }
 
 function asText(val: unknown): string {
@@ -680,16 +745,46 @@ export function resolveRombelName(
   pd: DapodikPesertaDidik,
   lookup: DapodikRombelLookup
 ): string {
+  const pdId = pd.peserta_didik_id ? String(pd.peserta_didik_id) : '';
   const directName = asText(pd.nama_rombel);
-  if (directName) return directName;
+  const byRombel = pd.rombongan_belajar_id
+    ? lookup.byRombelId.get(String(pd.rombongan_belajar_id))
+    : undefined;
+  const regularMemberRombel = pdId
+    ? (lookup.regularByPesertaDidikId?.get(pdId) ||
+        (() => {
+          const fallback = lookup.byPesertaDidikId.get(pdId);
+          return fallback && isRegularRombel(fallback) ? fallback : undefined;
+        })())
+    : undefined;
 
-  if (pd.rombongan_belajar_id) {
-    const found = lookup.byRombelId.get(String(pd.rombongan_belajar_id));
-    if (found?.nama) return asText(found.nama);
+  const isDirectNameEkskul = Boolean(
+    directName &&
+      (lookup.ekskulRombelNames?.has(directName.toLowerCase()) ||
+        (EKSKUL_NAME_HEURISTIC_PATTERN.test(directName) && !CLASS_NAME_EXPLICIT_PATTERN.test(directName)))
+  );
+
+  // 1. Direct rombongan_belajar_id pointing to a regular classroom wins
+  if (byRombel && isRegularRombel(byRombel) && byRombel.nama) {
+    return asText(byRombel.nama);
   }
 
-  if (pd.peserta_didik_id) {
-    const foundByMember = lookup.byPesertaDidikId.get(String(pd.peserta_didik_id));
+  // 2. Direct nama_rombel on PD wins if it is NOT an extracurricular rombel name
+  if (directName && !isDirectNameEkskul) {
+    return directName;
+  }
+
+  // 3. Regular rombel found via anggota_rombel overrides any ekskul name/id
+  if (regularMemberRombel?.nama) {
+    return asText(regularMemberRombel.nama);
+  }
+
+  // 4. Fallbacks when no regular classroom could be resolved
+  if (directName) return directName;
+  if (byRombel?.nama) return asText(byRombel.nama);
+
+  if (pdId) {
+    const foundByMember = lookup.byPesertaDidikId.get(pdId);
     if (foundByMember?.nama) return asText(foundByMember.nama);
   }
 
@@ -697,6 +792,141 @@ export function resolveRombelName(
   if (tingkat) return `Kelas ${tingkat}`;
 
   return '';
+}
+
+/**
+ * Mengurai kode semester Dapodik (mis. "20261" -> TP 2026/2027 Ganjil, "20262" -> Genap).
+ */
+export function parseDapodikSemesterId(
+  semesterId?: string | number | null
+): Omit<DapodikDetectedSemester, 'sourceCount'> | null {
+  const clean = asText(semesterId).replace(/\D/g, '');
+  const match = clean.match(/^(\d{4})([12])$/);
+  if (!match) return null;
+
+  const startYear = Number(match[1]);
+  const code = match[2];
+  if (startYear < 2000 || startYear > 2100) return null;
+
+  return {
+    semesterId: `${startYear}${code}`,
+    tahunPelajaran: `${startYear}/${startYear + 1}`,
+    semester: code === '2' ? 'Genap' : 'Ganjil',
+  };
+}
+
+/**
+ * Mendeteksi periode Tahun Pelajaran dan Semester aktif dari daftar rombel Dapodik.
+ * Memprioritaskan rombel reguler serta kode semester terbaru (tertinggi).
+ */
+export function detectSemesterFromRombels(
+  rombelList: DapodikRombel[]
+): DapodikDetectedSemester | null {
+  if (!Array.isArray(rombelList) || rombelList.length === 0) return null;
+
+  const regularRombels = rombelList.filter((r) => isRegularRombel(r));
+  const pool = regularRombels.length > 0 ? regularRombels : rombelList;
+
+  const stats = new Map<
+    string,
+    { parsed: Omit<DapodikDetectedSemester, 'sourceCount'>; count: number }
+  >();
+
+  for (const r of pool) {
+    const parsed = parseDapodikSemesterId(r.semester_id);
+    if (!parsed) continue;
+    const existing = stats.get(parsed.semesterId);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      stats.set(parsed.semesterId, { parsed, count: 1 });
+    }
+  }
+
+  if (stats.size === 0) return null;
+
+  const sorted = Array.from(stats.values()).sort((a, b) =>
+    b.parsed.semesterId.localeCompare(a.parsed.semesterId)
+  );
+  const top = sorted[0];
+
+  return {
+    ...top.parsed,
+    sourceCount: top.count,
+  };
+}
+
+function normalizeStudentIdentity(val?: string | null): string {
+  const clean = asText(val);
+  if (!clean || clean === '-' || /^0+$/.test(clean)) return '';
+  return clean.replace(/\s+/g, '').toLowerCase();
+}
+
+function normalizeStudentNameKey(nama?: string | null): string {
+  return asText(nama)
+    .toLowerCase()
+    .replace(/[.,'"`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Mendeteksi siswa lokal yang sudah tidak tercantum di data aktif Dapodik
+ * untuk dikonfirmasi status Lulus / Mutasi Keluar.
+ */
+export function findStudentsMissingFromDapodik(
+  localSiswaList: Siswa[],
+  dapodikSiswaList: Siswa[]
+): Siswa[] {
+  if (!Array.isArray(localSiswaList) || localSiswaList.length === 0) return [];
+  if (!Array.isArray(dapodikSiswaList) || dapodikSiswaList.length === 0) return [];
+
+  const nisnSet = new Set<string>();
+  const nikSet = new Set<string>();
+  const nipdSet = new Set<string>();
+  const nameDobSet = new Set<string>();
+  const nameSet = new Set<string>();
+
+  for (const s of dapodikSiswaList) {
+    const nisn = normalizeStudentIdentity(s.nisn);
+    const nik = normalizeStudentIdentity(s.nik);
+    const nipd = normalizeStudentIdentity(s.nipd || s.nis);
+    const nameKey = normalizeStudentNameKey(s.nama);
+    const dob = normalizeStudentIdentity(s.tanggalLahir);
+
+    if (nisn) nisnSet.add(nisn);
+    if (nik) nikSet.add(nik);
+    if (nipd) nipdSet.add(nipd);
+    if (nameKey) {
+      nameSet.add(nameKey);
+      if (dob) nameDobSet.add(`${nameKey}|${dob}`);
+    }
+  }
+
+  return localSiswaList
+    .filter((local) => {
+      const nisn = normalizeStudentIdentity(local.nisn);
+      const nik = normalizeStudentIdentity(local.nik);
+      const nipd = normalizeStudentIdentity(local.nipd || local.nis);
+      const nameKey = normalizeStudentNameKey(local.nama);
+      const dob = normalizeStudentIdentity(local.tanggalLahir);
+
+      if (nisn && nisnSet.has(nisn)) return false;
+      if (nik && nikSet.has(nik)) return false;
+      if (nipd && nipdSet.has(nipd)) return false;
+      if (nameKey && dob && nameDobSet.has(`${nameKey}|${dob}`)) return false;
+      // Only treat bare name as matched when local student lacks NISN/NIK or Dapodik record shares identical name cleanly
+      if (!nisn && !nik && nameKey && nameSet.has(nameKey)) return false;
+
+      return true;
+    })
+    .sort((a, b) => {
+      const kA = asText(a.rombelSaatIni || a.kelas);
+      const kB = asText(b.rombelSaatIni || b.kelas);
+      const byClass = kA.localeCompare(kB, 'id', { numeric: true, sensitivity: 'base' });
+      if (byClass !== 0) return byClass;
+      return asText(a.nama).localeCompare(asText(b.nama), 'id', { sensitivity: 'base' });
+    });
 }
 
 export function mapDapodikPesertaDidikToSiswa(

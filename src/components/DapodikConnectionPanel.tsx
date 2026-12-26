@@ -20,6 +20,8 @@ import {
   ShieldCheck,
   Clock,
   UserCheck,
+  Calendar,
+  UserMinus,
 } from 'lucide-react';
 import { Guru, Siswa } from '../types';
 import {
@@ -34,7 +36,10 @@ import {
   buildDapodikEndpointUrl,
   buildRombelLookup,
   clearSavedDapodikToken,
+  detectSemesterFromRombels,
   fetchDapodikEndpoint,
+  findStudentsMissingFromDapodik,
+  isRegularRombel,
   isValidDapodikUrl,
   isValidNpsn,
   loadDapodikConfig,
@@ -46,12 +51,26 @@ import {
   saveDapodikConfig,
 } from '../lib/dapodik';
 
+type MissingStudentAction = 'Lulus' | 'Mutasi Keluar' | 'Pertahankan';
+
 interface DapodikConnectionPanelProps {
   onImportSiswa: (students: Siswa[], mode: 'skip' | 'update') => Promise<void>;
   onImportGuru: (teachers: Guru[], mode: 'skip' | 'update') => Promise<void>;
   onSyncProfilSekolah?: (sekolah: DapodikSekolah) => void;
   onSyncRombel?: (rombel: DapodikRombel[]) => void;
+  onApplyDetectedSemester?: (tahunPelajaran: string, semester: 'Ganjil' | 'Genap') => void;
+  onMarkStudentsKeluar?: (
+    items: Array<{
+      student: Siswa;
+      alasan: 'Lulus' | 'Mutasi Keluar';
+      tanggalMutasi: string;
+      keterangan?: string;
+    }>
+  ) => Promise<void>;
   onNavigateToProfil?: () => void;
+  localSiswaList?: Siswa[];
+  currentTahunPelajaran?: string;
+  currentSemester?: string;
   currentSiswaCount: number;
   currentGuruCount: number;
   currentUserRole?: string;
@@ -77,7 +96,12 @@ export default function DapodikConnectionPanel({
   onImportGuru,
   onSyncProfilSekolah,
   onSyncRombel,
+  onApplyDetectedSemester,
+  onMarkStudentsKeluar,
   onNavigateToProfil,
+  localSiswaList = [],
+  currentTahunPelajaran,
+  currentSemester,
   currentSiswaCount,
   currentGuruCount,
   currentUserRole,
@@ -127,6 +151,10 @@ export default function DapodikConnectionPanel({
   const [selectedRombelFilter, setSelectedRombelFilter] = useState('Semua');
   const [gtkSearch, setGtkSearch] = useState('');
   const [selectedPtkFilter, setSelectedPtkFilter] = useState('Semua');
+  const [missingActionMap, setMissingActionMap] = useState<Record<string, MissingStudentAction>>({});
+  const [missingExitDate, setMissingExitDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [isProcessingMissing, setIsProcessingMissing] = useState(false);
+  const [hideMissingReview, setHideMissingReview] = useState(false);
 
   const isCloudHttpsHost = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -149,10 +177,54 @@ export default function DapodikConnectionPanel({
 
   const rombelLookup = useMemo(() => buildRombelLookup(rombelData), [rombelData]);
 
+  const regularRombelCount = useMemo(
+    () => rombelData.filter((r) => isRegularRombel(r)).length,
+    [rombelData]
+  );
+
+  const detectedSemester = useMemo(
+    () => detectSemesterFromRombels(rombelData),
+    [rombelData]
+  );
+
+  const isSemesterMismatch = useMemo(() => {
+    if (!detectedSemester) return false;
+    const curYear = (currentTahunPelajaran || '').replace(/\s+/g, '');
+    const detYear = detectedSemester.tahunPelajaran.replace(/\s+/g, '');
+    const curSem = (currentSemester || '').trim().toLowerCase();
+    return curYear !== detYear || curSem !== detectedSemester.semester.toLowerCase();
+  }, [detectedSemester, currentTahunPelajaran, currentSemester]);
+
   const mappedSiswaList = useMemo(
     () => pdData.map((pd, idx) => mapDapodikPesertaDidikToSiswa(pd, rombelLookup, idx)),
     [pdData, rombelLookup]
   );
+
+  const missingStudents = useMemo(() => {
+    if (pdData.length === 0 || localSiswaList.length === 0) return [];
+    return findStudentsMissingFromDapodik(localSiswaList, mappedSiswaList);
+  }, [pdData.length, localSiswaList, mappedSiswaList]);
+
+  const getMissingKey = (s: Siswa) => s.nisn || s.nipd || s.nis || s.nama;
+
+  const getMissingAction = (s: Siswa): MissingStudentAction => {
+    const key = getMissingKey(s);
+    if (missingActionMap[key]) return missingActionMap[key];
+    const kelasLabel = (s.rombelSaatIni || s.kelas || '').trim();
+    const isFinalGrade = /\b(?:kelas\s*)?(?:6|vi)[a-z]?\b/i.test(kelasLabel);
+    return isFinalGrade ? 'Lulus' : 'Mutasi Keluar';
+  };
+
+  const selectedMissingExitItems = useMemo(() => {
+    return missingStudents
+      .map((student) => ({ student, action: getMissingAction(student) }))
+      .filter((entry) => entry.action !== 'Pertahankan')
+      .map((entry) => ({
+        student: entry.student,
+        alasan: entry.action as 'Lulus' | 'Mutasi Keluar',
+        tanggalMutasi: missingExitDate,
+      }));
+  }, [missingStudents, missingActionMap, missingExitDate]);
 
   const mappedGuruList = useMemo(
     () => gtkData.map((g, idx) => mapDapodikGtkToGuru(g, idx)),
@@ -447,6 +519,8 @@ export default function DapodikConnectionPanel({
       if (res.ok) {
         setPdData(res.rows);
         setSelectedRombelFilter('Semua');
+        setHideMissingReview(false);
+        setMissingActionMap({});
         setActivePreviewTab('pd');
         const now = new Date().toISOString();
         setLastSyncAt(now);
@@ -550,6 +624,8 @@ export default function DapodikConnectionPanel({
       if (pdRes.ok) {
         setPdData(pdRes.rows);
         setSelectedRombelFilter('Semua');
+        setHideMissingReview(false);
+        setMissingActionMap({});
       }
       if (gtkRes.ok) {
         setGtkData(gtkRes.rows);
@@ -642,6 +718,31 @@ export default function DapodikConnectionPanel({
     } finally {
       setIsSyncingGuruToMaster(false);
     }
+  };
+
+  const handleConfirmMissingExit = async () => {
+    if (!canEdit || !onMarkStudentsKeluar || selectedMissingExitItems.length === 0) return;
+    setGlobalError(null);
+    setGlobalSuccess(null);
+    setIsProcessingMissing(true);
+    try {
+      await onMarkStudentsKeluar(selectedMissingExitItems);
+      setGlobalSuccess(
+        `${selectedMissingExitItems.length} siswa yang tidak ada di Dapodik berhasil dicatat sebagai Lulus / Mutasi Keluar.`
+      );
+    } catch (err: any) {
+      setGlobalError(err?.message || 'Gagal memproses status siswa Lulus / Mutasi Keluar.');
+    } finally {
+      setIsProcessingMissing(false);
+    }
+  };
+
+  const handleApplySemesterBanner = () => {
+    if (!detectedSemester || !onApplyDetectedSemester || !canEdit) return;
+    onApplyDetectedSemester(detectedSemester.tahunPelajaran, detectedSemester.semester);
+    setGlobalSuccess(
+      `Periode aplikasi berhasil disesuaikan ke TP ${detectedSemester.tahunPelajaran} Semester ${detectedSemester.semester} sesuai data rombel Dapodik.`
+    );
   };
 
   const isConnected =
@@ -1132,6 +1233,47 @@ export default function DapodikConnectionPanel({
         })}
       </div>
 
+      {/* Detected Semester Banner from Dapodik Rombel */}
+      {detectedSemester && (
+        <div
+          className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            isSemesterMismatch
+              ? 'bg-amber-50 border-amber-200 text-amber-950'
+              : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <Calendar
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                isSemesterMismatch ? 'text-amber-600' : 'text-emerald-600'
+              }`}
+            />
+            <div className="space-y-0.5">
+              <div className="font-bold">
+                Periode Dapodik Terdeteksi: TP {detectedSemester.tahunPelajaran} ({detectedSemester.semester})
+                <span className="ml-1.5 font-mono text-[11px] opacity-80">
+                  [{detectedSemester.semesterId}]
+                </span>
+              </div>
+              <p className="text-[11px] opacity-90">
+                {isSemesterMismatch
+                  ? `Periode aktif aplikasi saat ini adalah TP ${currentTahunPelajaran || '-'} (${currentSemester || '-'}). Klik tombol di samping untuk menyesuaikan.`
+                  : `Sudah sesuai dengan periode aktif aplikasi (${detectedSemester.sourceCount} rombel reguler).`}
+              </p>
+            </div>
+          </div>
+          {isSemesterMismatch && canEdit && onApplyDetectedSemester && (
+            <button
+              type="button"
+              onClick={handleApplySemesterBanner}
+              className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Sesuaikan Semester Aktif
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Live Preview Data Section */}
       {(sekolahData || rombelData.length > 0 || pdData.length > 0 || gtkData.length > 0) && (
         <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
@@ -1221,12 +1363,14 @@ export default function DapodikConnectionPanel({
                   type="button"
                   onClick={() => {
                     onSyncRombel(rombelData);
-                    setGlobalSuccess(`${rombelData.length} data rombel dari Dapodik berhasil disimpan ke Profil Sekolah.`);
+                    setGlobalSuccess(
+                      `${regularRombelCount || rombelData.length} rombel reguler dari Dapodik berhasil disimpan ke Daftar Rombel & Profil Sekolah.`
+                    );
                   }}
                   className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  <span>Simpan Rombel ke Profil ({rombelData.length})</span>
+                  <span>Simpan Rombel Reguler ({regularRombelCount || rombelData.length})</span>
                 </button>
               </div>
             )}
@@ -1335,15 +1479,21 @@ export default function DapodikConnectionPanel({
             {/* TAB: ROMBONGAN BELAJAR */}
             {activePreviewTab === 'rombel' && (
               <div className="space-y-4">
-                <div className="relative max-w-sm">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                  <input
-                    type="text"
-                    value={rombelSearch}
-                    onChange={(e) => setRombelSearch(e.target.value)}
-                    placeholder="Cari nama rombel, tingkat, wali kelas..."
-                    className="w-full pl-9 pr-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                  />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="relative max-w-sm flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={rombelSearch}
+                      onChange={(e) => setRombelSearch(e.target.value)}
+                      placeholder="Cari nama rombel, tingkat, wali kelas..."
+                      className="w-full pl-9 pr-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    Rombel Reguler: <strong className="text-slate-800">{regularRombelCount}</strong> · Non-Reguler/Ekskul:{' '}
+                    <strong className="text-slate-700">{Math.max(0, rombelData.length - regularRombelCount)}</strong> (kelas reguler diprioritaskan untuk siswa)
+                  </p>
                 </div>
                 {filteredRombel.length === 0 ? (
                   <p className="text-xs text-slate-400 py-8 text-center">
@@ -1356,6 +1506,7 @@ export default function DapodikConnectionPanel({
                         <tr className="bg-slate-50 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
                           <th className="py-3 px-3 text-center w-10">No</th>
                           <th className="py-3 px-3">Nama Rombel</th>
+                          <th className="py-3 px-3">Jenis</th>
                           <th className="py-3 px-3">Tingkat</th>
                           <th className="py-3 px-3">Wali Kelas</th>
                           <th className="py-3 px-3">Kurikulum</th>
@@ -1364,19 +1515,33 @@ export default function DapodikConnectionPanel({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {filteredRombel.map((r, idx) => (
-                          <tr key={r.rombongan_belajar_id || idx} className="hover:bg-slate-50/60">
-                            <td className="py-2.5 px-3 text-center text-slate-400">{idx + 1}</td>
-                            <td className="py-2.5 px-3 font-bold text-slate-800">{r.nama || '-'}</td>
-                            <td className="py-2.5 px-3 text-slate-600">{r.tingkat_pendidikan_id_str || r.tingkat_pendidikan_id || '-'}</td>
-                            <td className="py-2.5 px-3 text-slate-700">{r.ptk_id_str || '-'}</td>
-                            <td className="py-2.5 px-3 text-slate-500">{r.kurikulum_id_str || '-'}</td>
-                            <td className="py-2.5 px-3 text-slate-500">{r.id_ruang_str || '-'}</td>
-                            <td className="py-2.5 px-3 text-center font-mono font-bold text-blue-700">
-                              {Array.isArray(r.anggota_rombel) ? r.anggota_rombel.length : 0}
-                            </td>
-                          </tr>
-                        ))}
+                        {filteredRombel.map((r, idx) => {
+                          const regular = isRegularRombel(r);
+                          return (
+                            <tr key={r.rombongan_belajar_id || idx} className="hover:bg-slate-50/60">
+                              <td className="py-2.5 px-3 text-center text-slate-400 tabular-nums">{idx + 1}</td>
+                              <td className="py-2.5 px-3 font-bold text-slate-800">{r.nama || '-'}</td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                                    regular
+                                      ? 'bg-blue-50 text-blue-700'
+                                      : 'bg-amber-50 text-amber-700'
+                                  }`}
+                                >
+                                  {r.jenis_rombel_str || (regular ? 'Reguler' : 'Ekskul')}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-600">{r.tingkat_pendidikan_id_str || r.tingkat_pendidikan_id || '-'}</td>
+                              <td className="py-2.5 px-3 text-slate-700">{r.ptk_id_str || '-'}</td>
+                              <td className="py-2.5 px-3 text-slate-500">{r.kurikulum_id_str || '-'}</td>
+                              <td className="py-2.5 px-3 text-slate-500">{r.id_ruang_str || '-'}</td>
+                              <td className="py-2.5 px-3 text-center font-mono font-bold text-blue-700 tabular-nums">
+                                {Array.isArray(r.anggota_rombel) ? r.anggota_rombel.length : 0}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1415,6 +1580,129 @@ export default function DapodikConnectionPanel({
                     Menampilkan <strong className="text-slate-800">{filteredPd.length}</strong> dari {pdData.length} PD Dapodik (Master saat ini: <strong>{currentSiswaCount}</strong> siswa)
                   </div>
                 </div>
+
+                {/* Konfirmasi Siswa Tidak Tercantum di Dapodik (Lulus / Keluar) */}
+                {missingStudents.length > 0 && !hideMissingReview && canEdit && onMarkStudentsKeluar && (
+                  <div className="border border-amber-200 bg-amber-50/60 rounded-xl p-4 space-y-3">
+                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <UserMinus className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        <div>
+                          <h4 className="text-xs font-extrabold text-amber-950">
+                            {missingStudents.length} Siswa Aktif Tidak Tercantum di Dapodik
+                          </h4>
+                          <p className="text-[11px] text-amber-800 mt-0.5">
+                            Siswa berikut ada di data lokal namun sudah tidak muncul di daftar aktif Dapodik. Tandai sebagai Lulus / Mutasi Keluar agar jumlah siswa tetap sinkron.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-900">
+                          <span>Tgl Keluar:</span>
+                          <input
+                            type="date"
+                            value={missingExitDate}
+                            onChange={(e) => setMissingExitDate(e.target.value)}
+                            className="px-2 py-1 text-[11px] bg-white border border-amber-200 rounded-lg text-slate-800"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setHideMissingReview(true)}
+                          className="px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-white rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          Tutup
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="text-amber-900 font-semibold">Set cepat semua:</span>
+                      {(['Lulus', 'Mutasi Keluar', 'Pertahankan'] as MissingStudentAction[]).map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            const next: Record<string, MissingStudentAction> = {};
+                            missingStudents.forEach((s) => {
+                              next[getMissingKey(s)] = preset;
+                            });
+                            setMissingActionMap(next);
+                          }}
+                          className="px-2.5 py-1 bg-white hover:bg-amber-100 border border-amber-200 rounded-lg font-bold text-amber-900 cursor-pointer whitespace-nowrap"
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="overflow-x-auto max-h-56 overflow-y-auto bg-white border border-amber-200/80 rounded-lg">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="sticky top-0 bg-amber-50/90 border-b border-amber-100 text-[10px] font-bold text-amber-900 uppercase">
+                          <tr>
+                            <th className="py-2 px-3 w-10 text-center">No</th>
+                            <th className="py-2 px-3">Nama Siswa</th>
+                            <th className="py-2 px-3">NISN</th>
+                            <th className="py-2 px-3">Kelas Terakhir</th>
+                            <th className="py-2 px-3 w-44">Status Tindakan</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {missingStudents.map((s, idx) => {
+                            const key = getMissingKey(s);
+                            const currentChoice = getMissingAction(s);
+                            return (
+                              <tr key={`${key}-${idx}`} className="hover:bg-slate-50/70">
+                                <td className="py-2 px-3 text-center text-slate-400 tabular-nums">{idx + 1}</td>
+                                <td className="py-2 px-3 font-semibold text-slate-800">{s.nama}</td>
+                                <td className="py-2 px-3 font-mono text-[11px] text-slate-600 tabular-nums">
+                                  {s.nisn || '-'}
+                                </td>
+                                <td className="py-2 px-3 text-slate-600">{s.rombelSaatIni || s.kelas || '-'}</td>
+                                <td className="py-2 px-3">
+                                  <select
+                                    value={currentChoice}
+                                    onChange={(e) =>
+                                      setMissingActionMap((prev) => ({
+                                        ...prev,
+                                        [key]: e.target.value as MissingStudentAction,
+                                      }))
+                                    }
+                                    aria-label={`Tindakan untuk ${s.nama}`}
+                                    className="w-full px-2 py-1 text-[11px] font-semibold bg-white border border-slate-200 rounded-lg text-slate-800"
+                                  >
+                                    <option value="Lulus">Tandai Lulus</option>
+                                    <option value="Mutasi Keluar">Mutasi Keluar</option>
+                                    <option value="Pertahankan">Pertahankan Aktif</option>
+                                  </select>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-1">
+                      <span className="text-[11px] text-amber-900 tabular-nums">
+                        {selectedMissingExitItems.length} siswa akan dipindahkan ke daftar Mutasi Keluar / Lulus.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleConfirmMissingExit}
+                        disabled={isProcessingMissing || selectedMissingExitItems.length === 0}
+                        className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <UserMinus className="w-3.5 h-3.5" />
+                        <span>
+                          {isProcessingMissing
+                            ? 'Memproses...'
+                            : `Konfirmasi Lulus / Keluar (${selectedMissingExitItems.length})`}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {filteredPd.length === 0 ? (
                   <p className="text-xs text-slate-400 py-8 text-center">

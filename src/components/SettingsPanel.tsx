@@ -16,11 +16,13 @@ import {
 } from '../lib/supabase';
 import { getOfflineStore, enqueueOfflineAction } from '../lib/offlineDb';
 import HariLiburManager from './HariLiburManager';
+import AbsensiSheetConfigCard from './AbsensiSheetConfigCard';
 import { clearPwaCache, forceUpdatePwa } from '../lib/pwaRegister';
 import {
   Settings,
   Shield,
   Sliders,
+  FileSpreadsheet,
   Plus,
   Trash2,
   Edit2,
@@ -105,7 +107,7 @@ export default function SettingsPanel({
   onUpdateMenuPermissions,
 }: SettingsPanelProps) {
   // Navigation tabs within Settings
-  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'hari_libur' | 'prefixes' | 'supabase_sync' | 'pwa_cache'>('users');
+  const [activeSubTab, setActiveSubTab] = useState<'users' | 'menu_permissions' | 'hari_libur' | 'prefixes' | 'absensi_sheet' | 'supabase_sync' | 'pwa_cache'>('users');
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [cacheClearSuccess, setCacheClearSuccess] = useState(false);
 
@@ -503,10 +505,10 @@ export default function SettingsPanel({
   return (
     <div className="space-y-6">
       {/* Settings Sub-navigation Bar */}
-      <div className="flex border-b border-slate-200">
+      <div className="flex border-b border-slate-200 overflow-x-auto">
         <button
           onClick={() => setActiveSubTab('users')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'users'
               ? 'border-indigo-600 text-indigo-600'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -517,7 +519,7 @@ export default function SettingsPanel({
         </button>
         <button
           onClick={() => setActiveSubTab('menu_permissions')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'menu_permissions'
               ? 'border-indigo-600 text-indigo-600'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -528,7 +530,7 @@ export default function SettingsPanel({
         </button>
         <button
           onClick={() => setActiveSubTab('hari_libur')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'hari_libur'
               ? 'border-rose-600 text-rose-600'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -539,7 +541,7 @@ export default function SettingsPanel({
         </button>
         <button
           onClick={() => setActiveSubTab('prefixes')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'prefixes'
               ? 'border-indigo-600 text-indigo-600'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -549,8 +551,19 @@ export default function SettingsPanel({
           Set Prefix Agenda
         </button>
         <button
+          onClick={() => setActiveSubTab('absensi_sheet')}
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubTab === 'absensi_sheet'
+              ? 'border-emerald-600 text-emerald-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          Sheet Absensi
+        </button>
+        <button
           onClick={() => setActiveSubTab('supabase_sync')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'supabase_sync'
               ? 'border-indigo-600 text-indigo-600'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -561,7 +574,7 @@ export default function SettingsPanel({
         </button>
         <button
           onClick={() => setActiveSubTab('pwa_cache')}
-          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-5 py-3.5 border-b-2 text-xs font-black uppercase tracking-tight transition-all cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubTab === 'pwa_cache'
               ? 'border-emerald-600 text-emerald-600'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -571,6 +584,21 @@ export default function SettingsPanel({
           PWA &amp; Cache Service Worker
         </button>
       </div>
+
+      {/* SUB TAB: SHEET ABSENSI & APPS SCRIPT */}
+      {activeSubTab === 'absensi_sheet' && (
+        <div className="space-y-5 max-w-4xl animate-fade-in">
+          <div>
+            <h4 className="text-sm font-black uppercase text-slate-900 tracking-tight">
+              Integrasi Google Spreadsheet &amp; Apps Script Absensi
+            </h4>
+            <p className="text-xs text-slate-500 mt-1">
+              Konfigurasi URL Web App Google Apps Script dan Spreadsheet ID untuk mengambil data log kehadiran dan binding device.
+            </p>
+          </div>
+          <AbsensiSheetConfigCard />
+        </div>
+      )}
 
       {/* SUB TAB: HARI LIBUR */}
       {activeSubTab === 'hari_libur' && (

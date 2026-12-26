@@ -1,5 +1,5 @@
 import { Guru, ProfilSekolah, RombelRingkas, SanitasiSekolah, Siswa } from '../types';
-import { DapodikRombel, DapodikSekolah } from '../lib/dapodik';
+import { DapodikRombel, DapodikSekolah, isRegularRombel } from '../lib/dapodik';
 import { formatNamaGuru } from './guruUtils';
 
 const PROFILE_STORAGE_KEY = 'edumaster_profil_sekolah';
@@ -355,7 +355,10 @@ export function mergeDapodikSekolahIntoProfile(
 }
 
 export function mapDapodikRombelToRingkas(rombelList: DapodikRombel[]): RombelRingkas[] {
-  return [...rombelList]
+  const regularPool = rombelList.filter((r) => isRegularRombel(r));
+  const sourceList = regularPool.length > 0 ? regularPool : rombelList;
+
+  return [...sourceList]
     .map((r, idx) => ({
       id: asText(r.rombongan_belajar_id) || `rombel-${idx + 1}`,
       nama: asText(r.nama) || `Rombel ${idx + 1}`,

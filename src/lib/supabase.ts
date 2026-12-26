@@ -1530,6 +1530,7 @@ export interface GuruLifecycleRecord {
   skStatus?: string;
   gelarDepan?: string;
   gelarBelakang?: string;
+  nik?: string;
   updatedAt: string;
 }
 
@@ -1563,6 +1564,7 @@ export function buildGuruLifecycleRecord(guru: Guru): GuruLifecycleRecord {
     skStatus: guru.skStatus || '',
     gelarDepan: guru.gelarDepan || '',
     gelarBelakang: guru.gelarBelakang || '',
+    nik: guru.nik || '',
     updatedAt: new Date().toISOString()
   };
 }
@@ -1579,6 +1581,9 @@ export function mergeGuruLifecycleEntries(
     }
     if (guru.nuptk && guru.nuptk !== '-') {
       map[`nuptk_${guru.nuptk.trim()}`] = record;
+    }
+    if (guru.nik && guru.nik !== '-') {
+      map[`nik_${guru.nik.trim()}`] = record;
     }
     if (guru.nama) {
       map[`nama_${guru.nama.trim().toLowerCase()}`] = record;
@@ -1634,10 +1639,12 @@ export function mapSupabaseRowToGuru(
   const lifecycleMap = overrideLifecycleMap || getLocalGuruLifecycleMap();
   const keyNip = r.nip && r.nip !== '-' ? `nip_${String(r.nip).trim()}` : '';
   const keyNuptk = r.nuptk && r.nuptk !== '-' ? `nuptk_${String(r.nuptk).trim()}` : '';
+  const keyNik = r.nik && r.nik !== '-' ? `nik_${String(r.nik).trim()}` : '';
   const keyNama = r.nama ? `nama_${String(r.nama).trim().toLowerCase()}` : '';
 
   const localRecord = (keyNip && lifecycleMap[keyNip]) || 
                       (keyNuptk && lifecycleMap[keyNuptk]) || 
+                      (keyNik && lifecycleMap[keyNik]) ||
                       (keyNama && lifecycleMap[keyNama]);
 
   // Check if remote has explicit column value
@@ -1670,12 +1677,14 @@ export function mapSupabaseRowToGuru(
   const hasRemoteGelarBelakang = Object.prototype.hasOwnProperty.call(r, 'gelar_belakang') && r.gelar_belakang !== undefined && r.gelar_belakang !== null;
   const gelarDepan = hasRemoteGelarDepan ? String(r.gelar_depan) : (localRecord?.gelarDepan || '');
   const gelarBelakang = hasRemoteGelarBelakang ? String(r.gelar_belakang) : (localRecord?.gelarBelakang || '');
+  const nik = (r.nik && String(r.nik).trim()) || localRecord?.nik || '';
 
   return {
     nip: r.nip,
     nama: r.nama,
     gelarDepan,
     gelarBelakang,
+    nik,
     jenisKelamin: (r.jenis_kelamin || 'L') as 'L' | 'P',
     jenisPtk: r.jenis_ptk || '',
     golongan: r.golongan || '',

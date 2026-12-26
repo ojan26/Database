@@ -40,6 +40,7 @@ import {
   saveGuruLifecycleRecord,
   fetchMutasiSiswaFromSupabase,
   upsertMutasiSiswaToSupabase,
+  batchUpsertMutasiSiswaToSupabase,
   deleteMutasiSiswaFromSupabase,
   fetchAuditLogsFromSupabase,
   addAuditLogToSupabase,
@@ -66,7 +67,7 @@ import {
 import Dashboard from './components/Dashboard';
 import SiswaTable from './components/SiswaTable';
 import GuruTable from './components/GuruTable';
-import { formatNamaGuru } from './utils/guruUtils';
+import { findMatchingGuruIndex, formatNamaGuru } from './utils/guruUtils';
 import SuratMasukTable from './components/SuratMasukTable';
 import SuratKeluarTable from './components/SuratKeluarTable';
 import SettingsPanel from './components/SettingsPanel';
@@ -93,6 +94,10 @@ import {
   saveProfilSekolah,
   saveRombelList,
 } from './utils/schoolProfile';
+import {
+  AbsensiSheetConfig,
+  saveAbsensiSheetConfigLocal,
+} from './lib/attendanceSheet';
 import { buildMergedRombelRows } from './utils/rombelUtils';
 import { subscribePwaUpdate, forceUpdatePwa } from './lib/pwaRegister';
 import {
@@ -746,6 +751,20 @@ export default function App() {
       const saved = saveProfilSekolah(merged);
       syncProfilSekolahToCloud(saved).catch(() => {});
       return saved;
+    });
+  };
+
+  const handleApplyDapodikSemester = (tahunPelajaran: string, semester: 'Ganjil' | 'Genap') => {
+    if (currentUserRole === 'Guru') return;
+    const trimmedYear = tahunPelajaran.trim();
+    if (!trimmedYear) return;
+    if (!academicYears.includes(trimmedYear)) {
+      persistAcademicYears([...academicYears, trimmedYear]).catch(() => {});
+    }
+    handleSaveProfilSekolah({
+      ...profilSekolah,
+      tahunPelajaran: trimmedYear,
+      semester,
     });
   };
 
@@ -1457,6 +1476,8 @@ export default function App() {
         const cleaned = Array.from(new Set(value.map((v) => String(v || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
         setAcademicYears(cleaned);
         localStorage.setItem('edumaster_academic_years_v1', JSON.stringify(cleaned));
+      } else if (key === 'absensi_sheet_config' && value && typeof value === 'object') {
+        saveAbsensiSheetConfigLocal(value as AbsensiSheetConfig);
       }
     });
 
@@ -1491,7 +1512,7 @@ export default function App() {
 
       if (isSupabaseConfigured()) {
         try {
-          const [s, g, a, m, sm, sk, remoteProfil, remoteRombel, remoteSuratCfg, remoteUsers, remoteMenuPerms, , remoteAcademicYears] = await Promise.all([
+          const [s, g, a, m, sm, sk, remoteProfil, remoteRombel, remoteSuratCfg, remoteUsers, remoteMenuPerms, , remoteAcademicYears, remoteAbsensiSheetCfg] = await Promise.all([
             fetchSiswaFromSupabase(),
             fetchGuruFromSupabase(),
             fetchAuditLogsFromSupabase(),
@@ -1505,7 +1526,11 @@ export default function App() {
             fetchMenuPermissionsFromSupabase().catch(() => null),
             fetchHariLiburFromSupabase().catch(() => []),
             fetchAppSettingFromSupabase<string[]>('academic_years').catch(() => null),
+            fetchAppSettingFromSupabase<AbsensiSheetConfig>('absensi_sheet_config').catch(() => null),
           ]);
+          if (remoteAbsensiSheetCfg && typeof remoteAbsensiSheetCfg === 'object') {
+            saveAbsensiSheetConfigLocal(remoteAbsensiSheetCfg);
+          }
           siswaList = s || [];
           guruList = g || [];
           auditLogList = a || [];
@@ -2089,6 +2114,119 @@ export default function App() {
     setIsDataLoading(false);
   };
 
+  const handleMarkStudentsKeluar = async (
+    items: Array<{
+      student: Siswa;
+      alasan: 'Lulus' | 'Mutasi Keluar';
+      tanggalMutasi: string;
+      keterangan?: string;
+    }>
+  ) => {
+    if (currentUserRole === 'Guru') {
+      alert('Akun Guru tidak diizinkan mengubah status mutasi/kelulusan siswa!');
+      return;
+    }
+    if (!items || items.length === 0) return;
+
+    setIsDataLoading(true);
+    const officer = user?.email || currentUserObj?.name || 'Petugas';
+    const nowIso = new Date().toISOString();
+    const dateStamp = nowIso.slice(0, 10).replace(/-/g, '');
+    const baseSuffix = Date.now().toString().slice(-6);
+
+    const createdMutasi: MutasiSiswaType[] = items.map(({ student, alasan, tanggalMutasi, keterangan }, idx) => ({
+      id: `MUT-OUT-${dateStamp}-${baseSuffix}-${idx + 1}`,
+      tipe: 'KELUAR',
+      tanggalMutasi: tanggalMutasi || nowIso.slice(0, 10),
+      nisn: student.nisn,
+      nis: student.nipd || student.nis || '',
+      namaSiswa: student.nama,
+      jenisKelamin: student.jenisKelamin || 'L',
+      kelas: student.rombelSaatIni || student.kelas || '-',
+      tempatLahir: student.tempatLahir || '',
+      tanggalLahir: student.tanggalLahir || '',
+      namaWali: student.wali || student.namaAyah || student.namaIbu || '',
+      alamat: student.alamat || '',
+      noSurat: '-',
+      alasan: alasan === 'Lulus' ? 'Lulus' : 'Mutasi Keluar (Sinkronisasi Dapodik)',
+      status: 'Selesai',
+      keterangan:
+        keterangan ||
+        (alasan === 'Lulus'
+          ? 'Ditandai lulus berdasarkan sinkronisasi Dapodik terbaru'
+          : 'Sudah tidak tercantum aktif pada sinkronisasi Dapodik terbaru'),
+      petugas: officer,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      rowNumber: mutasi.length + idx + 2,
+    }));
+
+    const removedNisns = new Set(items.map((item) => item.student.nisn));
+    const nextSiswaList = siswa.filter((s) => !removedNisns.has(s.nisn));
+    const nextMutasiList = [...createdMutasi, ...mutasi];
+
+    setSiswa(nextSiswaList);
+    setMutasi(nextMutasiList);
+    await saveOfflineStore('siswa', nextSiswaList, 'nisn');
+    await saveOfflineStore('mutasi_siswa', nextMutasiList, 'id');
+
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const canExecuteOnline = isOnline && isSupabaseConfigured();
+
+    if (!canExecuteOnline) {
+      for (const rec of createdMutasi) {
+        await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'create', payload: rec });
+      }
+      for (const { student } of items) {
+        await enqueueOfflineAction({
+          type: 'siswa',
+          action: 'delete',
+          payload: { ...student, sheetName: 'DATA SISWA' },
+        });
+      }
+      setSyncMessage(`${items.length} siswa ditandai Lulus / Keluar secara lokal (Offline).`);
+      setTimeout(() => setSyncMessage(null), 4000);
+      setIsDataLoading(false);
+      return;
+    }
+
+    try {
+      await batchUpsertMutasiSiswaToSupabase(createdMutasi);
+      await Promise.all(
+        items
+          .map((item) => item.student.nisn)
+          .filter(Boolean)
+          .map((nisn) => deleteSiswaFromSupabase(nisn))
+      );
+      await addAuditLogToSupabase({
+        timestamp: nowIso,
+        userEmail: officer,
+        action: 'HAPUS',
+        category: 'MUTASI_SISWA',
+        details: `[Sinkronisasi Dapodik] Menandai ${items.length} siswa sebagai Lulus / Mutasi Keluar`,
+      });
+      await loadAllData();
+      setSyncMessage(`${items.length} siswa berhasil dipindahkan ke data Lulus / Mutasi Keluar.`);
+      setTimeout(() => setSyncMessage(null), 4000);
+    } catch (err: any) {
+      console.warn('[Dapodik Mutasi Keluar] Online sync failed, queued offline:', err);
+      for (const rec of createdMutasi) {
+        await enqueueOfflineAction({ type: 'mutasi_siswa', action: 'create', payload: rec });
+      }
+      for (const { student } of items) {
+        await enqueueOfflineAction({
+          type: 'siswa',
+          action: 'delete',
+          payload: { ...student, sheetName: 'DATA SISWA' },
+        });
+      }
+      setSyncMessage('Status Lulus / Keluar disimpan lokal & masuk antrian sinkronisasi.');
+      setTimeout(() => setSyncMessage(null), 4000);
+    } finally {
+      setIsDataLoading(false);
+    }
+  };
+
   // Batch Import operations for Guru (Teachers) - Supabase & Offline-First
   const handleBatchImportGuru = async (importedTeachers: Guru[], mode: 'skip' | 'update') => {
     if (currentUserRole === 'Guru') {
@@ -2101,15 +2239,18 @@ export default function App() {
     let newGuruList = [...guru];
     const recordsToUpsert: Guru[] = [];
     for (const teacher of importedTeachers) {
-      const existingIdx = newGuruList.findIndex(
-        (g) => (g.nip !== '-' && teacher.nip !== '-' && g.nip === teacher.nip) || g.nama.toLowerCase() === teacher.nama.toLowerCase()
-      );
+      const existingIdx = findMatchingGuruIndex(newGuruList, teacher);
       if (existingIdx !== -1) {
         if (mode === 'update') {
           const existing = newGuruList[existingIdx];
           const merged: Guru = {
             ...existing,
             ...teacher,
+            nip: teacher.nip && teacher.nip !== '-' ? teacher.nip : existing.nip || '-',
+            nuptk: teacher.nuptk && teacher.nuptk !== '-' ? teacher.nuptk : existing.nuptk,
+            nik: teacher.nik && teacher.nik !== '-' ? teacher.nik : existing.nik,
+            gelarDepan: teacher.gelarDepan || existing.gelarDepan,
+            gelarBelakang: teacher.gelarBelakang || existing.gelarBelakang,
             // Preserve local lifecycle status (Pensiun/Mutasi/Berhenti) unless incoming record specifies one
             statusKeaktifan: teacher.statusKeaktifan || existing.statusKeaktifan || 'Aktif',
             tanggalStatus: teacher.tanggalStatus || existing.tanggalStatus,
@@ -4320,7 +4461,12 @@ export default function App() {
                     onImportGuru={handleBatchImportGuru}
                     onSyncProfilSekolah={handleSyncProfilFromDapodik}
                     onSyncRombel={handleSyncRombelFromDapodik}
+                    onApplyDetectedSemester={handleApplyDapodikSemester}
+                    onMarkStudentsKeluar={handleMarkStudentsKeluar}
                     onNavigateToProfil={() => setActiveTab('profil_sekolah')}
+                    localSiswaList={siswa}
+                    currentTahunPelajaran={profilSekolah.tahunPelajaran}
+                    currentSemester={profilSekolah.semester}
                     currentSiswaCount={siswa.length}
                     currentGuruCount={guru.length}
                     currentUserRole={currentUserRole}

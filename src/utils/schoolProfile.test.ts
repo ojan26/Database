@@ -120,6 +120,14 @@ test('mapDapodikRombelToRingkas sorts rombel naturally and counts anggota_rombel
       ptk_id_str: 'Pak Candra',
       anggota_rombel: [],
     },
+    {
+      rombongan_belajar_id: 'r-ekskul',
+      nama: 'Pramuka Penggalang',
+      jenis_rombel: '51',
+      jenis_rombel_str: 'Ekstrakurikuler',
+      ptk_id_str: 'Pak Kurdi',
+      anggota_rombel: [{ peserta_didik_id: 'a' }],
+    },
   ]);
 
   assert.deepEqual(

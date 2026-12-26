@@ -3,12 +3,21 @@ import { Siswa, Guru, Kehadiran, HariLibur } from '../types';
 import {
   isSupabaseConfigured,
   getSupabaseClient,
-  fetchKehadiranFromSupabase,
   fetchHariLiburFromSupabase,
   getLocalHariLibur,
-  subscribeKehadiranRealtime,
-  subscribeHariLiburRealtime
+  subscribeHariLiburRealtime,
+  fetchAppSettingFromSupabase,
+  subscribeAppSettingsRealtime,
 } from '../lib/supabase';
+import {
+  AbsensiSheetConfig,
+  DEFAULT_ATTENDANCE_SPREADSHEET_URL,
+  fetchKehadiranFromSpreadsheet,
+  inferAttendanceRole,
+  loadAbsensiSheetConfig,
+  saveAbsensiSheetConfigLocal,
+} from '../lib/attendanceSheet';
+import AbsensiSheetConfigCard from './AbsensiSheetConfigCard';
 import {
   getOfflineStore,
   getOfflineStoreSync,
@@ -19,7 +28,6 @@ import {
   FileSpreadsheet,
   Calendar,
   CalendarDays,
-  Filter,
   CheckCircle,
   Clock,
   RefreshCw,
@@ -28,14 +36,13 @@ import {
   ClipboardList,
   X,
   AlertCircle,
-  Check,
   FileDown,
   QrCode,
   MapPin,
   LogIn,
   LogOut,
-  Building2,
-  Sparkles,
+  ExternalLink,
+  Sliders,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
@@ -68,6 +75,10 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
   const [hariLiburList, setHariLiburList] = useState<HariLibur[]>(() => getLocalHariLibur());
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sheetConfig, setSheetConfig] = useState<AbsensiSheetConfig>(() => loadAbsensiSheetConfig());
+  const [dataSource, setDataSource] = useState<'apps_script' | 'spreadsheet_gviz' | 'offline_cache'>('offline_cache');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [showSheetSettingsModal, setShowSheetSettingsModal] = useState(false);
 
   // Map for fast holiday lookup by date (YYYY-MM-DD)
   const holidayDatesMap = useMemo(() => {
@@ -96,18 +107,19 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
 
     for (const item of sorted) {
       const date = item.tanggal;
-      const role = item.role || 'Siswa';
-      const tipe = item.tipe || 'MASUK';
-      const nameKey = cleanStr(item.nama);
-      const idKey = item.id || '';
-      const studentNisnKey = (item as any).studentNisn || '';
-      const uidKey = (item as any).uid || '';
-      const nisnKey = item.nisn || '';
+      const resolvedRole = item.role || inferAttendanceRole(item.kelas, item.nama, item.uidNisn || item.nisn || '', siswaList, guruList);
+      const itemWithRole = item.role ? item : { ...item, role: resolvedRole };
+      const tipe = itemWithRole.tipe || 'MASUK';
+      const nameKey = cleanStr(itemWithRole.nama);
+      const idKey = itemWithRole.id || '';
+      const studentNisnKey = (itemWithRole as any).studentNisn || '';
+      const uidKey = (itemWithRole as any).uid || '';
+      const nisnKey = itemWithRole.nisn || '';
       const studentId = studentNisnKey || nisnKey || uidKey || '';
 
-      const keyByName = `${date}_${tipe}_${role}_name_${nameKey}`;
-      const keyById = idKey && !idKey.startsWith('auto-') ? `${date}_${tipe}_${role}_id_${idKey}` : '';
-      const keyByNisn = studentId ? `${date}_${tipe}_${role}_nisn_${studentId}` : '';
+      const keyByName = `${date}_${tipe}_${resolvedRole}_name_${nameKey}`;
+      const keyById = idKey && !idKey.startsWith('auto-') ? `${date}_${tipe}_${resolvedRole}_id_${idKey}` : '';
+      const keyByNisn = studentId ? `${date}_${tipe}_${resolvedRole}_nisn_${studentId}` : '';
 
       let alreadySeen = false;
       if (seenKeys.has(keyByName)) alreadySeen = true;
@@ -119,7 +131,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
         if (keyByNisn) seenKeys.add(keyByNisn);
         if (keyById) seenKeys.add(keyById);
         
-        uniqueList.push(item);
+        uniqueList.push(itemWithRole);
       }
     }
 
@@ -131,7 +143,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     });
 
     return uniqueList;
-  }, [records]);
+  }, [records, siswaList, guruList]);
 
   // Filter States
   const [recapMode, setRecapMode] = useState<'harian' | 'bulanan'>('harian');
@@ -215,7 +227,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     return arr.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
   }, [siswaList, uniqueRecords]);
 
-  // Load cached attendance records immediately on mount, then auto-fetch from Cloud Supabase + Realtime
+  // Load cached attendance records immediately on mount, then auto-fetch from Google Spreadsheet
   useEffect(() => {
     getOfflineStore<Kehadiran>('kehadiran').then((cached) => {
       if (cached && cached.length > 0) {
@@ -231,32 +243,28 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     }).catch(e => console.warn('Gagal membaca cache kehadiran:', e));
 
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
-    if (isSupabaseConfigured() && isOnline) {
-      loadAttendanceData();
-    }
+    let activeCfg = loadAbsensiSheetConfig();
+
+    const bootstrapFetch = async () => {
+      if (isSupabaseConfigured() && isOnline) {
+        try {
+          const remoteCfg = await fetchAppSettingFromSupabase<AbsensiSheetConfig>('absensi_sheet_config');
+          if (remoteCfg && (remoteCfg.spreadsheetId || remoteCfg.webAppUrl)) {
+            activeCfg = saveAbsensiSheetConfigLocal(remoteCfg);
+            setSheetConfig(activeCfg);
+          }
+        } catch {
+          // ignore cloud settings fetch failure and use local config
+        }
+      }
+      if (isOnline) {
+        loadAttendanceData(activeCfg);
+      }
+    };
+
+    bootstrapFetch();
 
     if (!isSupabaseConfigured()) return;
-
-    const channelKehadiran = subscribeKehadiranRealtime(
-      (incoming) => {
-        setRecords((prev) => {
-          const key = incoming.idLog || incoming.id;
-          const exists = prev.some((r) => (r.idLog || r.id) === key);
-          const next = exists
-            ? prev.map((r) => ((r.idLog || r.id) === key ? { ...r, ...incoming } : r))
-            : [incoming, ...prev];
-          saveOfflineStore('kehadiran', next, 'id').catch(() => {});
-          return next;
-        });
-      },
-      (deletedIdLog) => {
-        setRecords((prev) => {
-          const next = prev.filter((r) => (r.idLog || r.id) !== deletedIdLog);
-          saveOfflineStore('kehadiran', next, 'id').catch(() => {});
-          return next;
-        });
-      }
-    );
 
     const channelHariLibur = subscribeHariLiburRealtime(() => {
       fetchHariLiburFromSupabase()
@@ -266,17 +274,27 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
         .catch(() => {});
     });
 
+    const channelAppSettings = subscribeAppSettingsRealtime((key, value) => {
+      if (key === 'absensi_sheet_config' && value && typeof value === 'object') {
+        const syncedCfg = saveAbsensiSheetConfigLocal(value as AbsensiSheetConfig);
+        setSheetConfig(syncedCfg);
+        loadAttendanceData(syncedCfg);
+      }
+    });
+
     return () => {
       const client = getSupabaseClient();
       if (client) {
-        if (channelKehadiran) client.removeChannel(channelKehadiran);
         if (channelHariLibur) client.removeChannel(channelHariLibur);
+        if (channelAppSettings) client.removeChannel(channelAppSettings);
       }
     };
   }, []);
 
-  // Fetch data from Supabase & Hari Libur
-  const loadAttendanceData = async () => {
+  // Fetch attendance data from Google Spreadsheet (Web App Apps Script or direct GViz) & Hari Libur
+  const loadAttendanceData = async (overrideCfg?: AbsensiSheetConfig) => {
+    const activeCfg = overrideCfg || loadAbsensiSheetConfig();
+    setSheetConfig(activeCfg);
     setIsLoading(true);
     setError(null);
     try {
@@ -289,11 +307,23 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
 
       let data: Kehadiran[] = [];
       try {
-        data = await fetchKehadiranFromSupabase();
-      } catch (sbErr) {
-        console.warn('Supabase kehadiran fetch error, falling back to local store:', sbErr);
+        const result = await fetchKehadiranFromSpreadsheet(activeCfg, {
+          defaultNpsn: NPSN_TARGET,
+          siswaList,
+          guruList,
+        });
+        data = result.records;
+        setDataSource(result.source);
+        setLastSyncedAt(result.fetchedAt);
+      } catch (sheetErr: any) {
+        console.warn('Google Spreadsheet fetch error, checking offline cache:', sheetErr);
         const cached = await getOfflineStore<Kehadiran>('kehadiran');
-        if (cached && cached.length > 0) data = cached;
+        if (cached && cached.length > 0) {
+          data = cached;
+          setDataSource('offline_cache');
+        } else {
+          throw sheetErr;
+        }
       }
 
       // Sort by tanggal descending, then waktu descending
@@ -308,8 +338,8 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
       // Persist to local offline storage
       await saveOfflineStore('kehadiran', data, 'id');
     } catch (err: any) {
-      console.error('Error fetching attendance:', err);
-      setError('Gagal memuat data kehadiran. Menggunakan data cache lokal jika ada.');
+      console.error('Error fetching attendance from Spreadsheet:', err);
+      setError(err?.message || 'Gagal memuat data kehadiran dari Google Spreadsheet.');
     } finally {
       setIsLoading(false);
     }
@@ -840,41 +870,81 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
   return (
     <div id="absensi-recap-container" className="space-y-6">
       {/* Top Banner and Actions */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-150 shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="p-3 bg-indigo-50 rounded-lg text-indigo-600">
+          <div className="p-3 bg-indigo-50 rounded-lg text-indigo-600 shrink-0">
             <ClipboardList className="w-6 h-6" />
           </div>
           <div>
             <h2 className="text-lg font-extrabold text-slate-800 tracking-tight">Halaman Rekap Absensi</h2>
-            <p className="text-xs text-slate-500 font-medium mt-0.5">
-              Sinkronisasi data kehadiran otomatis dari Aplikasi X-Degan Qr
-            </p>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-medium mt-0.5">
+              <span>
+                Sumber:{' '}
+                {dataSource === 'apps_script'
+                  ? 'Web App Apps Script'
+                  : dataSource === 'spreadsheet_gviz'
+                    ? 'Google Spreadsheet Langsung'
+                    : 'Cache Lokal'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>Sheet {sheetConfig.kehadiranSheetName}</span>
+              {lastSyncedAt && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">
+                    Disinkronkan {new Date(lastSyncedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <a
+                href={`https://docs.google.com/spreadsheets/d/${sheetConfig.spreadsheetId || '1MjNR4lAJf02-jfsoT51OPT-XegchiCruwZyYODdpPP0'}/` || DEFAULT_ATTENDANCE_SPREADSHEET_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-700 font-semibold"
+              >
+                Buka Spreadsheet
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-end md:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-end md:self-auto">
           <button
-            onClick={loadAttendanceData}
+            type="button"
+            onClick={() => setShowSheetSettingsModal(true)}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-bold border border-slate-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            title="Atur URL Web App Google Apps Script & ID Spreadsheet"
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            Setelan Sheet
+          </button>
+
+          <button
+            type="button"
+            onClick={() => loadAttendanceData()}
             disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 rounded-lg text-xs font-bold border border-indigo-200 transition-all cursor-pointer disabled:opacity-50"
-            title="Ambil / Sinkronkan data kehadiran terbaru dari database"
+            className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 rounded-lg text-xs font-bold border border-indigo-200 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            title="Ambil / Sinkronkan data kehadiran terbaru dari Google Spreadsheet"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            {isLoading ? 'Menyinkronkan...' : 'Sync Manual Presensi'}
+            {isLoading ? 'Menyinkronkan...' : 'Sync Spreadsheet'}
           </button>
           
           <button
+            type="button"
             onClick={handleExportExcel}
-            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-200 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             Ekspor Excel
           </button>
 
           <button
+            type="button"
             onClick={handleExportPDF}
-            className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-bold border border-rose-200 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-bold border border-rose-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
             <FileDown className="w-3.5 h-3.5" />
             Ekspor PDF
@@ -1096,6 +1166,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
               className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 font-bold text-slate-600"
             >
               <option value="Semua">Semua Kelas</option>
+              <option value="Guru">Guru / Pendidik</option>
               {!classOptions.some(c => c === '1' || c.toLowerCase() === 'kelas 1' || c.startsWith('1')) && (
                 <option value="1">Kelas 1</option>
               )}
@@ -1194,23 +1265,50 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
             <div className="w-12 h-12 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-3">
               <AlertCircle className="w-6 h-6" />
             </div>
-            <p className="text-xs font-bold text-red-600">{error}</p>
-            <button
-              onClick={loadAttendanceData}
-              className="mt-4 px-4 py-2 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 text-xs font-bold rounded-lg border border-indigo-150 transition-all cursor-pointer"
-            >
-              Coba Lagi
-            </button>
+            <p className="text-xs font-bold text-red-600 max-w-lg mx-auto leading-relaxed">{error}</p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => loadAttendanceData()}
+                className="px-4 py-2 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 text-xs font-bold rounded-lg border border-indigo-200 transition-all cursor-pointer"
+              >
+                Coba Lagi
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSheetSettingsModal(true)}
+                className="px-4 py-2 bg-slate-100 text-slate-700 hover:bg-slate-200 text-xs font-bold rounded-lg border border-slate-200 transition-all cursor-pointer"
+              >
+                Buka Setelan Spreadsheet
+              </button>
+            </div>
           </div>
         ) : (recapMode === 'harian' ? filteredRecords.length === 0 : monthlyGroups.length === 0) ? (
-          <div className="py-16 text-center">
+          <div className="py-16 text-center px-4">
             <div className="w-12 h-12 bg-slate-50 text-slate-400 rounded-full flex items-center justify-center mx-auto mb-3">
               <Calendar className="w-6 h-6" />
             </div>
             <h3 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">Tidak Ada Data</h3>
             <p className="text-xs text-slate-500 font-medium mt-1">
-              Tidak ada rekaman kehadiran di Sheet Kehadiran yang sesuai filter.
+              Tidak ada rekaman kehadiran di Sheet {sheetConfig.kehadiranSheetName} yang sesuai filter aktif.
+              {records.length > 0 && ` (Terdapat ${records.length} baris log di Spreadsheet.)`}
             </p>
+            {records.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterStatus('Semua');
+                  setFilterTipe('Semua');
+                  setFilterKelas('Semua');
+                  setFilterDate('');
+                  setFilterMonth('');
+                  setSearchTerm('');
+                }}
+                className="mt-4 px-4 py-2 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold rounded-lg border border-indigo-200 transition-all cursor-pointer"
+              >
+                Tampilkan Semua Tanggal &amp; Kelas
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -1403,6 +1501,38 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
       </div>
 
 
+      {showSheetSettingsModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 print:hidden">
+          <div className="bg-slate-50 w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="px-5 py-4 bg-white border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  Setelan Koneksi Google Spreadsheet Absensi
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSheetSettingsModal(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto">
+              <AbsensiSheetConfigCard
+                compact
+                onConfigSaved={(saved) => {
+                  setSheetConfig(saved);
+                  loadAttendanceData(saved);
+                  setShowSheetSettingsModal(false);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
