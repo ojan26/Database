@@ -26,9 +26,13 @@ import {
   Zap,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { filterItemsBySemesterPeriod, type SemesterPeriod } from '../utils/semesterUtils';
 
 interface SuratKeluarTableProps {
   suratList: SuratKeluar[];
+  semesterPeriod?: SemesterPeriod;
+  semesterScopeMode?: 'active' | 'all';
+  onToggleSemesterScope?: () => void;
   onAdd: (s: SuratKeluar) => Promise<void>;
   onUpdate: (s: SuratKeluar) => Promise<void>;
   onDelete: (s: SuratKeluar) => Promise<void>;
@@ -48,6 +52,9 @@ interface SuratKeluarTableProps {
 
 export default function SuratKeluarTable({
   suratList,
+  semesterPeriod,
+  semesterScopeMode = 'active',
+  onToggleSemesterScope,
   onAdd,
   onUpdate,
   onDelete,
@@ -102,9 +109,23 @@ export default function SuratKeluarTable({
   // List of unique statuses
   const uniqueStatuses = ['Semua', 'Draft', 'Terkirim', 'Arsip'];
 
+  // Period-scoped list (filtered by active semester unless 'all' selected)
+  const scopedSuratList = useMemo(() => {
+    if (!semesterPeriod || semesterScopeMode !== 'active') return suratList;
+    return filterItemsBySemesterPeriod(
+      suratList,
+      (s) => s.tanggalSurat || s.tanggalDikirim,
+      semesterPeriod
+    );
+  }, [suratList, semesterPeriod, semesterScopeMode]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [semesterPeriod?.tahunPelajaran, semesterPeriod?.semester, semesterScopeMode]);
+
   // Filtering Logic
   const filteredSurat = useMemo(() => {
-    return suratList.filter((s) => {
+    return scopedSuratList.filter((s) => {
       const matchSearch =
         String(s.noAgenda || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         String(s.noSurat || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -116,7 +137,7 @@ export default function SuratKeluarTable({
 
       return matchSearch && matchStatus;
     });
-  }, [suratList, searchTerm, selectedStatus]);
+  }, [scopedSuratList, searchTerm, selectedStatus]);
 
   // Pagination Logic
   const paginatedSurat = useMemo(() => {
@@ -510,11 +531,30 @@ Link Arsip: ${s.arsipLink}`;
             )}
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Daftar persuratan dinas keluar, pengarsipan surat keputusan (SK), surat tugas, dan surat undangan eksternal secara real-time.
+            Daftar persuratan dinas keluar, pengarsipan surat keputusan (SK), surat tugas, dan surat undangan eksternal.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {semesterPeriod && onToggleSemesterScope && (
+            <button
+              type="button"
+              onClick={onToggleSemesterScope}
+              className={`flex items-center gap-1.5 py-2.5 px-3.5 rounded-xl text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                semesterScopeMode === 'active'
+                  ? 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+              title="Klik untuk beralih antara Semester Aktif dan Semua Periode"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span className="tabular-nums">
+                {semesterScopeMode === 'active'
+                  ? `${semesterPeriod.semester} ${semesterPeriod.tahunPelajaran} (${scopedSuratList.length}/${suratList.length})`
+                  : `Semua Periode (${suratList.length})`}
+              </span>
+            </button>
+          )}
           {onRefresh && (
             <button
               onClick={async () => {
@@ -528,7 +568,7 @@ Link Arsip: ${s.arsipLink}`;
                 }
               }}
               disabled={isLoading || isRefreshing}
-              className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 py-2.5 px-3.5 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50 active:scale-95"
+              className="flex items-center gap-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 py-2.5 px-3.5 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50 active:scale-95 whitespace-nowrap shrink-0"
               title="Perbarui / Sinkronkan Data Surat"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-indigo-600 ${isLoading || isRefreshing ? 'animate-spin' : ''}`} />
@@ -538,7 +578,7 @@ Link Arsip: ${s.arsipLink}`;
 
           <button
             onClick={exportToExcel}
-            className="flex items-center gap-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 py-2.5 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95"
+            className="flex items-center gap-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 py-2.5 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
             title="Ekspor ke Excel"
           >
             <FileSpreadsheet className="w-4 h-4" />
@@ -547,7 +587,7 @@ Link Arsip: ${s.arsipLink}`;
 
           <button
             onClick={triggerPrint}
-            className="flex items-center gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95"
+            className="flex items-center gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
             title="Cetak Laporan Surat Keluar"
           >
             <Printer className="w-4 h-4" />
@@ -557,7 +597,7 @@ Link Arsip: ${s.arsipLink}`;
           {!isGuest && (
             <button
               onClick={handleOpenAdd}
-              className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer active:scale-95"
+              className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/10 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>Tambah Surat Keluar</span>
@@ -614,17 +654,31 @@ Link Arsip: ${s.arsipLink}`;
             <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto px-4">
               {searchTerm || selectedStatus !== 'Semua'
                 ? 'Tidak ada data yang cocok dengan kriteria filter pencarian Anda saat ini.'
-                : 'Belum ada agenda surat keluar yang terdaftar dalam sistem.'}
+                : semesterScopeMode === 'active' && semesterPeriod && suratList.length > 0
+                  ? `Belum ada surat keluar pada Semester ${semesterPeriod.semester} TP ${semesterPeriod.tahunPelajaran} (${semesterPeriod.dateRangeLabel}). Ada ${suratList.length} data di periode lain.`
+                  : 'Belum ada agenda surat keluar yang terdaftar dalam sistem.'}
             </p>
-            {(!searchTerm && selectedStatus === 'Semua' && !isGuest) && (
-              <button
-                onClick={handleOpenAdd}
-                className="mt-5 flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-5 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/15 cursor-pointer active:scale-95"
-              >
-                <Plus className="w-4 h-4" />
-                Tambah Surat Keluar Baru
-              </button>
-            )}
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+              {semesterScopeMode === 'active' && onToggleSemesterScope && suratList.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onToggleSemesterScope}
+                  className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Calendar className="w-4 h-4" />
+                  Tampilkan Semua Periode ({suratList.length})
+                </button>
+              )}
+              {(!searchTerm && selectedStatus === 'Semua' && !isGuest) && (
+                <button
+                  onClick={handleOpenAdd}
+                  className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-5 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/15 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  Tambah Surat Keluar Baru
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="overflow-x-auto">

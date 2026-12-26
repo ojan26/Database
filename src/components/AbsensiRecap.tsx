@@ -47,15 +47,30 @@ import {
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import {
+  isDateInSemesterPeriod,
+  resolveMonthForSemester,
+  type SemesterPeriod,
+} from '../utils/semesterUtils';
 
 interface AbsensiRecapProps {
   siswaList: Siswa[];
   guruList: Guru[];
   userEmail: string;
   accessToken?: string;
+  semesterPeriod?: SemesterPeriod;
+  semesterScopeMode?: 'active' | 'all';
+  onToggleSemesterScope?: () => void;
 }
 
-export default function AbsensiRecap({ siswaList, guruList, userEmail }: AbsensiRecapProps) {
+export default function AbsensiRecap({
+  siswaList,
+  guruList,
+  userEmail,
+  semesterPeriod,
+  semesterScopeMode = 'active',
+  onToggleSemesterScope,
+}: AbsensiRecapProps) {
   const NPSN_TARGET = '20530923';
 
   // State for attendance records (Synchronous Instant Offline First)
@@ -164,6 +179,43 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     return `${yyyy}-${mm}`;
   });
+
+  // Records filtered to active semester period when semesterScopeMode === 'active'
+  const scopedUniqueRecords = useMemo(() => {
+    if (!semesterPeriod || semesterScopeMode !== 'active') return uniqueRecords;
+    return uniqueRecords.filter((r) => isDateInSemesterPeriod(r.tanggal, semesterPeriod));
+  }, [uniqueRecords, semesterPeriod, semesterScopeMode]);
+
+  // Automatically snap filterMonth and filterDate into the newly selected semester window
+  useEffect(() => {
+    if (!semesterPeriod || semesterScopeMode !== 'active') return;
+    const availableDates = uniqueRecords.map((r) => r.tanggal).filter(Boolean);
+    const nextMonth = resolveMonthForSemester(filterMonth, semesterPeriod, availableDates);
+    if (nextMonth !== filterMonth) {
+      setFilterMonth(nextMonth);
+    }
+
+    const isCurrentDateInPeriod =
+      filterDate &&
+      filterDate >= semesterPeriod.startDate &&
+      filterDate <= semesterPeriod.endDate;
+    if (!isCurrentDateInPeriod) {
+      const datesInPeriod = availableDates
+        .filter((d) => d >= semesterPeriod.startDate && d <= semesterPeriod.endDate)
+        .sort((a, b) => b.localeCompare(a));
+      if (datesInPeriod.length > 0) {
+        setFilterDate(datesInPeriod[0]);
+      } else {
+        const now = new Date();
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        if (todayStr >= semesterPeriod.startDate && todayStr <= semesterPeriod.endDate) {
+          setFilterDate(todayStr);
+        } else {
+          setFilterDate(semesterPeriod.startDate);
+        }
+      }
+    }
+  }, [semesterPeriod?.tahunPelajaran, semesterPeriod?.semester, semesterScopeMode, uniqueRecords.length]);
 
   // Helpers
   const getStatusCategory = (status: string) => {
@@ -544,6 +596,13 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     
     if (recapMode === 'harian') {
       if (filterDate) {
+        if (
+          semesterPeriod &&
+          semesterScopeMode === 'active' &&
+          (filterDate < semesterPeriod.startDate || filterDate > semesterPeriod.endDate)
+        ) {
+          return new Set<string>();
+        }
         return new Set([filterDate]);
       }
       return new Set([todayStr]);
@@ -551,21 +610,25 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
       // For bulanan, gather all unique dates in the selected month from the database
       const dates = new Set<string>();
       const targetMonth = filterMonth;
-      records.forEach(r => {
+      scopedUniqueRecords.forEach(r => {
         if (r.tanggal && (!targetMonth || r.tanggal.startsWith(targetMonth))) {
           dates.add(r.tanggal);
         }
       });
-      if (!targetMonth || todayStr.startsWith(targetMonth)) {
+      const isTodayInPeriod =
+        !semesterPeriod ||
+        semesterScopeMode !== 'active' ||
+        (todayStr >= semesterPeriod.startDate && todayStr <= semesterPeriod.endDate);
+      if (isTodayInPeriod && (!targetMonth || todayStr.startsWith(targetMonth))) {
         dates.add(todayStr);
       }
       return dates;
     }
-  }, [records, filterDate, filterMonth, recapMode]);
+  }, [scopedUniqueRecords, filterDate, filterMonth, recapMode, semesterPeriod, semesterScopeMode]);
 
   // Synthesize "Alpa" status records for students who don't have records on a given date
   const allRecordsWithAutoAlpa = useMemo(() => {
-    const list = [...uniqueRecords];
+    const list = [...scopedUniqueRecords];
     
     const cleanStr = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
 
@@ -573,7 +636,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     const existingStudentNisnsByDate = new Set<string>();
     const existingStudentNamesByDate = new Set<string>();
 
-    uniqueRecords.forEach(r => {
+    scopedUniqueRecords.forEach(r => {
       const isSiswa = r.role && r.role.toLowerCase() === 'siswa';
       if (isSiswa) {
         // Try to find student in siswaList by NISN first
@@ -694,7 +757,7 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
     });
 
     return finalUniqueList;
-  }, [uniqueRecords, uniqueDates, siswaList]);
+  }, [scopedUniqueRecords, uniqueDates, siswaList]);
 
   // Filter records based on active filters (For Harian view)
   const filteredRecords = useMemo(() => {
@@ -911,6 +974,25 @@ export default function AbsensiRecap({ siswaList, guruList, userEmail }: Absensi
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-end md:self-auto">
+          {semesterPeriod && onToggleSemesterScope && (
+            <button
+              type="button"
+              onClick={onToggleSemesterScope}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                semesterScopeMode === 'active'
+                  ? 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+              title="Klik untuk beralih antara Semester Aktif dan Semua Periode"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span className="tabular-nums">
+                {semesterScopeMode === 'active'
+                  ? `${semesterPeriod.semester} ${semesterPeriod.tahunPelajaran} (${scopedUniqueRecords.length}/${uniqueRecords.length})`
+                  : `Semua Periode (${uniqueRecords.length})`}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowSheetSettingsModal(true)}

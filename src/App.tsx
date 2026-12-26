@@ -99,6 +99,10 @@ import {
   saveAbsensiSheetConfigLocal,
 } from './lib/attendanceSheet';
 import { buildMergedRombelRows } from './utils/rombelUtils';
+import {
+  filterItemsBySemesterPeriod,
+  getSemesterPeriod,
+} from './utils/semesterUtils';
 import { subscribePwaUpdate, forceUpdatePwa } from './lib/pwaRegister';
 import {
   loadInitialOfflineState,
@@ -207,6 +211,51 @@ export default function App() {
   const [isAddingAcademicYear, setIsAddingAcademicYear] = useState(false);
   const [newAcademicYearInput, setNewAcademicYearInput] = useState('');
   const semesterBarRef = useRef<HTMLDivElement | null>(null);
+  const [semesterScopeMode, setSemesterScopeMode] = useState<'active' | 'all'>(() => {
+    try {
+      return localStorage.getItem('edumaster_semester_scope_mode') === 'all' ? 'all' : 'active';
+    } catch {
+      return 'active';
+    }
+  });
+  const semesterToastTimerRef = useRef<number | null>(null);
+
+  const activeSemesterPeriod = useMemo(
+    () => getSemesterPeriod(profilSekolah.tahunPelajaran, profilSekolah.semester),
+    [profilSekolah.tahunPelajaran, profilSekolah.semester]
+  );
+
+  const scopedMutasi = useMemo(
+    () =>
+      semesterScopeMode === 'active'
+        ? filterItemsBySemesterPeriod(mutasi, (m: MutasiSiswaType) => m.tanggalMutasi, activeSemesterPeriod)
+        : mutasi,
+    [mutasi, semesterScopeMode, activeSemesterPeriod]
+  );
+
+  const scopedSuratMasuk = useMemo(
+    () =>
+      semesterScopeMode === 'active'
+        ? filterItemsBySemesterPeriod(
+            suratMasuk,
+            (s: SuratMasuk) => s.tanggalDiterima || s.tanggalSurat,
+            activeSemesterPeriod
+          )
+        : suratMasuk,
+    [suratMasuk, semesterScopeMode, activeSemesterPeriod]
+  );
+
+  const scopedSuratKeluar = useMemo(
+    () =>
+      semesterScopeMode === 'active'
+        ? filterItemsBySemesterPeriod(
+            suratKeluar,
+            (s: SuratKeluar) => s.tanggalSurat || s.tanggalDikirim,
+            activeSemesterPeriod
+          )
+        : suratKeluar,
+    [suratKeluar, semesterScopeMode, activeSemesterPeriod]
+  );
 
   // App statuses
   const [isDataLoading, setIsDataLoading] = useState(false);
@@ -720,10 +769,38 @@ export default function App() {
     }
   };
 
+  const showSemesterChangeFeedback = (tahunPelajaran: string, semester: 'Ganjil' | 'Genap') => {
+    const period = getSemesterPeriod(tahunPelajaran, semester);
+    setSyncMessage(
+      `Periode aktif diubah ke TP ${period.tahunPelajaran} Semester ${period.semester} (${period.dateRangeLabel}).`
+    );
+    if (semesterToastTimerRef.current) {
+      window.clearTimeout(semesterToastTimerRef.current);
+    }
+    semesterToastTimerRef.current = window.setTimeout(() => {
+      setSyncMessage((prev) =>
+        prev && prev.startsWith('Periode aktif diubah ke') ? null : prev
+      );
+    }, 4000);
+  };
+
+  const handleToggleSemesterScope = () => {
+    setSemesterScopeMode((prev) => {
+      const next = prev === 'active' ? 'all' : 'active';
+      try {
+        localStorage.setItem('edumaster_semester_scope_mode', next);
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  };
+
   const handleSelectSemester = (semester: 'Ganjil' | 'Genap') => {
     if (currentUserRole === 'Guru') return;
     if (profilSekolah.semester === semester) return;
     handleSaveProfilSekolah({ ...profilSekolah, semester });
+    showSemesterChangeFeedback(profilSekolah.tahunPelajaran, semester);
   };
 
   const handleSelectTahunPelajaran = (tahunPelajaran: string) => {
@@ -731,6 +808,7 @@ export default function App() {
     setIsYearDropdownOpen(false);
     if (profilSekolah.tahunPelajaran === tahunPelajaran) return;
     handleSaveProfilSekolah({ ...profilSekolah, tahunPelajaran });
+    showSemesterChangeFeedback(tahunPelajaran, profilSekolah.semester);
   };
 
   const handleAddAcademicYear = (e: FormEvent) => {
@@ -741,6 +819,7 @@ export default function App() {
     const nextYears = Array.from(new Set([...academicYears, trimmed]));
     persistAcademicYears(nextYears).catch(() => {});
     handleSaveProfilSekolah({ ...profilSekolah, tahunPelajaran: trimmed });
+    showSemesterChangeFeedback(trimmed, profilSekolah.semester);
     setNewAcademicYearInput('');
     setIsAddingAcademicYear(false);
   };
@@ -766,6 +845,7 @@ export default function App() {
       tahunPelajaran: trimmedYear,
       semester,
     });
+    showSemesterChangeFeedback(trimmedYear, semester);
   };
 
   const syncRombelToCloud = async (rombelToSave: RombelRingkas[]) => {
@@ -3953,8 +4033,8 @@ export default function App() {
                 >
                   <Calendar className="w-4 h-4 text-[#17469e] shrink-0" />
                   <div className="leading-tight">
-                    <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                      SEMESTER
+                    <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400 whitespace-nowrap">
+                      SEMESTER · {activeSemesterPeriod.dateRangeLabel}
                     </span>
                     <span className="block text-xs font-extrabold text-slate-800 whitespace-nowrap">
                       TP {profilSekolah.tahunPelajaran || '2026/2027'}
@@ -4177,10 +4257,13 @@ export default function App() {
                   <Dashboard
                     siswa={siswa}
                     guru={guru}
-                    mutasi={mutasi}
-                    suratMasuk={suratMasuk}
-                    suratKeluar={suratKeluar}
+                    mutasi={scopedMutasi}
+                    suratMasuk={scopedSuratMasuk}
+                    suratKeluar={scopedSuratKeluar}
                     auditLogs={auditLogs}
+                    semesterPeriod={activeSemesterPeriod}
+                    semesterScopeMode={semesterScopeMode}
+                    onToggleSemesterScope={handleToggleSemesterScope}
                     onTriggerAiInsight={handleTriggerAiInsight}
                     isAiLoading={isAiLoading}
                     aiInsightText={aiInsightText}
@@ -4238,6 +4321,9 @@ export default function App() {
                   <MutasiSiswa
                     siswaList={siswa}
                     mutasiList={mutasi}
+                    semesterPeriod={activeSemesterPeriod}
+                    semesterScopeMode={semesterScopeMode}
+                    onToggleSemesterScope={handleToggleSemesterScope}
                     onAddMutasi={handleAddMutasi}
                     onUpdateMutasi={handleUpdateMutasi}
                     onDeleteMutasi={handleDeleteMutasi}
@@ -4304,6 +4390,9 @@ export default function App() {
                 >
                   <SuratMasukTable
                     suratList={suratMasuk}
+                    semesterPeriod={activeSemesterPeriod}
+                    semesterScopeMode={semesterScopeMode}
+                    onToggleSemesterScope={handleToggleSemesterScope}
                     onAdd={handleAddSuratMasuk}
                     onUpdate={handleUpdateSuratMasuk}
                     onDelete={handleDeleteSuratMasuk}
@@ -4332,6 +4421,9 @@ export default function App() {
                 >
                   <SuratKeluarTable
                     suratList={suratKeluar}
+                    semesterPeriod={activeSemesterPeriod}
+                    semesterScopeMode={semesterScopeMode}
+                    onToggleSemesterScope={handleToggleSemesterScope}
                     onAdd={handleAddSuratKeluar}
                     onUpdate={handleUpdateSuratKeluar}
                     onDelete={handleDeleteSuratKeluar}
@@ -4362,6 +4454,9 @@ export default function App() {
                   <TabunganSiswa
                     siswa={siswa}
                     currentUserName={currentUserObj?.name || user?.displayName || user?.email || 'Guru'}
+                    semesterPeriod={activeSemesterPeriod}
+                    semesterScopeMode={semesterScopeMode}
+                    onToggleSemesterScope={handleToggleSemesterScope}
                   />
                 </motion.div>
               )}
@@ -4379,6 +4474,9 @@ export default function App() {
                     guruList={guru}
                     userEmail={user?.email || ''}
                     accessToken={token}
+                    semesterPeriod={activeSemesterPeriod}
+                    semesterScopeMode={semesterScopeMode}
+                    onToggleSemesterScope={handleToggleSemesterScope}
                   />
                 </motion.div>
               )}

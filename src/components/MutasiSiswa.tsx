@@ -32,10 +32,14 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { saveOfflineStore, getOfflineStore, getOfflineStoreSync } from '../lib/offlineDb';
+import { filterItemsBySemesterPeriod, type SemesterPeriod } from '../utils/semesterUtils';
 
 interface MutasiSiswaProps {
   siswaList: Siswa[];
   mutasiList?: MutasiSiswaType[];
+  semesterPeriod?: SemesterPeriod;
+  semesterScopeMode?: 'active' | 'all';
+  onToggleSemesterScope?: () => void;
   onAddMutasi?: (record: MutasiSiswaType) => Promise<void>;
   onUpdateMutasi?: (record: MutasiSiswaType) => Promise<void>;
   onDeleteMutasi?: (record: MutasiSiswaType) => Promise<void>;
@@ -55,6 +59,9 @@ interface MutasiSiswaProps {
 export default function MutasiSiswa({
   siswaList,
   mutasiList: mutasiListProp,
+  semesterPeriod,
+  semesterScopeMode = 'active',
+  onToggleSemesterScope,
   onAddMutasi,
   onUpdateMutasi,
   onDeleteMutasi,
@@ -78,6 +85,11 @@ export default function MutasiSiswa({
     }
     return internalMutasiList;
   }, [mutasiListProp, internalMutasiList]);
+
+  const scopedMutasiList = useMemo(() => {
+    if (!semesterPeriod || semesterScopeMode !== 'active') return mutasiList;
+    return filterItemsBySemesterPeriod(mutasiList, (m: MutasiSiswaType) => m.tanggalMutasi, semesterPeriod);
+  }, [mutasiList, semesterPeriod, semesterScopeMode]);
 
   const [activeTab, setActiveTab] = useState<'semua' | 'masuk' | 'keluar' | 'statistik'>('semua');
   const [syncFeedbackMessage, setSyncFeedbackMessage] = useState<string | null>(null);
@@ -456,7 +468,7 @@ export default function MutasiSiswa({
 
   // Filtered List
   const filteredList = useMemo(() => {
-    return mutasiList.filter(m => {
+    return scopedMutasiList.filter(m => {
       // Tab filter
       if (activeTab === 'masuk' && m.tipe !== 'MASUK') return false;
       if (activeTab === 'keluar' && m.tipe !== 'KELUAR') return false;
@@ -482,13 +494,13 @@ export default function MutasiSiswa({
 
       return true;
     });
-  }, [mutasiList, activeTab, filterKelas, filterStatus, filterTahun, searchTerm]);
+  }, [scopedMutasiList, activeTab, filterKelas, filterStatus, filterTahun, searchTerm]);
 
   // Statistics
   const stats = useMemo(() => {
-    const total = mutasiList.length;
-    const totalMasuk = mutasiList.filter(m => m.tipe === 'MASUK').length;
-    const totalKeluar = mutasiList.filter(m => m.tipe === 'KELUAR').length;
+    const total = scopedMutasiList.length;
+    const totalMasuk = scopedMutasiList.filter(m => m.tipe === 'MASUK').length;
+    const totalKeluar = scopedMutasiList.filter(m => m.tipe === 'KELUAR').length;
     const net = totalMasuk - totalKeluar;
     
     // Per class distribution
@@ -496,13 +508,13 @@ export default function MutasiSiswa({
     const classes = ['Kelas I', 'Kelas II', 'Kelas III', 'Kelas IV', 'Kelas V', 'Kelas VI'];
     classes.forEach(c => {
       classCount[c] = {
-        masuk: mutasiList.filter(m => m.kelas === c && m.tipe === 'MASUK').length,
-        keluar: mutasiList.filter(m => m.kelas === c && m.tipe === 'KELUAR').length
+        masuk: scopedMutasiList.filter(m => m.kelas === c && m.tipe === 'MASUK').length,
+        keluar: scopedMutasiList.filter(m => m.kelas === c && m.tipe === 'KELUAR').length
       };
     });
 
     return { total, totalMasuk, totalKeluar, net, classCount };
-  }, [mutasiList]);
+  }, [scopedMutasiList]);
 
   // Export to Excel (.xlsx)
   const handleExportExcel = () => {
@@ -585,6 +597,25 @@ export default function MutasiSiswa({
 
         {/* Quick Action Buttons */}
         <div className="flex flex-wrap items-center gap-2.5">
+          {semesterPeriod && onToggleSemesterScope && (
+            <button
+              type="button"
+              onClick={onToggleSemesterScope}
+              className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                semesterScopeMode === 'active'
+                  ? 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+              title="Klik untuk beralih antara Semester Aktif dan Semua Periode"
+            >
+              <Calendar className="w-4 h-4" />
+              <span className="tabular-nums">
+                {semesterScopeMode === 'active'
+                  ? `${semesterPeriod.semester} ${semesterPeriod.tahunPelajaran} (${scopedMutasiList.length}/${mutasiList.length})`
+                  : `Semua Periode (${mutasiList.length})`}
+              </span>
+            </button>
+          )}
           {onRefreshMutasi && (
             <button
               onClick={async () => {
@@ -600,7 +631,7 @@ export default function MutasiSiswa({
                 }
               }}
               disabled={isLoading || isRefreshing}
-              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition-all border border-indigo-200/80 cursor-pointer disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition-all border border-indigo-200/80 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
               title="Sinkronkan data dengan Google Sheets"
             >
               <RefreshCw className={`w-4 h-4 text-indigo-600 ${isLoading || isRefreshing ? 'animate-spin' : ''}`} />
@@ -692,7 +723,7 @@ export default function MutasiSiswa({
             }`}
           >
             <ArrowLeftRight className="w-4 h-4" />
-            Semua Mutasi ({mutasiList.length})
+            Semua Mutasi ({scopedMutasiList.length})
           </button>
 
           <button
@@ -819,7 +850,20 @@ export default function MutasiSiswa({
                       <div className="flex flex-col items-center justify-center gap-2">
                         <ArrowLeftRight className="w-8 h-8 text-slate-300" />
                         <span className="font-bold">Belum ada riwayat mutasi siswa yang cocok.</span>
-                        <span className="text-[11px]">Klik tombol Tambah Mutasi Masuk atau Mutasi Keluar di atas.</span>
+                        <span className="text-[11px]">
+                          {semesterScopeMode === 'active' && semesterPeriod && mutasiList.length > 0
+                            ? `Tidak ada data mutasi pada Semester ${semesterPeriod.semester} TP ${semesterPeriod.tahunPelajaran} (${semesterPeriod.dateRangeLabel}).`
+                            : 'Klik tombol Tambah Mutasi Masuk atau Mutasi Keluar di atas.'}
+                        </span>
+                        {semesterScopeMode === 'active' && onToggleSemesterScope && mutasiList.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={onToggleSemesterScope}
+                            className="mt-2 px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Tampilkan Semua Periode ({mutasiList.length})
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

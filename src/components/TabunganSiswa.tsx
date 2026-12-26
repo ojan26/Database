@@ -46,7 +46,8 @@ import {
   TrendingDown,
   Info,
   Database,
-  RefreshCw
+  RefreshCw,
+  Calendar
 } from 'lucide-react';
 import {
   AreaChart,
@@ -60,13 +61,27 @@ import {
   Bar,
   Cell
 } from 'recharts';
+import {
+  filterItemsBySemesterPeriod,
+  parseDateToIso,
+  type SemesterPeriod,
+} from '../utils/semesterUtils';
 
 interface TabunganSiswaProps {
   siswa: Siswa[];
   currentUserName?: string;
+  semesterPeriod?: SemesterPeriod;
+  semesterScopeMode?: 'active' | 'all';
+  onToggleSemesterScope?: () => void;
 }
 
-export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: TabunganSiswaProps) {
+export default function TabunganSiswa({
+  siswa,
+  currentUserName = 'Guru',
+  semesterPeriod,
+  semesterScopeMode = 'active',
+  onToggleSemesterScope,
+}: TabunganSiswaProps) {
   const [activeSubTab, setActiveSubTab] = useState<'ringkasan' | 'rekening' | 'transaksi' | 'impian' | 'saran'>('ringkasan');
   
   // States for database (Synchronous Instant Offline First)
@@ -465,12 +480,18 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
     return accounts.find(a => a.nisn === selectedNisn) || null;
   }, [selectedNisn, accounts]);
 
+  // Period-scoped transactions when semesterScopeMode === 'active'
+  const scopedTransactions = useMemo(() => {
+    if (!semesterPeriod || semesterScopeMode !== 'active') return transactions;
+    return filterItemsBySemesterPeriod(transactions, (t: TransaksiTabungan) => t.tanggal, semesterPeriod);
+  }, [transactions, semesterPeriod, semesterScopeMode]);
+
   const selectedStudentTxs = useMemo(() => {
     if (!selectedNisn) return [];
-    return transactions
+    return scopedTransactions
       .filter(t => t.nisn === selectedNisn)
       .sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
-  }, [selectedNisn, transactions]);
+  }, [selectedNisn, scopedTransactions]);
 
   const selectedStudentGoals = useMemo(() => {
     if (!selectedNisn) return [];
@@ -483,13 +504,18 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
     const activeSavers = accounts.filter(a => a.saldo > 10000).length;
     const completedGoals = goals.filter(g => g.status === 'tercapai').length;
     const totalGoals = goals.length;
-    const totalSetoranBulanIni = transactions
-      .filter(t => {
-        const txDate = new Date(t.tanggal);
-        const now = new Date();
-        return t.tipe === 'setor' && txDate.getMonth() === now.getMonth() && txDate.getFullYear() === now.getFullYear();
-      })
-      .reduce((sum, t) => sum + t.jumlah, 0);
+    const totalSetoranBulanIni =
+      semesterScopeMode === 'active' && semesterPeriod
+        ? scopedTransactions
+            .filter((t) => t.tipe === 'setor')
+            .reduce((sum, t) => sum + t.jumlah, 0)
+        : transactions
+            .filter(t => {
+              const txDate = new Date(t.tanggal);
+              const now = new Date();
+              return t.tipe === 'setor' && txDate.getMonth() === now.getMonth() && txDate.getFullYear() === now.getFullYear();
+            })
+            .reduce((sum, t) => sum + t.jumlah, 0);
 
     return {
       totalSavings,
@@ -498,10 +524,53 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
       totalGoals,
       totalSetoranBulanIni
     };
-  }, [accounts, goals, transactions]);
+  }, [accounts, goals, transactions, scopedTransactions, semesterPeriod, semesterScopeMode]);
 
   // Transaction trend chart data preparation
   const chartDataTrend = useMemo(() => {
+    const todayIso = new Date().toISOString().split('T')[0];
+    const isTodayInSemester =
+      !semesterPeriod ||
+      semesterScopeMode !== 'active' ||
+      (todayIso >= semesterPeriod.startDate && todayIso <= semesterPeriod.endDate);
+
+    if (!isTodayInSemester && semesterPeriod) {
+      // Monthly buckets covering the selected semester (Jul-Des or Jan-Jun)
+      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+      const startMonthNum = semesterPeriod.semester === 'Ganjil' ? 7 : 1;
+      const yearNum = semesterPeriod.semester === 'Ganjil' ? semesterPeriod.startYear : semesterPeriod.endYear;
+      const buckets: { monthKey: string; displayDate: string; Setoran: number; Penarikan: number }[] = [];
+      const map: Record<string, { setoran: number; penarikan: number }> = {};
+
+      for (let offset = 0; offset < 6; offset++) {
+        const m = startMonthNum + offset;
+        const key = `${yearNum}-${String(m).padStart(2, '0')}`;
+        map[key] = { setoran: 0, penarikan: 0 };
+        buckets.push({
+          monthKey: key,
+          displayDate: `${monthNames[m - 1]} ${yearNum}`,
+          Setoran: 0,
+          Penarikan: 0,
+        });
+      }
+
+      scopedTransactions.forEach((tx) => {
+        const iso = parseDateToIso(tx.tanggal);
+        const key = iso ? iso.slice(0, 7) : '';
+        if (map[key]) {
+          if (tx.tipe === 'setor') map[key].setoran += tx.jumlah;
+          else map[key].penarikan += tx.jumlah;
+        }
+      });
+
+      return buckets.map((b) => ({
+        date: b.monthKey,
+        displayDate: b.displayDate,
+        Setoran: map[b.monthKey].setoran,
+        Penarikan: map[b.monthKey].penarikan,
+      }));
+    }
+
     const last7Days: { date: string; displayDate: string; Setoran: number; Penarikan: number }[] = [];
     const dateMap: { [key: string]: { setoran: number; penarikan: number } } = {};
 
@@ -516,7 +585,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
     }
 
     // Populate data
-    transactions.forEach(tx => {
+    scopedTransactions.forEach(tx => {
       const txDay = tx.tanggal.split('T')[0];
       if (dateMap[txDay] !== undefined) {
         if (tx.tipe === 'setor') {
@@ -532,7 +601,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
       Setoran: dateMap[day.date].setoran,
       Penarikan: dateMap[day.date].penarikan
     }));
-  }, [transactions]);
+  }, [scopedTransactions, semesterPeriod, semesterScopeMode]);
 
   // Class distribution for BarChart
   const chartDataClass = useMemo(() => {
@@ -563,7 +632,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
 
   // Filter transactions
   const filteredTransactions = useMemo(() => {
-    return transactions.filter(tx => {
+    return scopedTransactions.filter(tx => {
       const matchesSearch = tx.namaSiswa.toLowerCase().includes(searchTerm.toLowerCase()) || 
                             tx.nisn.includes(searchTerm) ||
                             tx.kategori.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -571,7 +640,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
       const matchesType = selectedTxType === 'semua' || tx.tipe === selectedTxType;
       return matchesSearch && matchesType;
     }).sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
-  }, [transactions, searchTerm, selectedTxType]);
+  }, [scopedTransactions, searchTerm, selectedTxType]);
 
   // Handle New Transaction Submission
   const handleAddTransactionSubmit = async (e: React.FormEvent) => {
@@ -910,12 +979,31 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
         </div>
 
         <div className="flex flex-wrap gap-2 shrink-0 w-full sm:w-auto relative z-10 justify-end">
+          {semesterPeriod && onToggleSemesterScope && (
+            <button
+              type="button"
+              onClick={onToggleSemesterScope}
+              className={`px-3.5 py-2.5 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                semesterScopeMode === 'active'
+                  ? 'bg-white/95 border-emerald-200 text-emerald-800 hover:bg-white'
+                  : 'bg-white/80 border-slate-200 text-slate-700 hover:bg-white'
+              }`}
+              title="Klik untuk beralih filter transaksi antara Semester Aktif dan Semua Periode"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span className="tabular-nums">
+                {semesterScopeMode === 'active'
+                  ? `${semesterPeriod.semester} ${semesterPeriod.tahunPelajaran} (${scopedTransactions.length}/${transactions.length} tx)`
+                  : `Semua Periode (${transactions.length} tx)`}
+              </span>
+            </button>
+          )}
           <button
             onClick={() => {
               setTxModalType('setor');
               setShowTxModal(true);
             }}
-            className="flex-1 sm:flex-none px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95"
+            className="flex-1 sm:flex-none px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95 whitespace-nowrap shrink-0"
           >
             <ArrowUpRight className="w-4 h-4" />
             <span>Setor Tunai</span>
@@ -925,7 +1013,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
               setTxModalType('tarik');
               setShowTxModal(true);
             }}
-            className="flex-1 sm:flex-none px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95"
+            className="flex-1 sm:flex-none px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95 whitespace-nowrap shrink-0"
           >
             <ArrowDownRight className="w-4 h-4" />
             <span>Tarik Tunai</span>
@@ -934,7 +1022,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
             onClick={() => {
               setShowGoalModal(true);
             }}
-            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95"
+            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95 whitespace-nowrap shrink-0"
             title="Tambah Target Baru"
           >
             <Target className="w-4 h-4" />
@@ -944,7 +1032,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
           {/* Supabase Config Button */}
           <button
             onClick={() => setShowSqlGuide(true)}
-            className={`px-3 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95 ${
+            className={`px-3 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95 whitespace-nowrap shrink-0 ${
               isSupabase 
                 ? 'bg-slate-800 hover:bg-slate-900 text-white' 
                 : 'bg-amber-55 hover:bg-amber-100 text-amber-800 border border-amber-200'
@@ -960,7 +1048,7 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
             <button
               onClick={handleManualSync}
               disabled={isSyncing}
-              className="px-3 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:bg-teal-400 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95"
+              className="px-3 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:bg-teal-400 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95 whitespace-nowrap shrink-0"
               title="Sinkronisasi Data"
             >
               <RefreshCw className="w-4 h-4" />
@@ -979,20 +1067,26 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
           </div>
           <div>
             <h5 className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Saldo Terkumpul</h5>
-            <h3 className="text-lg font-black text-slate-800 leading-tight mt-1">{formatIDR(stats.totalSavings)}</h3>
+            <h3 className="text-lg font-black text-slate-800 leading-tight mt-1 tabular-nums">{formatIDR(stats.totalSavings)}</h3>
             <span className="text-[10px] text-emerald-600 font-bold block mt-0.5">Seluruh Penabung Aktif</span>
           </div>
         </div>
 
-        {/* Setoran Bulan Ini */}
+        {/* Setoran Periode / Bulan Ini */}
         <div className="bg-white border border-slate-150 rounded-2xl p-5 shadow-xs flex items-center gap-4">
           <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
             <TrendingUp className="w-6 h-6" />
           </div>
           <div>
-            <h5 className="text-[10px] font-black uppercase tracking-wider text-slate-400">Setoran Bulan Ini</h5>
-            <h3 className="text-lg font-black text-slate-800 leading-tight mt-1">{formatIDR(stats.totalSetoranBulanIni)}</h3>
-            <span className="text-[10px] text-indigo-600 font-bold block mt-0.5">Uang Masuk Baru</span>
+            <h5 className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+              {semesterScopeMode === 'active' && semesterPeriod ? 'Setoran Semester Ini' : 'Setoran Bulan Ini'}
+            </h5>
+            <h3 className="text-lg font-black text-slate-800 leading-tight mt-1 tabular-nums">{formatIDR(stats.totalSetoranBulanIni)}</h3>
+            <span className="text-[10px] text-indigo-600 font-bold block mt-0.5">
+              {semesterScopeMode === 'active' && semesterPeriod
+                ? `${semesterPeriod.semester} · ${semesterPeriod.dateRangeLabel}`
+                : 'Uang Masuk Baru'}
+            </span>
           </div>
         </div>
 
@@ -1147,8 +1241,12 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
           <div className="lg:col-span-2 space-y-6">
             <div className="bg-white border border-slate-150 rounded-2xl p-5 shadow-xs space-y-4">
               <div>
-                <h4 className="text-sm font-black text-slate-800 uppercase tracking-tight">Tren Setoran vs Penarikan (7 Hari Terakhir)</h4>
-                <p className="text-[11px] text-slate-400">Statistik aktivitas perputaran tabungan siswa sekolah secara real-time.</p>
+                <h4 className="text-sm font-black text-slate-800 uppercase tracking-tight">
+                  {semesterScopeMode === 'active' && semesterPeriod
+                    ? `Tren Setoran vs Penarikan (${semesterPeriod.semester} ${semesterPeriod.tahunPelajaran})`
+                    : 'Tren Setoran vs Penarikan (7 Hari Terakhir)'}
+                </h4>
+                <p className="text-[11px] text-slate-400">Statistik aktivitas perputaran tabungan siswa sekolah.</p>
               </div>
               <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
@@ -1394,7 +1492,20 @@ export default function TabunganSiswa({ siswa, currentUserName = 'Guru' }: Tabun
                     <td colSpan={7} className="py-12 text-center text-slate-400">
                       <Clock className="w-10 h-10 text-slate-300 mx-auto mb-2" />
                       <p className="text-xs font-bold text-slate-500">Tidak Ada Riwayat Transaksi</p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Belum ada transaksi setoran atau penarikan yang terdaftar.</p>
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        {semesterScopeMode === 'active' && semesterPeriod && transactions.length > 0
+                          ? `Belum ada transaksi tabungan pada Semester ${semesterPeriod.semester} TP ${semesterPeriod.tahunPelajaran} (${semesterPeriod.dateRangeLabel}).`
+                          : 'Belum ada transaksi setoran atau penarikan yang terdaftar.'}
+                      </p>
+                      {semesterScopeMode === 'active' && onToggleSemesterScope && transactions.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={onToggleSemesterScope}
+                          className="mt-3 px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Tampilkan Semua Periode ({transactions.length})
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ) : (

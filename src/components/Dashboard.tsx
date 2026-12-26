@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Siswa, Guru, AuditLog, SuratMasuk, SuratKeluar, MutasiSiswa } from '../types';
+import type { SemesterPeriod } from '../utils/semesterUtils';
 import MutasiTrendChart from './MutasiTrendChart';
-import { Users, GraduationCap, Award, BookOpen, AlertCircle, Plus, History, Clock, User, Mail, Send, Trash2, Building2, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Users, GraduationCap, Award, BookOpen, AlertCircle, Plus, History, Clock, User, Mail, Send, Trash2, Building2, ShieldCheck, ArrowRight, Calendar } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -23,6 +24,9 @@ interface DashboardProps {
   suratMasuk?: SuratMasuk[];
   suratKeluar?: SuratKeluar[];
   auditLogs?: AuditLog[];
+  semesterPeriod?: SemesterPeriod;
+  semesterScopeMode?: 'active' | 'all';
+  onToggleSemesterScope?: () => void;
   onTriggerAiInsight: () => void;
   isAiLoading: boolean;
   aiInsightText: string | null;
@@ -42,6 +46,9 @@ export default function Dashboard({
   suratMasuk = [],
   suratKeluar = [],
   auditLogs = [],
+  semesterPeriod,
+  semesterScopeMode = 'active',
+  onToggleSemesterScope,
   onTriggerAiInsight,
   isAiLoading,
   aiInsightText,
@@ -62,10 +69,12 @@ export default function Dashboard({
 
   const lastAgendaMasuk = useMemo(() => {
     if (!suratMasuk || suratMasuk.length === 0) {
-      try {
-        const cached = localStorage.getItem('edumaster_last_agenda_masuk');
-        if (cached) return cached;
-      } catch (e) {}
+      if (semesterScopeMode !== 'active') {
+        try {
+          const cached = localStorage.getItem('edumaster_last_agenda_masuk');
+          if (cached) return cached;
+        } catch (e) {}
+      }
       return 'Belum Ada';
     }
 
@@ -103,10 +112,12 @@ export default function Dashboard({
 
   const lastAgendaKeluar = useMemo(() => {
     if (!suratKeluar || suratKeluar.length === 0) {
-      try {
-        const cached = localStorage.getItem('edumaster_last_agenda_keluar');
-        if (cached) return cached;
-      } catch (e) {}
+      if (semesterScopeMode !== 'active') {
+        try {
+          const cached = localStorage.getItem('edumaster_last_agenda_keluar');
+          if (cached) return cached;
+        } catch (e) {}
+      }
       return 'Belum Ada';
     }
 
@@ -140,7 +151,7 @@ export default function Dashboard({
     }
     const lastItem = suratKeluar[suratKeluar.length - 1];
     return lastItem?.noAgenda || 'Belum Ada';
-  }, [suratKeluar]);
+  }, [suratKeluar, semesterScopeMode]);
 
   const displayLogs = useMemo(() => {
     return (auditLogs || []).slice(0, 10);
@@ -353,15 +364,34 @@ export default function Dashboard({
           </div>
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {semesterPeriod && onToggleSemesterScope && (
+              <button
+                type="button"
+                onClick={onToggleSemesterScope}
+                className={`px-3 py-2 rounded-xl border text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  semesterScopeMode === 'active'
+                    ? 'bg-[#edf3fc] border-[#cfe0f7] text-[#17469e] hover:bg-[#e1ecfb]'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+                title="Ubah cakupan ringkasan mutasi & persuratan"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>
+                  {semesterScopeMode === 'active'
+                    ? `Periode: ${semesterPeriod.semester} (${semesterPeriod.dateRangeLabel})`
+                    : 'Periode: Semua Waktu'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onQuickAddGuru}
-              className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3.5 py-2 bg-white hover:bg-[#f1f6fc] text-slate-700 border border-[#dce6f5] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Users className="w-3.5 h-3.5 text-[#17469e]" />
               {currentUserRole === 'Guru' ? 'Daftar Guru' : 'Kelola Guru'}
             </button>
-            <div className="px-3 py-2 rounded-xl bg-[#eefaf4] border border-[#c6ebd8] text-[#0e7a4e] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap">
+            <div className="px-3 py-2 rounded-xl bg-[#eefaf4] border border-[#c6ebd8] text-[#0e7a4e] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0">
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>Data Aktif</span>
             </div>
@@ -377,7 +407,9 @@ export default function Dashboard({
               </div>
               <div className="space-y-1 min-w-0">
                 <div className="text-[11px] font-bold text-[#9a6304] tracking-wide uppercase">
-                  Ringkasan Administrasi · {new Date().getFullYear()}
+                  {semesterPeriod
+                    ? `Ringkasan Administrasi · TP ${semesterPeriod.tahunPelajaran} Semester ${semesterPeriod.semester}`
+                    : `Ringkasan Administrasi · ${new Date().getFullYear()}`}
                 </div>
                 <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-snug">
                   <span className="tabular-nums">{totalSiswa}</span> peserta didik terdata,{' '}
@@ -511,8 +543,10 @@ export default function Dashboard({
               <span className="text-xl font-extrabold text-slate-900 tracking-tight block mt-0.5 font-mono tabular-nums">
                 {lastAgendaMasuk}
               </span>
-              <span className="text-[11px] text-slate-400 block mt-0.5">
-                Agenda terbaru yang terdaftar
+              <span className="text-[11px] text-slate-400 block mt-0.5 tabular-nums">
+                {semesterScopeMode === 'active' && semesterPeriod
+                  ? `${suratMasuk.length} surat masuk pada ${semesterPeriod.dateRangeLabel}`
+                  : `${suratMasuk.length} total surat masuk terdaftar`}
               </span>
             </div>
           </div>
@@ -538,8 +572,10 @@ export default function Dashboard({
               <span className="text-xl font-extrabold text-slate-900 tracking-tight block mt-0.5 font-mono tabular-nums">
                 {lastAgendaKeluar}
               </span>
-              <span className="text-[11px] text-slate-400 block mt-0.5">
-                Agenda terbaru yang terdaftar
+              <span className="text-[11px] text-slate-400 block mt-0.5 tabular-nums">
+                {semesterScopeMode === 'active' && semesterPeriod
+                  ? `${suratKeluar.length} surat keluar pada ${semesterPeriod.dateRangeLabel}`
+                  : `${suratKeluar.length} total surat keluar terdaftar`}
               </span>
             </div>
           </div>
